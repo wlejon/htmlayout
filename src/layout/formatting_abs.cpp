@@ -103,6 +103,7 @@ void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
     // layout so flex/grid children resolve their cross size against the real
     // containing-block width, not the raw cbWidth.
     float layoutW = cbWidth;
+    float overrideW = -1.0f;        // a shrink-to-fit width min/max-width clamped
     if (stretchW) {
         float mh = resolveLength(styleVal(child, Prop::MarginLeft), cbWidth, fontSize) +
                    resolveLength(styleVal(child, Prop::MarginRight), cbWidth, fontSize);
@@ -125,6 +126,24 @@ void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
         const float avail = cbWidth - (left ? *left : 0.0f) - (right ? *right : 0.0f) - ph - bh - mh;
         float fit = computeMaxContentWidth(child, metrics);
         if (fit > avail) fit = std::max(computeMinContentWidth(child, metrics), avail);
+        // min-/max-width clamp the fitted width, their percentages being of
+        // the containing block (CSS 2 §10.4). The inner layout is handed the
+        // fitted width as its available width, so a percentage it resolved
+        // itself would be of that instead (max-width: 46% would shrink the box
+        // to 46% of its own text): the clamped width goes in as the override.
+        const bool borderBox = styleVal(child, Prop::BoxSizing) == "border-box";
+        auto clampBy = [&](Prop p, bool isMax) {
+            const std::string& v = styleVal(child, p);
+            if (isIntrinsicSizingKeyword(v)) return false;
+            std::optional<float> r = resolveDimAbs(v, cbWidth, fontSize);
+            if (!r) return false;
+            float c = borderBox ? std::max(0.0f, *r - ph - bh) : *r;
+            fit = isMax ? std::min(fit, c) : std::max(fit, c);
+            return true;
+        };
+        const bool byMax = clampBy(Prop::MaxWidth, true);
+        const bool byMin = clampBy(Prop::MinWidth, false);
+        if (byMax || byMin) overrideW = fit;
         layoutW = fit + ph + bh + mh;
     } else if (intrinsicW) {
         // fit-content's available space: the containing block less the
@@ -143,6 +162,7 @@ void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
     // beginLayoutNode returns false when the child's cached subtree is still
     // valid for these inputs. Nothing is laid out then — the box already holds
     // the right geometry — and we fall through to reposition it.
+    if (overrideW >= 0.0f) child->overrideContentWidth = overrideW;
     if (beginLayoutNode(child, layoutW)) {
         // Pre-computed stretched height: see above.
         if (stretchH) {
@@ -160,6 +180,7 @@ void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
         }
         layoutNode(child, layoutW, metrics);
     }
+    if (overrideW >= 0.0f) child->overrideContentWidth = -1.0f;
 
     // Stretch width if both left and right are set and width is auto
     if (stretchW) {

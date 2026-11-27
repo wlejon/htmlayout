@@ -598,6 +598,41 @@ static void testPositionAbsoluteBottomRight() {
     check(approx(absChild.box.contentRect.x, 480.0f), "absolute right: x = 600-20-100 = 480");
 }
 
+// A shrink-to-fit absolute box's percentage max-width is of its containing
+// block, not of its own fitted width: short text keeps its width, long text
+// stops at the percentage.
+static void testPositionAbsoluteShrinkMaxWidthPercent() {
+    printf("--- Layout: absolute shrink-to-fit with max-width %% ---\n");
+    MockLayoutNode root;
+    initBlock(root);
+    root.style["position"] = "relative";
+    root.setWidth("800px");
+    root.setHeight("400px");
+
+    MockLayoutNode shortBox, shortText, longBox, longText;
+    for (MockLayoutNode* b : {&shortBox, &longBox}) {
+        initBlock(*b);
+        b->style["position"] = "absolute";
+        b->style["left"] = "10px";
+        b->style["top"] = "0px";
+        b->style["max-width"] = "46%";
+    }
+    shortText.isText = true;
+    shortText.text = "hello world";                  // 11 * 16 * 0.6 = 105.6
+    longText.isText = true;
+    longText.text = std::string(100, 'x') + " " + std::string(10, 'y');
+    shortBox.addChild(&shortText);
+    longBox.addChild(&longText);
+    root.addChild(&shortBox);
+    root.addChild(&longBox);
+
+    MockTextMetrics metrics;
+    layoutTree(&root, 800.0f, metrics);
+
+    check(approx(shortBox.box.contentRect.width, 105.6f), "abs max-width %: short text keeps its own width");
+    check(approx(longBox.box.contentRect.width, 368.0f), "abs max-width %: long text stops at 46% of the containing block");
+}
+
 static void testFloatLeft() {
     printf("--- Layout: float left ---\n");
     MockLayoutNode root;
@@ -1327,6 +1362,7 @@ void testLayout() {
     testPositionRelativeBottom();
     testPositionAbsolute();
     testPositionAbsoluteBottomRight();
+    testPositionAbsoluteShrinkMaxWidthPercent();
     testPositionAbsoluteStretch();
     testFixedAutoMarginsCentre();
     testAbsoluteFitContentNotStretched();
