@@ -22,5 +22,10 @@ add_library(htmlayout_layout STATIC
     formatting_abs.cpp
     style_cache.cpp
 )
-target_include_directories(htmlayout_layout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_include_directories(htmlayout_layout
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/htmlayout>
+)
 target_link_libraries(htmlayout_layout PUBLIC htmlayout_css)
+target_compile_features(htmlayout_layout PUBLIC cxx_std_20)

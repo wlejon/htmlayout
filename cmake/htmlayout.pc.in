@@ -1,0 +1,10 @@
+prefix=@HTMLAYOUT_PC_PREFIX@
+libdir=@HTMLAYOUT_PC_LIBDIR@
+includedir=@HTMLAYOUT_PC_INCLUDEDIR@
+
+Name: htmlayout
+Description: Standalone C++20 / C11 CSS cascade and HTML box layout engine
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir} -I${includedir}/htmlayout
+Libs: -L${libdir} -lhtmlayout_c -lhtmlayout_layout -lhtmlayout_css
+Libs.private: @HTMLAYOUT_PC_LIBS_PRIVATE@

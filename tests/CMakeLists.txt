@@ -41,3 +41,31 @@ target_link_libraries(htmlayout_test PRIVATE htmlayout gumbo)
 # One aggregate binary runs every suite from main() and returns non-zero on any
 # failure, so a single ctest entry is the whole surface.
 add_test(NAME htmlayout_test COMMAND htmlayout_test)
+
+add_library(htmlayout_c_headers_check STATIC test_c_headers.c)
+target_link_libraries(htmlayout_c_headers_check PRIVATE htmlayout::c)
+set_target_properties(htmlayout_c_headers_check PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(htmlayout_c_headers_check PRIVATE -std=c11 -Wall -Wextra -Werror)
+endif()
+
+add_executable(htmlayout_c_api_test test_c_api.c)
+target_link_libraries(htmlayout_c_api_test PRIVATE htmlayout::c)
+set_target_properties(htmlayout_c_api_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(htmlayout_c_api_test PRIVATE -std=c11 -Wall -Wextra)
+else()
+    target_link_libraries(htmlayout_c_api_test PRIVATE)
+endif()
+if(UNIX AND NOT APPLE)
+    target_link_libraries(htmlayout_c_api_test PRIVATE m)
+endif()
+add_test(NAME htmlayout_c_api_test COMMAND htmlayout_c_api_test)

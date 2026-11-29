@@ -98,8 +98,28 @@ across tokenizer, parser, selectors, cascade, every formatting context, hit
 testing, bidi, text geometry, and incremental relayout.
 
 The `htmlayout` CMake target is an INTERFACE library aggregating the two static
-libraries `htmlayout_css` and `htmlayout_layout`. Headers are included relative
-to `src/` (`#include "css/cascade.h"`, `#include "layout/box.h"`).
+libraries `htmlayout_css`, `htmlayout_layout`, and `htmlayout_c`. C++ headers are
+included relative to `src/` (`#include "css/cascade.h"`, `#include "layout/box.h"`),
+and a pure-C11 API is available at `include/htmlayout/htmlayout_c.h`.
+
+## Embedding & Packaging
+
+`htmlayout` installs CMake config files (`find_package(htmlayout CONFIG REQUIRED)`),
+a relocatable `pkg-config` file (`htmlayout.pc`), and an optional shared library
+(`-DHTMLAYOUT_BUILD_SHARED=ON`):
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 4
+cmake --install build --prefix /opt/htmlayout
+```
+
+Targets exported under `htmlayout::`:
+- `htmlayout::c` — pure-C11 DOM + cascade + layout wrapper (`htmlayout/htmlayout_c.h`)
+- `htmlayout::htmlayout` — full C++20 + C11 interface (`htmlayout_css` + `htmlayout_layout` + `htmlayout_c`)
+- `htmlayout::shared` — shared library exposing the C11 API (when `-DHTMLAYOUT_BUILD_SHARED=ON`)
+
+See [`docs/embedding.md`](docs/embedding.md) and [`examples/`](examples/).
 
 ## Continuous Integration
 

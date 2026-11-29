@@ -19,4 +19,9 @@ add_library(htmlayout_css STATIC
     transform.cpp
     length.cpp
 )
-target_include_directories(htmlayout_css PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_include_directories(htmlayout_css
+    PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/htmlayout>
+)
+target_compile_features(htmlayout_css PUBLIC cxx_std_20)
