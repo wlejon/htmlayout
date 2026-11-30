@@ -705,8 +705,20 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
             float crossPos = crossCursor;
             if (hasCrossAutoMargin) {
-                // Cross-axis auto margins absorb free space (override align-items/align-self)
-                float freeCross = line.crossSize - item->crossSize;
+                // Cross-axis auto margins absorb free space (override align-items/align-self).
+                // The free space is measured with the auto margins at zero:
+                // the item's own layout may already have resolved them (a
+                // block centres a fixed-width box in its available width), and
+                // counting those would leave no free space to distribute.
+                float autoNow = 0.0f;
+                if (isRow) {
+                    if (styleVal(item->node, Prop::MarginTop) == "auto") autoNow += item->node->box.margin.top;
+                    if (styleVal(item->node, Prop::MarginBottom) == "auto") autoNow += item->node->box.margin.bottom;
+                } else {
+                    if (styleVal(item->node, Prop::MarginLeft) == "auto") autoNow += item->node->box.margin.left;
+                    if (styleVal(item->node, Prop::MarginRight) == "auto") autoNow += item->node->box.margin.right;
+                }
+                float freeCross = line.crossSize - (item->crossSize - autoNow);
                 if (freeCross < 0) freeCross = 0;
                 if (isRow) {
                     bool topAuto = (styleVal(item->node, Prop::MarginTop) == "auto");

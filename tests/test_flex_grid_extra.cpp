@@ -187,6 +187,39 @@ static void testFlexAutoMargin() {
           "auto-left-margin pushes flex item to end");
 }
 
+static void testFlexColumnCrossAutoMargins() {
+    printf("--- flex: column item's margin: auto centres it across ---\n");
+    // The item's own layout resolves its auto side margins against the
+    // container's width before the flex pass sees them; the cross-axis free
+    // space must not count them, or there is none left and the item sits at
+    // the left edge.
+    FGNode root; root.initFlex();
+    root.style_["flex-direction"] = "column";
+    root.style_["width"] = "1000px";
+    root.style_["height"] = "90px";
+
+    FGNode both; both.initFlexItem();
+    both.style_["width"] = "300px"; both.style_["height"] = "50px";
+    both.style_["margin-left"] = "auto"; both.style_["margin-right"] = "auto";
+    root.addChild(&both);
+
+    FGMetrics m;
+    layoutTree(&root, 1200, m);
+    check(std::abs(both.box.contentRect.x - 350.0f) < 0.5f,
+          "margin-left/right auto centres a column item across");
+
+    FGNode root2; root2.initFlex();
+    root2.style_["flex-direction"] = "column";
+    root2.style_["width"] = "1000px";
+    FGNode end; end.initFlexItem();
+    end.style_["width"] = "300px"; end.style_["height"] = "50px";
+    end.style_["margin-left"] = "auto";
+    root2.addChild(&end);
+    layoutTree(&root2, 1200, m);
+    check(std::abs(end.box.contentRect.x - 700.0f) < 0.5f,
+          "margin-left auto pushes a column item to the right edge");
+}
+
 static void testFlexAlignStretchExplicitCross() {
     printf("--- flex: stretch with explicit cross size ---\n");
     FGNode root; root.initFlex();
@@ -451,6 +484,7 @@ void testFlexGridExtra() {
     testFlexItemWithBorder();
     testFlexColumnFixedHeight();
     testFlexAutoMargin();
+    testFlexColumnCrossAutoMargins();
     testFlexAlignStretchExplicitCross();
     testFlexColumnWithBorder();
     testFlexJustifyAround();
