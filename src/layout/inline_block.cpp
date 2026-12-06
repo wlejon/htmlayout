@@ -150,6 +150,20 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         node->box.contentRect.width = clamped;
         contentAvail = clamped;
     }
+    // And a replaced element's, which §10.4 names just the same: a <select>
+    // as wide as its longest option, or an <input style="width:400px">, in a
+    // column with `max-width: 100%` on it stays inside the column rather than
+    // running out of it. `widthClamped` lets a ratio-locked element derive its
+    // auto height from the clamped width below, as from a specified one.
+    bool widthClamped = false;
+    if (hasIntrinsic) {
+        float clamped = clampInlineBlockWidth(node->box.contentRect.width);
+        if (clamped != node->box.contentRect.width) {
+            node->box.contentRect.width = clamped;
+            contentAvail = clamped;
+            widthClamped = true;
+        }
+    }
 
     if (heightVal != "auto" && !heightVal.empty() && !heightPctIndefinite) {
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
@@ -183,7 +197,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     const float intrinsicRatio =
         (intrW > 0.0f && intrH > 0.0f) ? (intrW / intrH) : 0.0f;
     if (hasIntrinsic && intrinsicRatio > 0.0f && node->hasIntrinsicRatio()) {
-        if (!widthIsAuto && heightIsAuto) {
+        if ((!widthIsAuto || widthClamped) && heightIsAuto) {
             node->box.contentRect.height =
                 node->box.contentRect.width / intrinsicRatio;
         } else if (widthIsAuto && !heightIsAuto) {

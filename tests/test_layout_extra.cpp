@@ -675,6 +675,37 @@ static void testInlineBlockMinWidth() {
     check(ib.box.contentRect.width >= 0, "inline-block with min-width exercises that branch");
 }
 
+// A replaced element in a line — a <select> as wide as its longest option —
+// is clamped by max-width like any other box (CSS2 §10.4). It used to keep
+// its intrinsic width and run out of a 232px column at 434px.
+static void testInlineReplacedMaxWidth() {
+    printf("--- inline replaced element: max-width clamps the intrinsic width ---\n");
+    LxNode root; root.initBase();
+    root.style_["width"] = "232px";
+    LxNode sel; sel.initBase();
+    sel.tag = "select";
+    sel.style_["display"] = "inline-block";
+    sel.style_["max-width"] = "100%";
+    sel.hasIntrinsic = true; sel.intrW = 430; sel.intrH = 20;
+    root.addChild(&sel);
+
+    // And one with a locked ratio: its auto height follows the clamped width.
+    LxNode img; img.initBase();
+    img.tag = "img";
+    img.style_["display"] = "inline";
+    img.style_["max-width"] = "100%";
+    img.hasIntrinsic = true; img.hasRatio = true; img.intrW = 464; img.intrH = 100;
+    root.addChild(&img);
+
+    LxMetrics m;
+    layoutTree(&root, 400, m);
+    check(approx(sel.box.contentRect.width, 232),
+          "a select wider than its column is clamped to max-width: 100%");
+    check(approx(sel.box.contentRect.height, 20), "and keeps its own height");
+    check(approx(img.box.contentRect.width, 232), "an image is clamped the same way");
+    check(approx(img.box.contentRect.height, 50), "with its height following the ratio");
+}
+
 // ===== Block: aspect-ratio =====
 static void testBlockAspectRatio() {
     printf("--- block: aspect-ratio ---\n");
@@ -1818,6 +1849,7 @@ void testLayoutExtra() {
     testInlineBlockNestedInlineBlock();
     testInlineBlockWithBlockChild();
     testInlineBlockMinWidth();
+    testInlineReplacedMaxWidth();
     testBlockAspectRatio();
     testBlockAnonymousInline();
     testBlockRtlAlign();
