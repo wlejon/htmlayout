@@ -17,6 +17,11 @@ CMake options:
 - `HTMLAYOUT_BUILD_SHARED` (default `OFF`): also build a shared library (`htmlayout::shared`) exposing the C11 API.
 - `HTMLAYOUT_INSTALL` (default `ON` when top-level): install headers, libraries, `htmlayoutConfig.cmake`, and `htmlayout.pc`.
 
+Exported targets under `htmlayout::`:
+- `htmlayout::c` — pure-C11 DOM + cascade + layout wrapper (`htmlayout/htmlayout_c.h`)
+- `htmlayout::htmlayout` — full C++20 + C11 interface (`htmlayout_css` + `htmlayout_layout` + `htmlayout_c`)
+- `htmlayout::shared` — shared library exposing the C11 API (when `-DHTMLAYOUT_BUILD_SHARED=ON`)
+
 ## Consuming via CMake (`find_package`)
 
 ### C11 / FFI Consumers (`htmlayout::c` or `htmlayout::shared`)
@@ -52,3 +57,170 @@ When statically linking from C on Linux/macOS, also link the C++ standard librar
 
 - [examples/c_layout](../examples/c_layout/) — pure-C11 DOM, stylesheet, flexbox layout, and hit testing
 - [examples/cpp_layout](../examples/cpp_layout/) — C++20 cascade + CSS grid layout
+
+---
+
+## C++20 Usage Walkthrough
+
+`htmlayout` operates on abstract interfaces that bridge your DOM and font system.
+
+### 1. Implement the interfaces
+
+```cpp
+#include "css/selector.h"   // ElementRef
+#include "layout/box.h"     // LayoutNode, TextMetrics
+
+// Bridge your DOM for CSS matching. All string accessors return std::string_view
+// and children() returns a std::span — the consumer owns the backing storage.
+class MyElement : public htmlayout::css::ElementRef {
+    std::string_view tagName() const override;
+    std::string_view id() const override;
+    std::string_view className() const override;
+    std::string_view getAttribute(std::string_view name) const override;
+    bool hasAttribute(std::string_view name) const override;
+    ElementRef* parent() const override;
+    std::span<ElementRef* const> children() const override;
+    int childIndex() const override;
+    int childIndexOfType() const override;
+    int siblingCount() const override;
+    int siblingCountOfType() const override;
+    // Optional state/structure hooks (all have default impls):
+    //   isHovered(), isFocused(), isActive(),
+    //   isLink(), isVisited(), isFocusWithin(), isFocusVisible(),
+    //   isChecked(), isDisabled(), isEnabled(), isRequired(), isOptional(),
+    //   isReadOnly(), isReadWrite(), isPlaceholderShown(), isIndeterminate(), isTarget(),
+    //   scope(), shadowRoot(), assignedSlot(), partName(), isDefined(),
+    //   containerType(), containerName(), containerInlineSize(), containerBlockSize()
+};
+
+// Bridge your DOM for layout
+class MyLayoutNode : public htmlayout::layout::LayoutNode {
+    std::string_view tagName() const override;
+    bool isTextNode() const override;
+    std::string_view textContent() const override;
+    LayoutNode* parent() const override;
+    std::span<LayoutNode* const> children() const override;
+    const htmlayout::css::ComputedStyle& computedStyle() const override;
+    // Optional (all have default impls):
+    //   attribute() (presentational HTML attrs like colspan/rowspan/width/height/align),
+    //   intrinsicSize() (replaced elements like <input>, <textarea>, <select>),
+    //   scrollLeftPx() / scrollTopPx() (for scrollable containers in hit testing),
+    //   pseudoBefore() / pseudoAfter() (consumer-synthesized ::before / ::after boxes)
+    // After layout, read results from the `box` field; the engine also sets
+    // availableHeight / viewportHeight on each node during layout.
+};
+
+// Provide text measurement from your font engine
+class MyTextMetrics : public htmlayout::layout::TextMetrics {
+    float measureWidth(std::string_view text, std::string_view fontFamily,
+                       float fontSize, std::string_view fontWeight) override;
+    float lineHeight(std::string_view fontFamily, float fontSize,
+                     std::string_view fontWeight) override;
+    // Optional (all have default impls, so the two pure virtuals above are
+    // enough to get running):
+    //   ascent() / xHeight() / naturalHeight() — exact font metrics for
+    //     baseline alignment, vertical-align: middle, and text-run rects
+    //     (defaults approximate 0.8em / 0.5em / lineHeight)
+    //   caretXAtOffset() / offsetAtCaretX() / clusterRangeAt() + clusterAware() —
+    //     answer caret queries from the shaper's cluster map instead of prefix
+    //     widths, which is what makes carets correct across kerning pairs,
+    //     ligatures, and Indic syllables
+    //   bidiLevels() + bidiAware() — UAX #9 character levels (e.g. from ICU);
+    //     without them the engine reorders boxes but not characters
+};
+```
+
+### 2. Parse CSS and resolve styles
+
+```cpp
+using namespace htmlayout::css;
+
+Cascade cascade;
+cascade.addStylesheet(defaultUserAgentStylesheet(), nullptr, nullptr, Origin::UserAgent);
+cascade.addStylesheet(parse(yourCSS));
+
+// For Shadow DOM scoped styles:
+cascade.addStylesheet(parse(shadowCSS), shadowRootPtr);
+
+// Resolve computed style per element
+ComputedStyle style = cascade.resolve(element, inlineStyleStr, &parentStyle);
+```
+
+### 3. Run layout
+
+```cpp
+using namespace htmlayout::layout;
+
+MyTextMetrics metrics;
+layoutTree(rootNode, viewportWidth, metrics);
+// Or, with explicit viewport for proper vw/vh resolution:
+//   layoutTree(rootNode, Viewport{w, h}, metrics);
+
+// Optionally clip subtrees of overflow:hidden/scroll/auto nodes to their content+padding box:
+applyOverflowClipping(rootNode);
+
+// Each node's `box` field now contains positioned results:
+// box.contentRect  — {x, y, width, height}
+// box.margin, box.padding, box.border — edge sizes
+// box.naturalHeight — pre-clamp content height (scroll extent)
+// box.naturalWidth  — how far content reaches right of the content box:
+//                     in-flow margin boxes, unclipped descendants and abspos
+//                     boxes whose containing block is inside (scroll extent)
+// box.textTruncated — true if text-overflow:ellipsis truncated this node, or
+//                     line-clamp cut lines off this block container
+// box.clampHidden   — past a line-clamp container's clamp point: laid out, but
+//                     skip painting it (and its subtree); hitTest already does
+// box.textRuns      — placed run geometry for text nodes (line-clamp has
+//                     already dropped clamped runs and added the ellipsis)
+```
+
+### 4. Hit testing
+
+```cpp
+LayoutNode* hit = hitTest(rootNode, mouseX, mouseY);
+```
+
+### 5. Incremental relayout
+
+```cpp
+// Skip the pass entirely when no changed property can move a box:
+if (needsRelayout({"color", "background-color"})) {
+    markDirty(changedNode);            // or markSubtreeDirty() for a whole branch
+    layoutTreeIncremental(rootNode, viewportWidth, metrics);
+}
+
+const LayoutStats& s = lastLayoutStats();   // laidOut / reused / visits, per-pass ms
+```
+
+### 6. Text geometry (caret and selection)
+
+```cpp
+#include "layout/text_geometry.h"
+
+TextHit hit = hitTestText(rootNode, mouseX, mouseY, metrics);
+
+float cx, cy, ch;
+if (getCaretRect(rootNode, textNode, srcOffset, metrics, cx, cy, ch)) { /* draw caret */ }
+
+auto rects = getSelectionRects(rootNode, startNode, startOff, endNode, endOff, metrics);
+```
+
+---
+
+## Benchmarks, Parity & CI
+
+Build benchmarks in Release (timing a Debug build measures debug iterators rather than layout):
+
+```bash
+cmake -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --config Release --target htmlayout_bench
+```
+
+- `tools/ab.sh` runs a baseline and the working tree interleaved (min-of-N, in a detached git worktree).
+- `tools/parity.sh` builds `bro` against both and diffs against Chromium through [broparity](https://github.com/wlejon/broparity).
+
+GitHub Actions workflows:
+- **[CI](../.github/workflows/ci.yml)** — builds and runs `ctest` (over 2,700 checks in `htmlayout_test`) across Linux/GCC, Linux/Clang, Windows/MSVC, and macOS/arm64 (Debug builds).
+- **Coverage** — builds with `--coverage` and reports line/branch coverage for `include/` and `src/` with `gcovr` (excluding vendored gumbo and tests), uploading the HTML report as an artifact.
+- **[CodeQL](../.github/workflows/codeql.yml)** — `security-extended` static analysis on push, PR, and weekly schedule; gumbo is built ahead of the traced build to isolate findings.
+- **[Dependabot](../.github/dependabot.yml)** — weekly updates for pinned GitHub Actions (gumbo is vendored in tree).
