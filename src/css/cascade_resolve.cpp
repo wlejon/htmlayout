@@ -23,10 +23,14 @@ bool isCustomProperty(const std::string& name) {
 // Resolves nested var() in fallbacks.
 // Uses a visited set to detect cycles per CSS Variables L1 spec —
 // a cyclic reference produces the guaranteed-invalid value (empty string).
+// `invalid` is set when any reference substitutes the guaranteed-invalid value
+// (an unset or cyclic variable with no fallback): the declaration is then
+// invalid at computed-value time and acts as `unset`.
 std::string resolveVarReferences(const std::string& value,
                                   const ComputedStyle& style,
                                   const ComputedStyle* parentStyle,
-                                  std::unordered_set<std::string>& visiting) {
+                                  std::unordered_set<std::string>& visiting,
+                                  bool& invalid) {
     std::string result;
     size_t i = 0;
     while (i < value.size()) {
@@ -74,9 +78,10 @@ std::string resolveVarReferences(const std::string& value,
                 // Guaranteed-invalid value per CSS Variables L1 spec
                 // Try fallback if available, otherwise empty
                 if (!fallback.empty()) {
-                    result += resolveVarReferences(fallback, style, parentStyle, visiting);
+                    result += resolveVarReferences(fallback, style, parentStyle, visiting, invalid);
+                } else {
+                    invalid = true;
                 }
-                // else: empty string (guaranteed-invalid)
                 continue;
             }
 
@@ -92,13 +97,14 @@ std::string resolveVarReferences(const std::string& value,
                     resolved = *pv;
             }
 
-            if (resolved.empty() && !fallback.empty()) {
+            if (resolved.empty()) {
+                if (fallback.empty()) { invalid = true; continue; }
                 resolved = fallback;
             }
 
             // Recursively resolve any var() in the resolved value, tracking this variable
             visiting.insert(varName);
-            result += resolveVarReferences(resolved, style, parentStyle, visiting);
+            result += resolveVarReferences(resolved, style, parentStyle, visiting, invalid);
             visiting.erase(varName);
         } else {
             result += value[i++];
@@ -110,9 +116,27 @@ std::string resolveVarReferences(const std::string& value,
 // Convenience overload that creates a fresh visited set
 std::string resolveVarReferences(const std::string& value,
                                   const ComputedStyle& style,
-                                  const ComputedStyle* parentStyle) {
+                                  const ComputedStyle* parentStyle,
+                                  bool& invalid) {
     std::unordered_set<std::string> visiting;
-    return resolveVarReferences(value, style, parentStyle, visiting);
+    return resolveVarReferences(value, style, parentStyle, visiting, invalid);
+}
+
+std::string resolveVarReferences(const std::string& value,
+                                  const ComputedStyle& style,
+                                  const ComputedStyle* parentStyle) {
+    bool invalid = false;
+    return resolveVarReferences(value, style, parentStyle, invalid);
+}
+
+// The value a property takes when its declaration is `unset`: the parent's
+// value for an inherited property, the initial value otherwise.
+std::string unsetValue(const std::string& prop, const ComputedStyle* parentStyle) {
+    if (isInherited(prop) && parentStyle) {
+        auto it = parentStyle->find(prop);
+        if (it != parentStyle->end()) return it->second;
+    }
+    return initialValue(prop);
 }
 
 // Blockification (CSS Display §2.7): an inline-level display computes to its
@@ -376,9 +400,13 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         std::string substituted;
         bool wasSubstituted = false;
         if (valPtr->find("var(") != std::string::npos) {
-            substituted = resolveVarReferences(*valPtr, style, parentStyle);
+            bool invalid = false;
+            substituted = resolveVarReferences(*valPtr, style, parentStyle, invalid);
+            // Invalid at computed-value time: the declaration acts as `unset`
+            // (step 5 resolves it), not as the empty string it substituted to.
+            if (invalid) substituted = "unset";
             valPtr = &substituted;
-            wasSubstituted = true;
+            wasSubstituted = !invalid;
         }
         if (!isShorthandProperty(*m.property)) {
             put(*m.property, *valPtr, wasSubstituted, m.origin);
@@ -447,7 +475,11 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    a valid <length>, so width falls back to its initial value (auto).
     for (auto& [prop, val] : style) {
         bool hadVar = val.find("var(") != std::string::npos;
-        if (hadVar) val = resolveVarReferences(val, style, parentStyle);
+        if (hadVar) {
+            bool invalid = false;
+            val = resolveVarReferences(val, style, parentStyle, invalid);
+            if (invalid && !isCustomProperty(prop)) { val = unsetValue(prop, parentStyle); continue; }
+        }
         // Values substituted during shorthand application (4b) already lost
         // their var() marker but still need IACVT validation below.
         else if (std::find(substitutedProps.begin(), substitutedProps.end(),
@@ -737,7 +769,14 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
             for (auto& e : expandShorthand(*m.property, *m.value)) style[e.property] = e.value;
             continue;
         }
-        std::string substituted = resolveVarReferences(*m.value, style, &elemStyle);
+        bool invalid = false;
+        std::string substituted = resolveVarReferences(*m.value, style, &elemStyle, invalid);
+        if (invalid) {
+            // Invalid at computed-value time: `unset`, against the originating element.
+            for (auto& e : expandShorthand(*m.property, "unset"))
+                style[e.property] = unsetValue(e.property, &elemStyle);
+            continue;
+        }
         for (auto& e : expandShorthand(*m.property, substituted)) style[e.property] = e.value;
     }
 

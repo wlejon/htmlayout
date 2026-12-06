@@ -404,6 +404,23 @@ static void testCustomProperties() {
     auto s4 = cascade6.resolve(d4);
     check(sv(s4, "width") == "auto", "var(): IACVT unitless length → width auto");
 
+    // An undefined variable with no fallback is the guaranteed-invalid value:
+    // the declaration acts as `unset`, so an inherited property (color) takes
+    // the parent's value and a non-inherited one (width) its initial value,
+    // not the empty string the reference substituted to.
+    Cascade cascadeU;
+    cascadeU.addStylesheet(parse(
+        "div { color: rgb(1, 2, 3); }\n"
+        "span { color: var(--undefined); width: var(--undefined); }\n"
+    ));
+    MockElement uParent; uParent.tag = "div";
+    MockElement uChild; uChild.tag = "span";
+    uParent.addChild(&uChild);
+    auto ups = cascadeU.resolve(uParent);
+    auto ucs = cascadeU.resolve(uChild, {}, &ups);
+    check(ucs["color"] == ups["color"], "var(): undefined, no fallback → color inherits");
+    check(sv(ucs, "width") == "auto", "var(): undefined, no fallback → width initial");
+
     // A valid substituted length is kept as-is.
     Cascade cascade7;
     cascade7.addStylesheet(parse(
