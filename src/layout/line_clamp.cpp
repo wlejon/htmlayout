@@ -464,11 +464,50 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
         };
         trimSpaces();
         float tw = t.size() == run.text.size() ? run.width : measure(metrics, t, f);
-        while (!t.empty() && !fitsAt(rtl ? R - tw : L + tw, ew)) {
-            if (keepPrefix) popCodePoint(t);
-            else popFrontCodePoint(t);
-            trimSpaces();
-            tw = measure(metrics, t, f);
+        if (!t.empty() && !fitsAt(rtl ? R - tw : L + tw, ew)) {
+            // **The cut is found by bisection, not one code point at a time.**
+            // Dropping a code point and measuring again was a measurement per
+            // code point removed, each of a string as long as what was left:
+            // quadratic in the run, and a several-thousand-character line cut
+            // to a hundred took most of a frame on every layout. A kept piece's
+            // width grows with its length, so the longest piece that fits is a
+            // binary search over code-point boundaries, the same piece the
+            // one-at-a-time walk stopped on, spaces at the cut trimmed alike.
+            std::vector<size_t> cuts;  // byte offsets of code-point boundaries
+            for (size_t k = 0; k < t.size(); k++)
+                if ((static_cast<unsigned char>(t[k]) & 0xC0) != 0x80) cuts.push_back(k);
+            const std::string full = t;
+            auto pieceAt = [&](size_t i) {
+                // Code points kept: i of them, from the side that stays.
+                std::string s = keepPrefix ? full.substr(0, i < cuts.size() ? cuts[i] : full.size())
+                                           : full.substr(cuts[cuts.size() - i]);
+                if (i == 0) s.clear();
+                return s;
+            };
+            auto widthOf = [&](std::string& s) {
+                t = s;
+                trimSpaces();
+                s = t;
+                return s.empty() ? 0.0f : measure(metrics, s, f);
+            };
+            // lo fits (nothing fits trivially), hi does not (the whole run).
+            size_t lo = 0, hi = cuts.size();
+            std::string best;
+            float bestW = 0.0f;
+            while (hi - lo > 1) {
+                const size_t mid = lo + (hi - lo) / 2;
+                std::string s = pieceAt(mid);
+                const float w = widthOf(s);
+                if (s.empty() || fitsAt(rtl ? R - w : L + w, ew)) {
+                    lo = mid;
+                    best = std::move(s);
+                    bestW = w;
+                } else {
+                    hi = mid;
+                }
+            }
+            t = best;
+            tw = bestW;
         }
         if (t.empty() && !lastChance) {
             // Nothing of this run survives: it goes, and the ellipsis follows

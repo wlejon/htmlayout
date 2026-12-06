@@ -821,8 +821,50 @@ void testEllipsisWithoutText() {
 
 } // namespace
 
+// A run thousands of characters long cut to a narrow line: the cut is the
+// longest piece that fits, found in a few measurements rather than one per
+// character dropped (that was quadratic, and a long command line held in one
+// text-overflow box took most of every frame to lay out).
+struct CountingMetrics : ClampMetrics {
+    int calls = 0;
+    float measureWidth(std::string_view text, std::string_view fam, float fontSize,
+                       std::string_view w) override {
+        calls++;
+        return ClampMetrics::measureWidth(text, fam, fontSize, w);
+    }
+};
+
+void testLongRunCut() {
+    printf("--- text-overflow: a very long run ---\n");
+    for (const char* sep : {"", " "}) {
+        CountingMetrics m;
+        Tree t;
+        ClampNode* root = t.block(nullptr);
+        ClampNode* box = t.block(root);
+        box->style_["white-space"] = "nowrap";
+        box->style_["overflow-x"] = "hidden";
+        box->style_["overflow-y"] = "hidden";
+        box->style_["text-overflow"] = "ellipsis";
+        std::string s;
+        for (int i = 0; i < 2000; i++) { s += "ab"; s += sep; }
+        ClampNode* txt = t.textNode(box, s);
+        layout(root, 120.0f, m);
+        const std::string got = drawn(txt);
+        // 120px less an 18px ellipsis leaves 102px: 17 bytes at 6px.
+        const std::string want = std::string(*sep ? "ab ab ab ab ab ab" : "abababababababab" "a") + kEllipsis;
+        std::string name = std::string("long run") + (*sep ? " with spaces" : "") +
+                           ": cut to the longest piece that fits";
+        if (got != want) name += "  [got " + got + "]";
+        check(got == want, name.c_str());
+        name = std::string("long run") + (*sep ? " with spaces" : "") +
+               ": in few measurements (" + std::to_string(m.calls) + ")";
+        check(m.calls < 200, name.c_str());
+    }
+}
+
 void testLineClamp() {
     printf("\n=== line-clamp ===\n");
+    testLongRunCut();
     testCascade();
     testLonghandLayout();
     testStandardClamp();
