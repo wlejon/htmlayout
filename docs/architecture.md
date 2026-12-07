@@ -16,35 +16,52 @@ htmlayout does NOT own the DOM or render anything. It computes styles and positi
 ## Build
 
 ```bash
+# Linux / macOS (Ninja)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+
+# Windows (MSVC)
 cmake -B build
 cmake --build build --config Debug
-./build/tests/Debug/htmlayout_test.exe
+ctest --test-dir build -C Debug --output-on-failure
 
 # Benchmarks must be Release — see bench/CMakeLists.txt
-cmake -B build-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --config Release --target htmlayout_bench
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target htmlayout_bench
 ```
 
-Uses Visual Studio generator (multi-config) on Windows. Vcpkg at D:/vcpkg is auto-detected. MSVC 2022, C++20. CI additionally builds with GCC and Clang on Linux and on macOS/arm64.
+Builds with MSVC 2022 (Windows), GCC/Clang (Linux), and Apple Clang (macOS/arm64) using C++20 and C11 with zero external dependencies.
 
-`htmlayout` is an INTERFACE target aggregating two static libraries,
-`htmlayout_css` and `htmlayout_layout`; `htmlayout_layout` links `htmlayout_css`.
-Include paths are rooted at `src/`.
+`htmlayout` (`htmlayout::htmlayout`) is an `INTERFACE` target aggregating three static libraries: `htmlayout_css`, `htmlayout_layout` (which links `htmlayout_css`), and `htmlayout_c` (`htmlayout::c`, the C11 wrapper). Enabling `-DHTMLAYOUT_BUILD_SHARED=ON` additionally builds `htmlayout_shared` (`htmlayout::shared`). C++ include paths are rooted at `src/` and C11 headers live under `include/`.
+
+See [CSS & Layout Support](css-support.md) for the full feature matrix and [Embedding & Usage](embedding.md) for C++20/C11 integration, installation, and `pkg-config` details.
 
 ## Project Structure
 
 ```
+include/htmlayout/
+  htmlayout_c.h        — Public C11 API header
 src/
+  c_api/
+    htmlayout_c.cpp    — C11 wrapper over htmlayout_css and htmlayout_layout
   css/
     tokenizer.h/cpp    — CSS tokenizer (text → tokens)
     parser.h/cpp       — CSS parser (tokens → rules + declarations); nested
                          rules are flattened here, in source order
     nesting.h/cpp      — css-nesting-1 selector resolution (`&`, relative
                          selectors, parent-list cross product)
-    selector.h/cpp     — CSS selector parser + matcher
-    cascade.h/cpp      — Style cascade with scope support (shadow DOM),
-                         rule indexing, and restyle-scoping hints
-    properties.h/cpp   — CSS property registry (defaults, inheritance, shorthands)
+    selector.h/cpp     — CSS selector parser
+    selector_match.cpp — Selector matching and Shadow DOM scope evaluation
+    cascade.h/cpp      — Rule indexing, stylesheet management, restyle hints
+    cascade_resolve.cpp — Style resolution, var(), keywords, inheritance
+    container_query.h/cpp — @container query parsing and evaluation
+    media_query.cpp    — @media query parsing and evaluation
+    supports.cpp       — @supports condition evaluation
+    properties.h/cpp   — CSS property registry (defaults, inheritance)
+    shorthand.cpp      — Shorthand property expansion
+    length.h/cpp       — CSS length unit parsing and resolution helpers
+    font_features.h/cpp — Font feature/variation tag parsing
     color.h/cpp        — Color parsing (named, hex, rgb, hsl, hwb, lab, lch,
                          oklab, oklch, color(), color-mix(), light-dark(),
                          relative colour syntax)
@@ -54,31 +71,47 @@ src/
     transform.h/cpp    — transform / transform-origin → 2D affine or 4x4 matrix
     ua_stylesheet.h/cpp — Built-in default styles
   layout/
-    box.h/cpp          — Core types (Rect, Edges, LayoutBox), the LayoutNode /
+    box.h/cpp          — Core types (Rect, Edges, LayoutBox), LayoutNode /
                          TextMetrics interfaces, tree entry point, hit testing,
                          and LayoutStats
-    block.h/cpp        — Block formatting context (including floats and BFC)
+    block.h/cpp        — Block formatting context (BFC, margin collapsing)
+    block_floats.cpp   — Float placement and clearance
+    block_inline.cpp   — Anonymous inline runs inside block containers
+    block_inline_items.h/cpp — Inline item collection and measurement helpers
     inline.h/cpp       — Inline formatting context (line boxes and IFC)
+    inline_block.cpp   — Inline-block layout inside IFC
     flex.h/cpp         — Flexbox layout
+    flex_items.h/cpp   — Flex item collection and intrinsic sizing
     grid.h/cpp         — CSS Grid layout
+    grid_tracks.h/cpp  — Grid track parsing and sizing
     table.h/cpp        — Table layout
+    table_structure.h/cpp — Anonymous table box generation and span tracking
+    multicol.h/cpp     — Full multi-column layout (column-count/width, gaps,
+                         column-span: all, column breaks, balancing)
+    line_clamp.h/cpp   — line-clamp / -webkit-line-clamp truncation
     text.h/cpp         — Text measurement and line breaking
     bidi_line.h/cpp    — Per-line bidi reordering (UAX #9 rule L2)
     text_geometry.h/cpp — Caret rects, selection rects, text-node hit testing
     style_cache.h/cpp  — Per-pass projection of ComputedStyle into a flat array
     measure_cache.h    — Per-pass memo in front of the consumer's shaper
     style_props.h      — The Prop enum layout reads styles by
-    multicol.h/cpp     — Multi-column container detection
+    style_util.h       — Common style-reading helpers
     formatting_context.h/cpp — Dispatch + length resolution + calc()
+    formatting_abs.cpp — Absolute and fixed positioning pass
+    formatting_intrinsic.cpp — min-content / max-content / fit-content sizing
 third_party/
   gumbo/               — HTML5 parser (C library)
-tests/                 — Single htmlayout_test executable (1,925 assertions)
+tests/                 — htmlayout_test (>2,700 checks), htmlayout_c_api_test,
+                         and htmlayout_c_headers_check (strict C11 -Werror)
 bench/                 — Release-only layout benchmark + sampling profiler
+examples/              — Standalone C11 (c_layout) and C++20 (cpp_layout) programs
 tools/                 — ab.sh (A/B against a baseline worktree),
                          parity.sh (bro-vs-Chromium parity, both halves)
 scripts/               — coverage.ps1
 docs/
   architecture.md      — This file
+  css-support.md       — CSS & layout feature matrix and limitations
+  embedding.md         — Embedding, installation, C11 API, and CI guide
 ```
 
 ## Namespace
@@ -157,9 +190,9 @@ Resolves the final computed style for each element. This is the "C" in CSS.
 
 **Output**: `ComputedStyle` — maps longhand property names to their resolved values. The map is heterogeneously keyed (`SvHash`/`SvEq`), because layout reads it hundreds of thousands of times per pass with string literals and a `std::string`-keyed map would construct — and often heap-allocate — a key on every read.
 
-Inherited custom properties (`--*`) are **not** in the map. A design-token sheet declares a hundred of them on `:root`, every element inherits all of them, and copying that set into every element's map was the single largest cost of resolving a style. They are instead a flat set shared by pointer (`ComputedStyle::inheritedVars`): an element that declares none hands its children the pointer it was handed, and only an element that declares some builds a new set — once, for all of its children (`varsForChildren()`). Read a custom property through `customProperty("--x")`, which checks the element's own declarations and then the inherited set; `find("--x")` answers only for the element's own. A consumer scoping its restyle by an inherited-value diff compares the pointer (kept stable across a re-resolve when the set's contents did not change — `stableChildVarsFrom`).
+Inherited custom properties (`--*`) are **not** stored in the per-element property map. Because design-token sheets routinely declare dozens or hundreds of custom properties on `:root` that every descendant inherits, they are stored in a flat set shared by pointer (`ComputedStyle::inheritedVars`): an element that declares none hands its children the pointer it received, and only an element that declares new custom properties builds a new set — once, for all of its children (`varsForChildren()`). Read a custom property through `customProperty("--x")`, which checks the element's own declarations and then the inherited set; `find("--x")` answers only for the element's own. A consumer scoping its restyle by an inherited-value diff compares the pointer (kept stable across a re-resolve when the set's contents do not change — `stableChildVarsFrom`).
 
-`::before`/`::after` are gated on `content`: `resolvePseudo()` first matches only the rules that declare it, and returns empty when none applies, so a reset sheet's `*::before, *::after { box-sizing: border-box }` no longer computes a full pseudo style for every element in the document. The other pseudo-elements (`::placeholder`, `::selection`, `::marker`, …) style a box that exists regardless and are not gated.
+`::before`/`::after` are gated on `content`: `resolvePseudo()` first matches only the rules that declare it, and returns empty when none applies, avoiding full pseudo-element style resolution for elements matched only by reset rules like `*::before, *::after { box-sizing: border-box }`. The other pseudo-elements (`::placeholder`, `::selection`, `::marker`, …) style a box that exists regardless and are not gated.
 
 SVG presentation attributes (`fill`, `stroke-width`, …) enter the cascade at step 0 as specificity-0 declarations: they beat inheritance but lose to any author rule or inline style. `direction` and `unicode-bidi` are seeded only on SVG text content elements, since HTML spells the same idea `dir`.
 
@@ -204,7 +237,7 @@ Walks the tree, resolves CSS lengths, and dispatches each node to the appropriat
 
 `layoutTree()` runs three passes: in-flow layout, absolute/fixed positioning, and per-node subtree hit-bounds caching. Only the first is incremental, which is why `LayoutStats` times them separately — a pass whose cost does not move with `laidOut` is being spent in one of the other two.
 
-Within a pass, `layoutNode()` is deliberately re-entrant: a flex or grid container lays an item out to measure it, resolves its tracks, writes the item's used size into its box, and lays it out again to push that size through — and it is itself visited that way by its own parent, so a node at depth *d* under nested containers was asked 2^*d* times. A repeat visit that is the same question is now answered from the box: same available width and height, same `overrideContentWidth`, and the same preset content size the container wrote into the box before the call (`visitPresetW/H`, recorded at every visit). That preset is the input the keyed channels do not carry — a nested `flex: 1` distributes exactly that height — so a visit with a different preset still re-runs. It is the same trust `beginLayoutNode()` places in a clean subtree across passes, extended into the pass; `LayoutStats::revisitsSkipped` counts it. On a 725-node screen of nested flex it took the pass from 5,544 visits to 2,100 and halved its time.
+Within a pass, `layoutNode()` is deliberately re-entrant: a flex or grid container lays an item out to measure it, resolves its tracks, writes the item's used size into its box, and lays it out again to push that size through. To avoid exponential revisits under nested containers, a repeat visit with the same inputs is answered directly from the box: same available width and height, same `overrideContentWidth`, and the same preset content size the container wrote into the box before the call (`visitPresetW/H`, recorded at every visit). That preset carries inputs such as a nested `flex: 1` height, so any visit with a different preset still re-runs. `LayoutStats::revisitsSkipped` counts skipped revisits.
 
 ### Formatting Context Dispatch (`formatting_context.h`)
 
