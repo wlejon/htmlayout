@@ -188,6 +188,19 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
         }
         if (item.minMain >= 0) item.minMain += contentBoxEdges;
         if (item.maxMain >= 0) item.maxMain += contentBoxEdges;
+        // `min-width: min-content | max-content | fit-content` on a row item:
+        // the floor is its content's own width (fit-content's floor is its
+        // min-content), plus padding and border. resolveLength reads a keyword
+        // as 0, which let `flex: 1 1 0` squeeze a button's label under its edge.
+        if (isRow && isIntrinsicSizingKeyword(minMainVal)) {
+            float content = minMainVal == "max-content" ? computeMaxContentWidth(item.node, metrics)
+                                                        : computeMinContentWidth(item.node, metrics);
+            float ph = resolveLength(styleVal(child, Prop::PaddingLeft), mainAvailable, childFontSize) +
+                       resolveLength(styleVal(child, Prop::PaddingRight), mainAvailable, childFontSize);
+            Edges bEdges = resolveBorders(item.node, mainAvailable, childFontSize);
+            item.minMain = content + ph + bEdges.left + bEdges.right;
+            if (item.maxMain >= 0 && item.minMain > item.maxMain) item.minMain = item.maxMain;
+        }
         if (minMainAuto && isRow) {
             const std::string& overflow = styleVal(child, Prop::OverflowX);
             if (overflow == "visible" || overflow.empty()) {

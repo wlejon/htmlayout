@@ -820,6 +820,36 @@ static void testFlexBorderBoxMinWidth() {
           "border-box min-width: and does not run out through the right padding");
 }
 
+static void testFlexMinWidthMaxContent() {
+    printf("--- Flex: min-width: max-content on a flex:1 1 0 row item ---\n");
+    // Equal-share buttons (`flex: 1 1 0`) floored at their labels. Three in a
+    // 100px wrapping row: "Canvas" (60 at the mock's 10px a character) plus 4px
+    // padding a side must stay 68 wide. Read as 0, the keyword let the shares
+    // squeeze every item to 33 and the label ran past its edge.
+    FlexMockNode root; initFlexContainer(root);
+    root.style["width"] = "100px";
+    root.style["flex-wrap"] = "wrap";
+    FlexMockNode items[3], texts[3];
+    const char* labels[3] = {"Canvas", "4K", "Half"};
+    for (int i = 0; i < 3; i++) {
+        initFlexItem(items[i]);
+        items[i].style["flex-grow"] = "1"; items[i].style["flex-shrink"] = "1";
+        items[i].style["flex-basis"] = "0";
+        items[i].style["min-width"] = "max-content";
+        items[i].style["padding-left"] = "4px"; items[i].style["padding-right"] = "4px";
+        texts[i].isText = true; texts[i].text = labels[i];
+        items[i].addChild(&texts[i]);
+        root.addChild(&items[i]);
+    }
+    FlexTextMetrics m;
+    layoutTree(&root, 600, m);
+    check(items[0].box.contentRect.width >= 60 - 0.5f,
+          "max-content floor: the label fits its button (content box 60, not a squeezed share)");
+    check(items[1].box.contentRect.y > items[0].box.contentRect.y ||
+              items[2].box.contentRect.y > items[0].box.contentRect.y,
+          "max-content floor: what does not fit beside it wraps to the next line");
+}
+
 static void testFlexBorderBoxColumnHeight() {
     printf("--- Flex: column height under box-sizing:border-box ---\n");
     // Same confusion on the block axis: `height:100px` with border-box sizing
@@ -924,6 +954,7 @@ static void testFlexNestedRowText() {
 void testFlexLayout() {
     testFlexNestedRowText();
     testFlexBorderBoxMinWidth();
+    testFlexMinWidthMaxContent();
     testFlexBorderBoxColumnHeight();
     testFlexContentBoxMinMax();
     testFlexColumnMaxHeightClamp();
