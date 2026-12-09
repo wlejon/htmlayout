@@ -40,6 +40,20 @@ namespace htmlayout::layout {
 
 using namespace ifc;
 
+// May a line break between content of `a` and content of `b`, two boxes inside
+// `root` (or `root` itself)? The innermost box holding both says so.
+static bool wrapsBetween(LayoutNode* a, LayoutNode* b, LayoutNode* root) {
+    auto holds = [](LayoutNode* outer, LayoutNode* inner) {
+        for (; inner; inner = inner->parent()) if (inner == outer) return true;
+        return false;
+    };
+    LayoutNode* common = a ? a : root;
+    while (common && common != root && !holds(common, b ? b : root)) common = common->parent();
+    if (!common) return true;
+    const std::string& ws = styleVal(common, Prop::WhiteSpace);
+    return ws != "nowrap" && ws != "pre";
+}
+
 void layoutBlockInlineContent(LayoutNode* node, float childAvailable, float fontSize,
                               TextMetrics& metrics, float& cursorY) {
     layoutInlineRun(node, childAvailable, fontSize, metrics, cursorY, InlineRunEnv{});
@@ -151,6 +165,10 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         const bool nContent = items[n].edge == 0;
         if (!pContent || !nContent) return true;   // only markers on that side
         if (items[p].isFloat || items[n].isFloat) return true;
+        // Between two items the white-space of the box holding both decides
+        // (CSS Text 3 §5.1): `<span nowrap><i inline-block></i>name</span>`
+        // stays whole in a block that wraps, atomic inline or not.
+        if (!wrapsBetween(items[p].owner, items[n].owner, node)) return false;
         return itemEndsInSpace(items[p]) || itemStartsInSpace(items[n]);
     };
 

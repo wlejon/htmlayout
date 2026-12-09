@@ -901,6 +901,30 @@ static void testNowrapSeamWhitespace() {
           "nowrap: two edge spaces at one seam collapse to one");
 }
 
+static void testNowrapInlineStaysWhole() {
+    printf("--- Inline: a nowrap inline box is not broken beside an inline-block ---\n");
+    // A chart legend's key: `<span nowrap><i inline-block></i>BBBB</span>`.
+    // The line broke after the swatch, leaving it alone on the line before.
+    FixedTextMetrics metrics;   // 10px per character, 20px line height
+    for (bool nowrap : {true, false}) {
+        InlineMockNode root; initBlock(root);
+        InlineMockNode t1; t1.isText = true; t1.text = "AAAA ";
+        InlineMockNode key; initInline(key);
+        if (nowrap) key.style["white-space"] = "nowrap";
+        InlineMockNode sw; initBlock(sw);
+        sw.style["display"] = "inline-block"; sw.style["width"] = "10px"; sw.style["height"] = "10px";
+        InlineMockNode t2; t2.isText = true; t2.text = "BBBB";
+        key.addChild(&sw); key.addChild(&t2);
+        root.addChild(&t1); root.addChild(&key);
+        layoutTree(&root, 75, metrics);   // "AAAA " and the swatch fit, the name doesn't
+        check(t2.box.textRuns.size() == 1, "the name is one run");
+        if (nowrap)
+            check(approx(sw.box.contentRect.x, 0) && approx(t2.box.textRuns[0].x, 10), "nowrap: swatch and name go to the next line together");
+        else
+            check(approx(sw.box.contentRect.x, 50), "normal: it may break after the swatch");
+    }
+}
+
 static void testMaxContentInlineSeamWhitespace() {
     printf("--- Max-content: white space between inline boxes ---\n");
     FixedTextMetrics metrics;   // 10px per character, 20px line height
@@ -1067,6 +1091,7 @@ void testInlineLayout() {
     testMaxContentSingleLineConsistency();
     testMaxContentKerningAcrossSpaces();
     testNowrapSeamWhitespace();
+    testNowrapInlineStaysWhole();
     testMaxContentInlineSeamWhitespace();
     testMaxContentFloatRun();
 }
