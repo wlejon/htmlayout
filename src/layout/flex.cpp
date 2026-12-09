@@ -759,10 +759,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             } else if (align == "baseline" && isRow) {
                 // Baseline alignment: the distance from an item's outer top
                 // edge to its first text baseline. The item has been laid out
-                // by now, so when its inline content recorded a baseline
-                // (box.baselineOffset — a block's last line, which for the
-                // one-line labels this serves is also its first) that is the
-                // answer. Otherwise synthesize the first line's baseline from
+                // by now, so when its inline content recorded its first line's
+                // baseline (box.firstBaselineOffset; baselineOffset is the
+                // last line's, which sank a one-line key to the last line of a
+                // wrapped value beside it) that is the answer. Otherwise
+                // synthesize the first line's baseline from
                 // the item's own font the way the line builder places a run:
                 // half-leading, then the ascent. The old arithmetic used the
                 // font-size as the ascent and ignored line-height entirely,
@@ -772,6 +773,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 auto itemBaselineOf = [&](auto* it) -> float {
                     LayoutNode* n = it->node;
                     float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
+                    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
                     if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
                     LayoutNode* sn = n->isTextNode() ? node : n;
                     float fs = resolveLength(styleVal(sn, Prop::FontSize), fontSize, fontSize);

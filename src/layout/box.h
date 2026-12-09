@@ -137,6 +137,10 @@ struct LayoutBox {
     // is the baseline of its last line box). Negative means "no baseline" —
     // per spec the parent then synthesizes one from the bottom margin edge.
     float baselineOffset = -1.0f;
+    // The first in-flow line's baseline, measured the same way: what flex and
+    // grid baseline alignment use (css-align-3 §9.1). Set by block inline
+    // layout; negative when the box has no line of its own.
+    float firstBaselineOffset = -1.0f;
 
     // Content extents of a non-replaced inline element, measured from its
     // first-line baseline (positive above/below). The element's own box is

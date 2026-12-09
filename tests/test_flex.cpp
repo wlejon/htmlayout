@@ -329,6 +329,23 @@ static void testFlexBaselineAlignment() {
     layoutTree(&root2, 400, m);
     check(approx(a2.box.contentRect.y - b2.box.contentRect.y, 5),
           "baseline: a 30px line box puts 5px of half-leading above the baseline");
+
+    // A one-line item beside one whose text wraps to two lines aligns with
+    // its first line, not its last: same font, so the same top edge. Aligned
+    // to the last line, the key sat a line below, beside the next row.
+    FlexMockNode root3; initFlexContainer(root3);
+    root3.style["align-items"] = "baseline";
+    FlexMockNode a3, b3, ta3, tb3;
+    initFlexItem(a3); initFlexItem(b3);
+    b3.style["width"] = "40px";
+    ta3.isText = true; ta3.text = "A";
+    tb3.isText = true; tb3.text = "wrapped onto two lines";
+    a3.addChild(&ta3); b3.addChild(&tb3);
+    root3.addChild(&a3); root3.addChild(&b3);
+    layoutTree(&root3, 400, m);
+    check(b3.box.contentRect.height > 25, "baseline: the long item wraps");
+    check(approx(a3.box.contentRect.y, b3.box.contentRect.y),
+          "baseline: a one-line item aligns with a wrapped item's first line");
 }
 
 static void testFlexGap() {

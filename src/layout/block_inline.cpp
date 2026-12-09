@@ -615,6 +615,13 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     if (!env.anonymous && !lines.empty()) {
         node->box.baselineOffset =
             (cursorY - lines.back().maxHeight) + lines.back().above;
+        // And its first line's baseline, the first run that has one: what
+        // flex and grid baseline alignment use (css-align-3 §9.1).
+        if (node->box.firstBaselineOffset < 0) {
+            float firstTop = cursorY;
+            for (const auto& l : lines) firstTop -= l.maxHeight;
+            node->box.firstBaselineOffset = firstTop + lines.front().above;
+        }
     }
 
     if (boxes.empty()) return;

@@ -569,6 +569,7 @@ void ItemCollector::inlineBox(LayoutNode* el, const InlineCtx& parent) {
     el->box.padding = resolveEdges(el, kPaddingProps, childAvailable, fs);
     el->box.border = resolveBorders(el, childAvailable, fs);
     el->box.baselineOffset = -1.0f;
+    el->box.firstBaselineOffset = -1.0f;
     el->box.inlineExtentAbove = -1.0f;
     el->box.inlineExtentBelow = -1.0f;
 
