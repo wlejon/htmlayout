@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/wlejon/htmlayout/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/htmlayout/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/wlejon/htmlayout/actions/workflows/codeql.yml/badge.svg)](https://github.com/wlejon/htmlayout/actions/workflows/codeql.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A standalone C++20 library for CSS parsing, selector matching, style cascade, and box layout. You provide the DOM tree and text measurement; `htmlayout` computes styles and positioned boxes without owning a DOM, renderer, or JavaScript engine.
 
@@ -35,11 +35,11 @@ LayoutNode* hit = hitTest(rootNode, mouseX, mouseY);
 
 ## Highlights
 
-- **CSS engine (`htmlayout::css`)**: W3C Syntax L3 parser, Selectors 4 (`:is()`, `:where()`, `:has()`, `:not()`), Cascade L5, `@layer`, `@container`, `@media`, `@supports`, `@import`, CSS nesting, `var()`, ~150 shorthands, CSS Color 4 (OKLCH, `color-mix()`, `light-dark()`), and 2D/3D transforms.
+- **CSS engine (`htmlayout::css`)**: W3C Syntax L3 parser, Selectors 4 (`:is()`, `:where()`, `:has()`, `:not()`), Cascade L5, `@layer`, `@container`, `@media`, `@supports`, `@import`, CSS nesting, `var()`, 240+ CSS properties with shorthand & logical-property expansion, CSS Color 4 (OKLCH, `color-mix()`, `light-dark()`), and 2D/3D transforms.
 - **Shadow DOM & SVG**: `:host`, `:host()`, `:host-context()`, `::slotted()`, `::part()`, scoped stylesheets, and SVG presentation attribute seeding.
 - **Layout engines (`htmlayout::layout`)**: Block (margin collapsing, floats), Inline, Flexbox, CSS Grid, Table, Multi-column, `line-clamp` / `-webkit-line-clamp`, `calc()`, `display: contents`, and intrinsic sizing (`min-content`, `max-content`, `fit-content`).
 - **Text & interaction**: UAX #9 rule L2 bidi line reordering, shaper-aware caret/selection geometry (`text_geometry.h`), and z-order hit testing with overflow clipping and `pointer-events`.
-- **Frame-rate performance**: incremental dirty-flag relayout (`layoutTreeIncremental()`), pass-scoped `MeasureCache` and `NodeStyleCache`, subject-keyed selector indexing, restyle-scoping hints, and `lastLayoutStats()`.
+- **Frame-rate performance**: incremental dirty-flag relayout (`layoutTree()` with `markDirty()` / `markSubtreeDirty()`), pass-scoped `MeasureCache` and `NodeStyleCache`, subject-keyed selector indexing, restyle-scoping hints, and `lastLayoutStats()`.
 - **Dual C++20 & C11 API**: links as `htmlayout::htmlayout` (C++20 + C11), `htmlayout::c` (pure-C11 `include/htmlayout/htmlayout_c.h`), or `htmlayout::shared` (`-DHTMLAYOUT_BUILD_SHARED=ON`), with CMake config and `pkg-config` install.
 
 ## Building & Testing
@@ -52,7 +52,7 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The single test binary (`htmlayout_test`) runs over 2,700 checks across CSS parsing, selectors, cascade, every formatting context, bidi, text geometry, hit testing, and incremental relayout.
+CTest runs `htmlayout_test` (over 2,900 C++20 checks across CSS parsing, selectors, cascade, every formatting context, bidi, text geometry, hit testing, and incremental relayout) and `htmlayout_c_api_test` (strict C11 API tests).
 
 To install CMake config files and `htmlayout.pc`:
 
