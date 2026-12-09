@@ -637,6 +637,69 @@ static void testGridRelativeOffset() {
     check(approx(item.box.contentRect.y, 15.0f), "grid relative: top offset");
 }
 
+static void testGridContentDistribution() {
+    printf("--- Grid: align-content and justify-content ---\n");
+    // Two 100px columns and two auto rows of 30px items in a 400x200 box:
+    // 200px of free width, 140px of free height.
+    struct Case { const char* value; float x1, x2, y1, y2; };
+    const Case cases[] = {
+        {"start", 0, 100, 0, 30},
+        {"center", 100, 200, 70, 100},
+        {"end", 200, 300, 140, 170},
+        {"space-between", 0, 300, 0, 170},
+        {"space-around", 50, 250, 35, 135},
+        {"space-evenly", 200.0f / 3, 100 + 400.0f / 3, 140.0f / 3, 30 + 280.0f / 3},
+    };
+    for (const Case& k : cases) {
+        CovNode grid; grid.initGrid();
+        grid.style_["grid-template-columns"] = "100px 100px";
+        grid.style_["width"] = "400px";
+        grid.style_["height"] = "200px";
+        grid.style_["align-content"] = k.value;
+        grid.style_["justify-content"] = k.value;
+        CovNode items[4], inner[4];
+        for (int i = 0; i < 4; i++) {
+            items[i].initBlock();
+            inner[i].initBlock();
+            inner[i].style_["height"] = "30px";
+            items[i].addChild(&inner[i]);
+            grid.addChild(&items[i]);
+        }
+        CovMetrics m;
+        layoutTree(&grid, 800, m);
+        const std::string name = std::string("grid content ") + k.value;
+        check(approx(items[0].box.contentRect.x, k.x1) && approx(items[1].box.contentRect.x, k.x2), (name + ": columns").c_str());
+        check(approx(items[0].box.contentRect.y, k.y1) && approx(items[2].box.contentRect.y, k.y2), (name + ": rows").c_str());
+        check(approx(items[0].box.contentRect.height, 30), (name + ": auto rows keep their content's height").c_str());
+    }
+
+    // normal still stretches the auto rows over the container.
+    CovNode grid; grid.initGrid();
+    grid.style_["grid-template-columns"] = "100px";
+    grid.style_["width"] = "400px";
+    grid.style_["height"] = "200px";
+    CovNode item, inner;
+    item.initBlock(); inner.initBlock();
+    inner.style_["height"] = "30px";
+    item.addChild(&inner);
+    grid.addChild(&item);
+    CovMetrics m;
+    layoutTree(&grid, 800, m);
+    check(approx(item.box.contentRect.height, 200), "grid content normal: the auto row stretches");
+
+    // An item spanning both columns covers the space put between them.
+    CovNode wide; wide.initGrid();
+    wide.style_["grid-template-columns"] = "100px 100px";
+    wide.style_["width"] = "400px";
+    wide.style_["justify-content"] = "space-between";
+    CovNode span; span.initBlock();
+    span.style_["grid-column"] = "1 / span 2";
+    span.style_["height"] = "20px";
+    wide.addChild(&span);
+    layoutTree(&wide, 800, m);
+    check(approx(span.box.contentRect.width, 400), "grid content space-between: a spanning item covers the gap");
+}
+
 void testCoverageGridFlex() {
     // Flex layout
     testFlexColumnReverse();
@@ -656,6 +719,7 @@ void testCoverageGridFlex() {
     testGridMinmax();
     testGridAutoTrack();
     testGridRowTemplate();
+    testGridContentDistribution();
 
     // Table layout
     testTableBasicStructure();

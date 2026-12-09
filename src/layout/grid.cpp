@@ -413,11 +413,42 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             if (stretches(tracks[i])) sizes[i] += share;
         }
     };
-    {
-        const std::string& jc = styleVal(node, Prop::JustifyContent);
-        if (jc.empty() || jc == "normal" || jc == "stretch")
-            stretchAuto(colSizes, colTracks, containerWidth, colGap);
-    }
+    // Only normal and stretch grow auto tracks; any other content alignment
+    // leaves them at their size and places the group of tracks instead.
+    auto stretchesTracks = [](const std::string& v) { return v.empty() || v == "normal" || v == "stretch"; };
+    // Content distribution (CSS Box Alignment §5): where the tracks start in
+    // the container, and the space added between neighbours. The space-*
+    // values fall back to start when the tracks overflow.
+    struct Distribution { float start = 0.0f, between = 0.0f; };
+    auto distribute = [](const std::string& align, const std::vector<float>& sizes,
+                         float available, float gap) {
+        Distribution d;
+        const size_t n = sizes.size();
+        if (n == 0 || available <= 0) return d;
+        float free = available - gap * static_cast<float>(n - 1);
+        for (float s : sizes) free -= s;
+        if (align == "center") d.start = free * 0.5f;
+        else if (align == "end" || align == "flex-end" || align == "right") d.start = free;
+        else if (free > 0) {
+            if (align == "space-between") {
+                if (n > 1) d.between = free / static_cast<float>(n - 1);
+            } else if (align == "space-around") {
+                d.between = free / static_cast<float>(n);
+                d.start = d.between * 0.5f;
+            } else if (align == "space-evenly") {
+                d.between = free / static_cast<float>(n + 1);
+                d.start = d.between;
+            }
+        }
+        return d;
+    };
+    const std::string& justifyContent = styleVal(node, Prop::JustifyContent);
+    const std::string& alignContent = styleVal(node, Prop::AlignContent);
+    if (stretchesTracks(justifyContent)) stretchAuto(colSizes, colTracks, containerWidth, colGap);
+    const Distribution colDist = distribute(justifyContent, colSizes, containerWidth, colGap);
+    // From here on the column gap includes the distributed space, so an item
+    // spanning several columns covers it.
+    colGap += colDist.between;
 
     // Resolve container height: a percentage height against an indefinite
     // containing block (node->availableHeight <= 0) computes to auto (-1.0f),
@@ -512,15 +543,17 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowContentSizes, rowContentSizes,
                                  rowContentSizes);
 
-    stretchAuto(rowSizes, rowTracks, rowAvailable, rowGap);
+    if (stretchesTracks(alignContent)) stretchAuto(rowSizes, rowTracks, rowAvailable, rowGap);
+    const Distribution rowDist = distribute(alignContent, rowSizes, rowAvailable, rowGap);
+    rowGap += rowDist.between;
 
     // Compute track positions (cumulative offsets)
-    std::vector<float> colPositions(numCols + 1, 0);
+    std::vector<float> colPositions(numCols + 1, colDist.start);
     for (size_t c = 0; c < numCols; c++) {
         colPositions[c + 1] = colPositions[c] + colSizes[c] + (c + 1 < numCols ? colGap : 0);
     }
 
-    std::vector<float> rowPositions(numRows + 1, 0);
+    std::vector<float> rowPositions(numRows + 1, rowDist.start);
     for (size_t r = 0; r < numRows; r++) {
         rowPositions[r + 1] = rowPositions[r] + rowSizes[r] + (r + 1 < numRows ? rowGap : 0);
     }
