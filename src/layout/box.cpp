@@ -2,6 +2,7 @@
 #include "layout/box.h"
 #include "css/transform.h"
 #include "layout/formatting_context.h"
+#include "layout/hit_lines.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/measure_cache.h"
@@ -703,7 +704,8 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // extended us past the border box, but the node itself is not hittable
     // there). pointer-events:none keeps this node out of the result even
     // when the point is inside.
-    if (insideBounds && !pointerEventsNone && !escape.active) return node;
+    if (insideBounds && !pointerEventsNone && !escape.active &&
+        onOwnLines(node, testX, testY, offsetX, offsetY, absX, absY)) return node;
     return nullptr;
 }
 

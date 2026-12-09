@@ -1,5 +1,6 @@
 add_library(htmlayout_layout STATIC
     box.cpp
+    hit_lines.cpp
     block.cpp
     block_floats.cpp
     block_inline.cpp

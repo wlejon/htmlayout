@@ -530,6 +530,30 @@ static void testNaturalWidthAbsoluteCells() {
           "cells positioned against the scroller itself count too");
 }
 
+// Two sentences in one paragraph, the second wrapping: its box spans both
+// lines and so covers the first, but the first line's start is still the first.
+static void testHitWrappedInline() {
+    printf("--- HitTest: wrapped inline siblings ---\n");
+    HitMockNode root; initBlock(root);
+    root.style["width"] = "200px";   // 20 characters of 10px
+    HitMockNode a, b, ta, tb;
+    initBlock(a, "span"); initBlock(b, "span");
+    a.style["display"] = "inline"; b.style["display"] = "inline";
+    ta.isText = tb.isText = true;
+    ta.text = "aaaa aaaa ";
+    tb.text = "bbbb bbbb bbbb bbbb bbbb";
+    a.addChild(&ta); b.addChild(&tb);
+    root.addChild(&a); root.addChild(&b);
+
+    HitTextMetrics m;
+    layoutTree(&root, 800, m);
+    auto owner = [](LayoutNode* n) { return n && n->isTextNode() ? n->parent() : n; };
+    check(owner(hitTest(&root, 15, 10)) == &a, "the first line's start is the first span");
+    check(owner(hitTest(&root, 130, 10)) == &b, "its end is where the second begins");
+    check(owner(hitTest(&root, 15, 30)) == &b, "the second line is the second span");
+    check(owner(hitTest(&root, 190, 30)) != &a, "and nothing of the first is there");
+}
+
 static void testHitNull() {
     printf("--- HitTest: null ---\n");
     check(hitTest(nullptr, 50, 50) == nullptr, "null root returns null");
@@ -551,5 +575,6 @@ void testHitTest() {
     testHitBlockInInlineRegrow();
     testNaturalWidthWideChild();
     testNaturalWidthAbsoluteCells();
+    testHitWrappedInline();
     testHitNull();
 }
