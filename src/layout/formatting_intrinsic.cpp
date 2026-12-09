@@ -78,6 +78,31 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
     return w;
 }
 
+// Is this box's content one line that cannot break: `white-space: nowrap` text
+// and plain inline boxes of it, with no <br>? Then its min-content width is the
+// whole line, not its widest piece: there is no break between
+// `<span>name</span><span>kind</span>` in a nowrap cell any more than inside
+// either of them.
+static bool isOneUnbreakableLine(LayoutNode* node) {
+    if (styleVal(node, Prop::WhiteSpace) != "nowrap") return false;
+    const std::string& d = styleVal(node, Prop::Display);
+    if (d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid") return false;
+    for (auto* child : getLayoutChildren(node)) {
+        if (child->isTextNode()) continue;
+        if (styleVal(child, Prop::Display) == "none") continue;
+        const std::string& pos = styleVal(child, Prop::Position);
+        if (pos == "absolute" || pos == "fixed") continue;
+        const std::string& fl = styleVal(child, Prop::Float);
+        if (fl == "left" || fl == "right") return false;
+        if (styleVal(child, Prop::Display) != "inline") return false;
+        if (child->tagName() == "br" || child->tagName() == "BR") return false;
+        float iw = 0, ih = 0;
+        if (child->intrinsicSize(iw, ih, 0.0f)) return false;
+        if (!isOneUnbreakableLine(child)) return false;
+    }
+    return true;
+}
+
 // Does the first (or last) text this inline subtree contributes begin (or end)
 // with collapsible white space?
 //
@@ -179,6 +204,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             return minW;
         }
     }
+
+    if (isOneUnbreakableLine(node)) return computeMaxContentWidth(node, metrics);
 
     float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;

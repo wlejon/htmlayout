@@ -519,6 +519,45 @@ static void testBottomAnchoredAutoHeight() {
     check(near(col.box.contentRect.height, 30), "in-flow column-reverse is content-tall");
 }
 
+// A nowrap line of several inline boxes breaks nowhere, so its min-content is
+// the line: a table header `<span>name</span> <span>kind</span>` got a column
+// as wide as the name alone, and the kind was cut off.
+static void testNowrapInlinesMinContent() {
+    printf("--- Sizing: a nowrap line of inline boxes is its own min-content ---\n");
+    SMetrics m;
+    SNode cell; cell.init(); cell.style_["white-space"] = "nowrap";
+    SNode name; name.init("inline"); name.tag = "span"; name.style_["white-space"] = "nowrap";
+    name.style_["margin-right"] = "6px";
+    SNode kind; kind.init("inline"); kind.tag = "span"; kind.style_["white-space"] = "nowrap";
+    SNode t1; t1.isText = true; t1.text = "divergence"; name.addChild(&t1);
+    SNode t2; t2.isText = true; t2.text = "kind"; kind.addChild(&t2);
+    cell.addChild(&name); cell.addChild(&kind);
+    const float whole = computeMaxContentWidth(&cell, m);
+    check(near(computeMinContentWidth(&cell, m), whole), "nowrap: min-content is the whole line");
+    check(whole > computeMinContentWidth(&name, m) + 6, "which is wider than its widest box");
+
+    // Where the line may break, the widest piece is still enough.
+    SNode cell2; cell2.init();
+    SNode a; a.init("inline"); a.tag = "span";
+    SNode b; b.init("inline"); b.tag = "span";
+    SNode t3; t3.isText = true; t3.text = "divergence "; a.addChild(&t3);
+    SNode t4; t4.isText = true; t4.text = "kind"; b.addChild(&t4);
+    cell2.addChild(&a); cell2.addChild(&b);
+    check(computeMinContentWidth(&cell2, m) < computeMaxContentWidth(&cell2, m), "normal: it may break between them");
+
+    // A <br> breaks a nowrap line too.
+    SNode cell3; cell3.init(); cell3.style_["white-space"] = "nowrap";
+    SNode t5; t5.isText = true; t5.text = "divergence";
+    SNode br; br.init("inline"); br.tag = "br"; br.style_["white-space"] = "nowrap";
+    SNode t6; t6.isText = true; t6.text = "kind";
+    cell3.addChild(&t5); cell3.addChild(&br); cell3.addChild(&t6);
+    for (const char* tag : {"br", "BR"}) {   // a host may report either case
+        br.tag = tag;
+        cell3.cachedMinContentW = -1.0f;
+        check(near(computeMinContentWidth(&cell3, m), computeMinContentWidth(&name, m)), "nowrap with <br>: the widest line");
+    }
+}
+
 void testSizingFixes() {
     printf("=== Sizing fixes ===\n");
     testBorderBoxMinMax();
@@ -531,4 +570,5 @@ void testSizingFixes() {
     testHiddenSubtreeClearsBoxes();
     testPercentWidthColumnFlexItem();
     testInlineBlockMinMaxWidth();
+    testNowrapInlinesMinContent();
 }
