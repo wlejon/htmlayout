@@ -249,6 +249,12 @@ const std::vector<PropertyDef>& knownProperties() {
         // own luminance / alpha mode.
         {"mask",              "none",       false},
         {"mask-type",         "luminance",  false},
+        // CSS Masking: an image (a gradient) whose alpha is the element's
+        // coverage, laid out over its border box as a background is.
+        {"mask-image",        "none",       false},
+        {"mask-size",         "auto",       false},
+        {"mask-position",     "0% 0%",      false},
+        {"mask-repeat",       "repeat",     false},
         {"mix-blend-mode",    "normal",     false},
         {"isolation",         "auto",       false},
         {"object-fit",        "fill",       false},
