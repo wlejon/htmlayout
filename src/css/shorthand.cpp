@@ -355,6 +355,9 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (!isShorthandProperty(property))
         return {{property, value}};
 
+    // -webkit-mask-*: the unprefixed longhand, the value as written.
+    if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
+
     auto parts = splitValue(value);
     if (parts.empty()) return {{property, value}};
 

@@ -89,6 +89,13 @@ static void testInheritance() {
     check(sv(childStyle, "box-shadow") == "none", "cascade: child gets initial box-shadow, not inherited");
     check(sv(parentStyle, "mask-image") == "linear-gradient(black, transparent)", "cascade: mask-image is kept");
     check(sv(childStyle, "mask-image") == "none", "cascade: child gets initial mask-image, not inherited");
+
+    Cascade prefixed;
+    prefixed.addStylesheet(parse(".m { -webkit-mask-image: linear-gradient(red, blue); -webkit-mask-size: 10px 20px; }"));
+    MockElement m; m.tag = "div"; m.classes = "m";
+    auto ms = prefixed.resolve(m);
+    check(sv(ms, "mask-image") == "linear-gradient(red, blue)", "cascade: -webkit-mask-image sets mask-image");
+    check(sv(ms, "mask-size") == "10px 20px", "cascade: -webkit-mask-size sets mask-size");
 }
 
 static void testInitialValues() {
