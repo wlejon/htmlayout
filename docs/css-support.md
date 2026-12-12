@@ -47,6 +47,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Transforms**: `transform` and `transform-origin` parsed into a 2D affine matrix or 4×4 matrix (3D functions: `translate3d`, `translateZ`, `scale3d`, `scaleZ`, `rotateX`/`Y`/`Z`, `rotate3d`, `perspective`, `matrix3d`) for consumer-side rendering.
 - **SVG presentation properties**: `fill`, `stroke*`, `clip-path`, `paint-order`, `marker-*`, `text-anchor`, `dominant-baseline`, `stop-color`, etc. are settable via CSS and seeded from the matching presentation attribute as the lowest-priority declaration. `direction` and `unicode-bidi` are seeded only on SVG text content elements.
 - **Masks**: `mask-image`, `mask-size`, `mask-position`, `mask-repeat` (not inherited), their `-webkit-` names, and the `mask` / `-webkit-mask` shorthands, read as `background`'s layers are; `mask` itself keeps its value, an SVG element's `url(#id)` reference, which sets no `mask-image`. Painting the mask is the consumer's.
+- **Scroll insets**: `scroll-padding-*` and `scroll-margin-*` with their box shorthands, for the consumer's scroll-into-view.
 - **Restyle-scoping hints**: `usesHoverPseudo()`, `hoverCanAffect()`, `hoverInvalidatesDescendants()`, `hoverAffectsSiblings()`, `classAffectsDescendants()`, `hasPseudoElementRules()`, `usesContainerQueries()`, and `usesForcedInherit()` let consumers skip work a change cannot reach.
 
 ## Layout Engine (`htmlayout::layout`)
