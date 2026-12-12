@@ -132,6 +132,9 @@ const std::vector<PropertyDef>& knownProperties() {
 
         // Visual effects (not layout-affecting, but tracked for cascade)
         {"box-shadow",        "none",       false},
+        // Inherited (CSS Text Decoration 3 §4): a glow set on a heading's
+        // box reaches the text of the boxes inside it.
+        {"text-shadow",       "none",       true},
         {"border-radius",     "0",          false},
         {"border-top-left-radius",     "0", false},
         {"border-top-right-radius",    "0", false},

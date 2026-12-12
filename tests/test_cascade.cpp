@@ -72,7 +72,8 @@ static void testInlineStyle() {
 static void testInheritance() {
     printf("--- Cascade: inheritance ---\n");
     Cascade cascade;
-    cascade.addStylesheet(parse(".parent { color: red; font-size: 18px; margin-top: 10px; }"));
+    cascade.addStylesheet(parse(".parent { color: red; font-size: 18px; margin-top: 10px; "
+                                "text-shadow: 0 0 4px blue; box-shadow: 0 0 4px blue; }"));
 
     MockElement parent; parent.tag = "div"; parent.classes = "parent";
     MockElement child; child.tag = "span";
@@ -83,6 +84,8 @@ static void testInheritance() {
     check(childStyle["color"] == "red", "cascade: child inherits color from parent");
     check(childStyle["font-size"] == "18px", "cascade: child inherits font-size from parent");
     check(sv(childStyle, "margin-top") == "0", "cascade: child gets initial margin-top, not inherited");
+    check(sv(childStyle, "text-shadow") == "0 0 4px blue", "cascade: child inherits text-shadow");
+    check(sv(childStyle, "box-shadow") == "none", "cascade: child gets initial box-shadow, not inherited");
 }
 
 static void testInitialValues() {
