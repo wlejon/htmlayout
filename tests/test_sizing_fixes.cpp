@@ -576,6 +576,29 @@ static void testMaxContentInlineRunBesideBlock() {
           "max-content: text and an inline element before a block sum on their line");
 }
 
+static void testFlexTextItemWraps() {
+    printf("--- Sizing: a shrunk text flex item wraps ---\n");
+    SMetrics m;
+    // A 200px row: "aaaa bbbb cccc dddd" (190px) beside a 100px chip that
+    // won't shrink. The text item shrinks to 100px and wraps onto two lines.
+    SNode row; row.init("flex"); row.style_["width"] = "200px";
+    SNode t; t.textNode("aaaa bbbb cccc dddd");
+    SNode chip; chip.init(); chip.style_["width"] = "100px"; chip.style_["flex-shrink"] = "0";
+    row.addChild(&t); row.addChild(&chip);
+    layoutTree(&row, 1200, m);
+    check(near(t.box.contentRect.width, 100), "the text item shrinks to the space left");
+    check(t.box.textRuns.size() == 2, "and breaks into two lines");
+    check(near(row.box.contentRect.height, 40), "the row grows to the two lines");
+    check(!t.box.textRuns.empty() && t.box.textRuns.back().x + t.box.textRuns.back().width <= chip.box.contentRect.x + 0.5f,
+          "no line runs under the chip");
+
+    // Room enough: one line, no runs (painted from its box).
+    row.style_["width"] = "400px";
+    markDirty(&row);
+    layoutTree(&row, 1200, m);
+    check(t.box.textRuns.empty() && near(row.box.contentRect.height, 20), "with room it stays one line");
+}
+
 void testSizingFixes() {
     printf("=== Sizing fixes ===\n");
     testBorderBoxMinMax();
@@ -590,4 +613,5 @@ void testSizingFixes() {
     testInlineBlockMinMaxWidth();
     testNowrapInlinesMinContent();
     testMaxContentInlineRunBesideBlock();
+    testFlexTextItemWraps();
 }

@@ -51,6 +51,18 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
 
 std::string collapsedFlexLineText(std::string_view text, const std::string& whiteSpace);
 
+// Lays a row container's text-node item (an anonymous flex item) out at its
+// resolved `width`: when that is narrower than its one line (`natural`, the
+// width collectAndMeasureFlexItems measured) and the
+// container's white-space wraps, the text breaks into lines, recorded as the
+// node's textRuns relative to its content box (offsetFlexTextRuns moves them
+// once the item is placed). Sets and returns the content height.
+float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, float natural,
+                       float fontSize, TextMetrics& metrics);
+
+// Moves a text-node item's runs by its placed content origin.
+void offsetFlexTextRuns(LayoutNode* text);
+
 void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,

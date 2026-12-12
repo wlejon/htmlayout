@@ -70,6 +70,51 @@ std::string collapsedFlexLineText(std::string_view text, const std::string& whit
     return out;
 }
 
+float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, float natural,
+                       float fontSize, TextMetrics& metrics) {
+    auto& box = text->box;
+    box.textRuns.clear();
+    const std::string& ws = styleVal(container, Prop::WhiteSpace);
+    const bool wraps = !(ws == "nowrap" || ws == "pre");
+    const std::string& fontFamily = styleVal(container, Prop::FontFamily);
+    const std::string& fontWeight = styleVal(container, Prop::FontWeight);
+    // One line's height, as collectAndMeasureFlexItems measured it.
+    const float lineH = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+    box.contentRect.width = width;
+    box.contentRect.height = lineH;
+    if (!wraps || width + kFitSlack >= natural || width <= 0) return lineH;
+    FontFeatureScope features(metrics, fontFeaturesOf(container));
+    const std::string shaped = applyTextTransform(collapsedFlexLineText(text->textContent(), ws),
+                                                  styleVal(container, Prop::TextTransform));
+    const auto lines = breakTextIntoRuns(shaped, width, fontFamily, fontSize, fontWeight, ws, metrics,
+                                         styleVal(container, Prop::OverflowWrap),
+                                         styleVal(container, Prop::WordBreak));
+    if (lines.size() <= 1) return lineH;
+    float y = 0;
+    for (const auto& l : lines) {
+        PlacedTextRun r;
+        r.srcStart = l.srcStart;
+        r.srcEnd = l.srcEnd;
+        r.x = 0;
+        r.y = y;
+        r.width = l.width;
+        r.height = lineH;
+        r.text = l.text;
+        box.textRuns.push_back(std::move(r));
+        y += lineH;
+    }
+    box.contentRect.height = y;
+    return y;
+}
+
+void offsetFlexTextRuns(LayoutNode* text) {
+    auto& box = text->box;
+    for (auto& r : box.textRuns) {
+        r.x += box.contentRect.x;
+        r.y += box.contentRect.y;
+    }
+}
+
 void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,

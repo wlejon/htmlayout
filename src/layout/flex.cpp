@@ -266,8 +266,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             // Text nodes (anonymous flex items) already have their size set
             if (item->node->isTextNode()) {
                 if (isRow) {
-                    item->node->box.contentRect.width = item->finalMain;
-                    item->crossSize = item->node->box.contentRect.height;
+                    // Shrunk below its one line, it wraps.
+                    item->crossSize = wrapFlexTextItem(node, item->node, item->finalMain, item->flexBasis, fontSize, metrics);
                 } else {
                     item->node->box.contentRect.height = item->finalMain;
                     item->crossSize = item->node->box.contentRect.width;
@@ -811,7 +811,10 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                         float stretchCross = line.crossSize -
                             ib.margin.top - ib.margin.bottom - vExtra;
                         if (stretchCross > 0) {
-                            relayoutStretchedRowItem(item, stretchCross, vExtra, metrics);
+                            // A text item has no content box to lay out again (and
+                            // that would drop the lines it wrapped into).
+                            if (!item->node->isTextNode())
+                                relayoutStretchedRowItem(item, stretchCross, vExtra, metrics);
                             item->node->box.contentRect.height = stretchCross;
                         }
                     }
@@ -855,6 +858,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 item->node->box.contentRect.x = crossPos +
                     item->node->box.margin.left + item->node->box.padding.left + item->node->box.border.left;
             }
+            if (item->node->isTextNode()) offsetFlexTextRuns(item->node);
 
             // Apply position: relative offset
             const std::string& childPos = styleVal(item->node, Prop::Position);
