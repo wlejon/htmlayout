@@ -556,6 +556,14 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // returning `node` below — children are still traversed normally.
     bool pointerEventsNone = (styleVal(node, Prop::PointerEvents) == "none");
 
+    // A sticky box, and all in it, is hit where the host's clamp paints it.
+    if (styleVal(node, Prop::Position) == "sticky") {
+        float sdx = 0.0f, sdy = 0.0f;
+        node->stickyOffsetPx(sdx, sdy);
+        offsetX += sdx;
+        offsetY += sdy;
+    }
+
     // Subtree prune: box.hitBounds (cached at layout time) is the union of this
     // node and every descendant, in the same space as the incoming point + the
     // accumulated offset. If the point is outside it, nothing here can be hit —

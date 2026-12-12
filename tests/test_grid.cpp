@@ -404,8 +404,9 @@ static void testPositionSticky() {
     GridMetrics metrics;
     layoutTree(&root, 800.0f, metrics);
 
-    // Sticky behaves like relative during initial layout
-    check(approx(child.box.contentRect.y, 10.0f), "sticky: offset by top:10px");
+    // A sticky box's offsets are its scroll-time clamp's (the host's), not
+    // relative shifts: layout leaves it where the flow put it.
+    check(approx(child.box.contentRect.y, 0.0f), "sticky: top:10px does not shift it in layout");
     check(approx(root.box.contentRect.height, 50.0f), "sticky: doesn't affect parent height");
 }
 

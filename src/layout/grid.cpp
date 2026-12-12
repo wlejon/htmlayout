@@ -634,9 +634,9 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         item.node->box.contentRect.y = areaY + alignOffsetY +
             item.node->box.margin.top + item.node->box.padding.top + item.node->box.border.top;
 
-        // Apply position: relative offset
+        // Apply position: relative offset (not sticky's: block.cpp)
         const std::string& childPos = styleVal(item.node, Prop::Position);
-        if (childPos == "relative" || childPos == "sticky") {
+        if (childPos == "relative") {
             float childFontSize = resolveLength(styleVal(item.node, Prop::FontSize), fontSize, fontSize);
             if (childFontSize <= 0) childFontSize = fontSize;
             const std::string& topVal = styleVal(item.node, Prop::Top);

@@ -637,9 +637,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             floats.push_back(fr);
         }
 
-        // Apply position: relative/sticky offset after normal positioning
-        // (sticky behaves like relative during layout; scroll clamping is a paint-time concern)
-        if (childPos == "relative" || childPos == "sticky") {
+        // Apply position: relative offset after normal positioning. (A sticky
+        // box's offsets are thresholds for its scroll-time clamp, which the
+        // host applies; in layout it stays where the flow put it.)
+        if (childPos == "relative") {
             float childFontSize = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
             if (childFontSize <= 0) childFontSize = fontSize;
             const std::string& topVal = styleVal(child, Prop::Top);

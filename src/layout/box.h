@@ -240,6 +240,12 @@ struct LayoutNode {
     virtual float scrollLeftPx() const { return 0.0f; }
     virtual float scrollTopPx()  const { return 0.0f; }
 
+    // A position: sticky box's scroll-time clamp: how far from where layout
+    // put it the host paints it now (layout leaves a sticky box in flow; its
+    // offsets are thresholds against the scrollport, which the host owns).
+    // Hit testing adds it. Default 0.
+    virtual void stickyOffsetPx(float& dx, float& dy) const { dx = 0.0f; dy = 0.0f; }
+
     // Generated content boxes for ::before / ::after. Consumers return a
     // synthesized LayoutNode for each pseudo-element whose `content` resolves
     // to a non-empty string, otherwise null. The pseudo is treated as an

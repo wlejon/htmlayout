@@ -374,7 +374,7 @@ Outside a pass, reads go to the live map.
 
 ## Known Limitations
 
-- **Positioning**: `position: sticky` applies a static offset only; scroll-based clamping is not performed (layout-time only).
+- **Positioning**: `position: sticky` stays in flow in layout (its offsets are thresholds, not shifts); the scroll-time clamp is the host's, reported through `LayoutNode::stickyOffsetPx()`, which hit testing adds.
 - **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`fontFaces()` / `keyframes()`) for the consumer to act on; the engine loads no fonts and runs no animations. `@scope` is not implemented.
 - **Animations & transitions**: parsed, never advanced — no time-varying values.
 - **Bidirectional text**: the engine reorders lines and honors isolates, but does not implement the UAX #9 W/N rules that assign character levels; supply those via `TextMetrics::bidiLevels()`.

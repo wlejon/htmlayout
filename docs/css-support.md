@@ -64,7 +64,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vmin`, `vmax`, `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `in`, `pc`.
 - **`calc()`**: basic math (`+`, `-`, `*`, `/`) with nested parentheses.
 - **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`.
-- **Display & positioning**: `display: contents` (children promoted into parent formatting context), `position: relative`, `absolute`, `fixed`, `sticky` (layout-time positioning), and stacking contexts from `z-index`, `position`, `opacity`, `transform`, `filter`, and `isolation`.
+- **Display & positioning**: `display: contents` (children promoted into parent formatting context), `position: relative`, `absolute`, `fixed`, `sticky` (in flow; the host clamps it as it scrolls), and stacking contexts from `z-index`, `position`, `opacity`, `transform`, `filter`, and `isolation`.
 - **Bidirectional text**: per-line reordering (UAX #9 rule L2) across inline element boundaries, `direction`/`unicode-bidi` isolates, and RTL-aware caret and selection geometry. Character-level resolution comes from the consumer's `TextMetrics::bidiLevels()`; without it, whole boxes are still reordered by their declared `direction`.
 - **Hit testing**: z-order, overflow clipping, and `pointer-events`.
 - **Text geometry queries**: caret rect, selection rectangles, and text-node hit testing for editor/selection UIs. Caret positions come from the consumer's shaper cluster map when provided, so ligatures and kerning land accurately.
@@ -91,7 +91,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 ## Current Limitations
 
-- **Positioning**: `position: sticky` applies a static offset only; scroll-based clamping is not performed (layout-time only).
+- **Positioning**: `position: sticky` stays in flow in layout; the scroll-time clamp is the host's (`LayoutNode::stickyOffsetPx()`, which hit testing adds).
 - **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`Cascade::fontFaces()` / `Cascade::keyframes()`) for the consumer to act on, but the engine does no font loading or animation. `@scope` is not implemented.
 - **Animations & transitions**: parsed, not executed — transitions and animations produce no time-varying values.
 - **Bidirectional text**: the engine reorders each line (rule L2) and honors `direction` isolates, but does not implement the UAX #9 W/N rules that assign character levels. Supply them from ICU (or equivalent) via `TextMetrics::bidiLevels()` / `bidiAware()`; the default reports one uniform level, reordering boxes but not characters inside a mixed-direction run.
