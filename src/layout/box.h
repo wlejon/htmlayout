@@ -163,6 +163,10 @@ struct LayoutBox {
     // hit testing from O(element count) into O(tree depth). Computed by the
     // post-order pass at the end of layoutTree(). width < 0 is the sentinel for
     // "not computed" — hitTest then skips pruning and walks the whole tree.
+    // The pass reuses a subtree's bounds when it did not lay that subtree out,
+    // so a change that moves where a box is hit without moving its box (a
+    // transform) resets width to < 0 on the box and each ancestor, and the
+    // next layoutTree() recomputes just that chain.
     Rect hitBounds{0, 0, -1, -1};
 
     // Scrollable overflow: hitBounds without the fixed-position boxes that
