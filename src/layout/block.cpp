@@ -520,6 +520,16 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             childLeftOffset = leftEdge;
         }
 
+        // A block never decides an in-flow child's height. On a repeat visit
+        // in this pass the child's box still holds its last visit's answer
+        // (a measure at another width, when an outer grid or flex sized this
+        // block first), and layoutNode takes the box it is re-entered with as
+        // its container's decision: a grid then stretched its auto rows to
+        // that stale height. Ask afresh, as a first visit does.
+        if (child->lastLayoutPass == currentLayoutPass()) {
+            const std::string& childH = styleVal(child, Prop::Height);
+            if (childH.empty() || childH == "auto") child->box.contentRect.height = 0.0f;
+        }
         layoutNode(child, inFlowAvail, metrics);
 
         float childMarginTop = child->box.margin.top;
