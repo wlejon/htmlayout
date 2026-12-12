@@ -525,10 +525,20 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // (a measure at another width, when an outer grid or flex sized this
         // block first), and layoutNode takes the box it is re-entered with as
         // its container's decision: a grid then stretched its auto rows to
-        // that stale height. Ask afresh, as a first visit does.
+        // that stale height. Ask afresh, as a first visit does — unless the
+        // last visit already asked this very question afresh (no preset
+        // height, the same keyed inputs): then the box holds its answer, and
+        // layoutNode hands that back without laying out again, so zeroing it
+        // would leave the child 0 tall (a canvas lost its intrinsic height).
         if (child->lastLayoutPass == currentLayoutPass()) {
             const std::string& childH = styleVal(child, Prop::Height);
-            if (childH.empty() || childH == "auto") child->box.contentRect.height = 0.0f;
+            const bool answered = !child->box.dirty &&
+                child->visitPresetH == 0.0f &&
+                child->visitPresetW == child->box.contentRect.width &&
+                child->cachedAvailWidth == inFlowAvail &&
+                child->cachedAvailHeight == child->availableHeight &&
+                child->cachedOverrideWidth == child->overrideContentWidth;
+            if ((childH.empty() || childH == "auto") && !answered) child->box.contentRect.height = 0.0f;
         }
         layoutNode(child, inFlowAvail, metrics);
 
