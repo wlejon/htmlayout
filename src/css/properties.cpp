@@ -424,6 +424,7 @@ bool isShorthandProperty(std::string_view property) {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
+        "mask", "-webkit-mask",
     };
     return kExpandable.find(property) != kExpandable.end();
 }

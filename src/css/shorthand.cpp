@@ -358,6 +358,26 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     // -webkit-mask-*: the unprefixed longhand, the value as written.
     if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
 
+    // mask / -webkit-mask: its layers read as background's are (image,
+    // position / size, repeat), set on the mask longhands. `mask` itself is
+    // kept as written: an SVG element's mask is that reference (url(#m)),
+    // which is no image, so it sets no mask-image.
+    if (property == "mask" || property == "-webkit-mask") {
+        std::vector<ExpandedDecl> out = {{"mask", value}};
+        std::string v = value;
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(v.begin());
+        const bool fragment = v.rfind("url(#", 0) == 0 || v.rfind("url('#", 0) == 0 || v.rfind("url(\"#", 0) == 0;
+        for (auto& d : expandBackgroundShorthand(value)) {
+            const std::string_view n = d.property;
+            if (n == "background-image" || n == "background-position" ||
+                n == "background-size" || n == "background-repeat") {
+                if (fragment && n == "background-image") continue;
+                out.push_back({"mask-" + std::string(n.substr(11)), d.value});
+            }
+        }
+        return out;
+    }
+
     auto parts = splitValue(value);
     if (parts.empty()) return {{property, value}};
 

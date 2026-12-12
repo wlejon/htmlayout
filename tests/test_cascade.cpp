@@ -96,6 +96,22 @@ static void testInheritance() {
     auto ms = prefixed.resolve(m);
     check(sv(ms, "mask-image") == "linear-gradient(red, blue)", "cascade: -webkit-mask-image sets mask-image");
     check(sv(ms, "mask-size") == "10px 20px", "cascade: -webkit-mask-size sets mask-size");
+
+    Cascade shorthand;
+    shorthand.addStylesheet(parse(".a { mask: linear-gradient(black, transparent) no-repeat center / 50% 100%; }"
+                                  ".b { -webkit-mask: linear-gradient(red, blue); }"
+                                  ".c { mask: url(#m); }"));
+    MockElement a; a.tag = "div"; a.classes = "a";
+    auto as = shorthand.resolve(a);
+    check(sv(as, "mask-image") == "linear-gradient(black, transparent)", "cascade: mask shorthand sets mask-image");
+    check(sv(as, "mask-repeat") == "no-repeat", "cascade: mask shorthand sets mask-repeat");
+    check(sv(as, "mask-size") == "50% 100%", "cascade: mask shorthand sets mask-size after the slash");
+    MockElement b; b.tag = "div"; b.classes = "b";
+    check(sv(shorthand.resolve(b), "mask-image") == "linear-gradient(red, blue)", "cascade: -webkit-mask sets mask-image");
+    MockElement c; c.tag = "rect"; c.classes = "c";
+    auto cs = shorthand.resolve(c);
+    check(sv(cs, "mask") == "url(#m)", "cascade: mask keeps an SVG reference as written");
+    check(sv(cs, "mask-image") == "none", "cascade: an SVG mask reference is no mask-image");
 }
 
 static void testInitialValues() {
