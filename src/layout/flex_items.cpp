@@ -115,6 +115,21 @@ void offsetFlexTextRuns(LayoutNode* text) {
     }
 }
 
+float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, TextMetrics& metrics) {
+    float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
+    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
+    if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
+    LayoutNode* sn = n->isTextNode() ? container : n;
+    float fs = resolveLength(styleVal(sn, Prop::FontSize), fontSize, fontSize);
+    if (fs <= 0) fs = fontSize;
+    const std::string& fam = styleVal(sn, Prop::FontFamily);
+    const std::string& wt  = styleVal(sn, Prop::FontWeight);
+    float lh  = resolveLineHeight(styleVal(sn, Prop::LineHeight), fs, fam, wt, metrics);
+    float nat = metrics.naturalHeight(fam, fs, wt);
+    float asc = metrics.ascent(fam, fs, wt);
+    return top + std::floor((lh - nat) * 0.5f) + asc;
+}
+
 void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,

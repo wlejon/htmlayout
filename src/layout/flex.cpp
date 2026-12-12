@@ -757,33 +757,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 }
                 crossPos = crossCursor;
             } else if (align == "baseline" && isRow) {
-                // Baseline alignment: the distance from an item's outer top
-                // edge to its first text baseline. The item has been laid out
-                // by now, so when its inline content recorded its first line's
-                // baseline (box.firstBaselineOffset; baselineOffset is the
-                // last line's, which sank a one-line key to the last line of a
-                // wrapped value beside it) that is the answer. Otherwise
-                // synthesize the first line's baseline from
-                // the item's own font the way the line builder places a run:
-                // half-leading, then the ascent. The old arithmetic used the
-                // font-size as the ascent and ignored line-height entirely,
-                // which sank a 10px key ~2px under a 15px value's baseline —
-                // by the whole font-size difference rather than by the
-                // difference in ascents.
+                // Baseline alignment: each item's first baseline below its
+                // outer top edge (flexItemBaseline), lined up on the line's
+                // lowest.
                 auto itemBaselineOf = [&](auto* it) -> float {
-                    LayoutNode* n = it->node;
-                    float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
-                    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
-                    if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
-                    LayoutNode* sn = n->isTextNode() ? node : n;
-                    float fs = resolveLength(styleVal(sn, Prop::FontSize), fontSize, fontSize);
-                    if (fs <= 0) fs = fontSize;
-                    const std::string& fam = styleVal(sn, Prop::FontFamily);
-                    const std::string& wt  = styleVal(sn, Prop::FontWeight);
-                    float lh  = resolveLineHeight(styleVal(sn, Prop::LineHeight), fs, fam, wt, metrics);
-                    float nat = metrics.naturalHeight(fam, fs, wt);
-                    float asc = metrics.ascent(fam, fs, wt);
-                    return top + std::floor((lh - nat) * 0.5f) + asc;
+                    return flexItemBaseline(node, it->node, fontSize, metrics);
                 };
                 float itemBaseline = itemBaselineOf(item);
 
@@ -891,6 +869,27 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         const float lineExtent = isReverse ? mainAvailable - mainCursor : mainCursor;
         if (lineExtent > maxMainExtent) maxMainExtent = lineExtent;
         crossCursor += line.crossSize + crossGapAdjusted;
+    }
+
+    // The container's first baseline (CSS Flexbox §8.5), below its content
+    // top: the first line's baseline-aligned item's if one is, else its first
+    // item's. Recorded, an inline-flex box sits on the line's baseline by its
+    // text, as an inline-block does; unrecorded, its bottom edge sat there,
+    // lifting a chip's text a line-height above the words beside it.
+    node->box.baselineOffset = -1.0f;
+    node->box.firstBaselineOffset = -1.0f;
+    if (!lines.empty() && !lines.front().items.empty()) {
+        auto* first = lines.front().items.front();
+        if (isRow) {
+            for (auto* li : lines.front().items) {
+                const std::string& self = styleVal(li->node, Prop::AlignSelf);
+                if (((self == "auto" || self.empty()) ? alignItems : self) == "baseline") { first = li; break; }
+            }
+        }
+        const auto& fb = first->node->box;
+        float b = fb.contentRect.y - fb.padding.top - fb.border.top - fb.margin.top +
+                  flexItemBaseline(node, first->node, fontSize, metrics);
+        node->box.baselineOffset = node->box.firstBaselineOffset = b;
     }
 
     // Set container dimensions

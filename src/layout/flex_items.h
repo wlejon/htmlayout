@@ -63,6 +63,14 @@ float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, flo
 // Moves a text-node item's runs by its placed content origin.
 void offsetFlexTextRuns(LayoutNode* text);
 
+// The distance from a laid-out item's outer (margin) top edge to its first
+// text baseline: the first line's baseline its inline content recorded
+// (box.firstBaselineOffset; baselineOffset is the last line's, which would
+// sink a one-line key to the last line of a wrapped value beside it), else
+// one synthesized from its font the way the line builder places a run —
+// half-leading, then the ascent. A text-node item takes the container's font.
+float flexItemBaseline(LayoutNode* container, LayoutNode* item, float fontSize, TextMetrics& metrics);
+
 void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,

@@ -395,6 +395,24 @@ static void testInlineBlockHalfLeading() {
     }
 }
 
+static void testInlineFlexBaseline() {
+    printf("--- inline boxes: an inline-flex box sits on the line by its text ---\n");
+    IMetrics m;
+    // A padded inline-flex chip beside a word: its text shares the word's
+    // baseline, rather than its bottom edge sitting on it.
+    INode block; block.init(); block.style_["width"] = "400px";
+    INode lead; lead.textNode("Salvaged ");
+    INode chip; chip.init("inline-flex"); chip.style_["padding-top"] = "6px"; chip.style_["padding-bottom"] = "6px";
+    INode ct; ct.textNode("Cell");
+    chip.addChild(&ct); block.addChild(&lead); block.addChild(&chip);
+    layoutTree(&block, 800, m);
+    check(chip.box.baselineOffset >= 0, "the inline-flex box records its first baseline");
+    // The chip's one-line text item (same font) starts where the word's run does.
+    check(!lead.box.textRuns.empty() &&
+          near(chip.box.contentRect.y + ct.box.contentRect.y, lead.box.textRuns[0].y),
+          "its text sits on the word's baseline");
+}
+
 static void testFloatBesideLineContent() {
     printf("--- inline boxes: a float met mid-line goes on that line when it fits ---\n");
     IMetrics m;
@@ -440,5 +458,6 @@ void testInlineBoxes() {
     testBreakBeforeSpan();
     testBlockInsideInlineStaysAtomic();
     testInlineBlockHalfLeading();
+    testInlineFlexBaseline();
     testFloatBesideLineContent();
 }
