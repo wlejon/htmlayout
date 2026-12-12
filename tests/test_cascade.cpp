@@ -112,6 +112,17 @@ static void testInheritance() {
     auto cs = shorthand.resolve(c);
     check(sv(cs, "mask") == "url(#m)", "cascade: mask keeps an SVG reference as written");
     check(sv(cs, "mask-image") == "none", "cascade: an SVG mask reference is no mask-image");
+
+    Cascade scrollInsets;
+    scrollInsets.addStylesheet(parse(".s { scroll-padding: 10px 20px; scroll-margin-top: 5px; }"));
+    MockElement s; s.tag = "div"; s.classes = "s";
+    auto ss = scrollInsets.resolve(s);
+    check(sv(ss, "scroll-padding-top") == "10px" && sv(ss, "scroll-padding-left") == "20px",
+          "cascade: scroll-padding expands to its sides");
+    check(sv(ss, "scroll-margin-top") == "5px" && sv(ss, "scroll-margin-bottom") == "0",
+          "cascade: scroll-margin longhand, the rest initial 0");
+    MockElement plain; plain.tag = "div";
+    check(sv(scrollInsets.resolve(plain), "scroll-padding-bottom") == "auto", "cascade: scroll-padding initial auto");
 }
 
 static void testInitialValues() {

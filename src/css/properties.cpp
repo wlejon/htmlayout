@@ -257,6 +257,18 @@ const std::vector<PropertyDef>& knownProperties() {
         {"mask-repeat",       "repeat",     false},
         {"mix-blend-mode",    "normal",     false},
         {"isolation",         "auto",       false},
+        // CSS Scroll Snap 1's insets for scrolling a box into view: the
+        // scroller's scroll-padding narrows the view it is shown in, the
+        // target's scroll-margin widens what is shown. (The consumer's
+        // scrollIntoView reads them.)
+        {"scroll-padding-top",    "auto",   false},
+        {"scroll-padding-right",  "auto",   false},
+        {"scroll-padding-bottom", "auto",   false},
+        {"scroll-padding-left",   "auto",   false},
+        {"scroll-margin-top",     "0",      false},
+        {"scroll-margin-right",   "0",      false},
+        {"scroll-margin-bottom",  "0",      false},
+        {"scroll-margin-left",    "0",      false},
         {"object-fit",        "fill",       false},
         // CSS Images 3: how a scaled image is sampled, and whether a photo's
         // EXIF orientation turns it upright. Both inherit.
@@ -424,7 +436,7 @@ bool isShorthandProperty(std::string_view property) {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
-        "mask", "-webkit-mask",
+        "mask", "-webkit-mask", "scroll-padding", "scroll-margin",
     };
     return kExpandable.find(property) != kExpandable.end();
 }
