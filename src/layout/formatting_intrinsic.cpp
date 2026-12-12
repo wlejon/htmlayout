@@ -430,6 +430,18 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     float floatRun = 0.0f;
     float floatRunMax = 0.0f;
 
+    // With a block-level child present, the inline-level children between two
+    // blocks still share one line (an anonymous block box), so each such run
+    // contributes its SUM; the widest run competes with the widest block. A
+    // flex container's children are each their own item, so it keeps no runs.
+    float lineRun = 0.0f;
+    float lineRunMax = 0.0f;
+    auto addToLine = [&](float w) {
+        if (isFlexContainer) return;
+        lineRun += w;
+        lineRunMax = std::max(lineRunMax, lineRun);
+    };
+
     auto isWhitespaceOnly = [](std::string_view s) {
         for (char c : s) {
             if (!std::isspace(static_cast<unsigned char>(c))) return false;
@@ -501,6 +513,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             if (spaceBefore && prevInlineContent) pendingSpace = spaceW;
 
             sumChildMax += pendingSpace;
+            addToLine(pendingSpace + w);
             pendingSpace = 0.0f;
             prevInlineContent = true;
             maxChildMax = std::max(maxChildMax, w);
@@ -523,6 +536,10 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             if (!inlineLevel && !floating) {
                 allInline = false;
                 floatRun = 0.0f;
+                // A block ends the line: white space at either side of it collapses away.
+                lineRun = 0.0f;
+                pendingSpace = 0.0f;
+                prevInlineContent = false;
             }
             ++inflowCount;
             // White space where this inline box meets the previous one. The
@@ -593,8 +610,9 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 continue;
             }
             sumChildMax += pendingSpace;
+            if (inlineLevel) addToLine(pendingSpace + childMax);
             pendingSpace = 0.0f;
-            prevInlineContent = true;
+            prevInlineContent = inlineLevel;
             maxChildMax = std::max(maxChildMax, childMax);
             sumChildMax += childMax;
             // And white space at this box's far edge, which counts only if
@@ -629,7 +647,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     // Pure inline formatting context: all in-flow children share one line,
     // so max-content is their combined width, not the widest single piece.
     if (allInline && inflowCount > 1) return sumChildMax;
-    return std::max(maxChildMax, floatRunMax);
+    return std::max({maxChildMax, floatRunMax, lineRunMax});
 }
 
 } // namespace htmlayout::layout

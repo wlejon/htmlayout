@@ -558,6 +558,24 @@ static void testNowrapInlinesMinContent() {
     }
 }
 
+static void testMaxContentInlineRunBesideBlock() {
+    printf("--- Sizing: inline pieces before a block share one line in max-content ---\n");
+    SMetrics m;
+    // <div>Hopper <span>dash</span><div>x</div></div>: "Hopper dash" is one
+    // line, so the box is as wide as that line, not its widest piece.
+    SNode box; box.init();
+    SNode t1; t1.textNode("Hopper ");
+    SNode span; span.init("inline"); span.tag = "span";
+    SNode t2; t2.textNode("dash"); span.addChild(&t2);
+    SNode block; block.init();
+    SNode t3; t3.textNode("x"); block.addChild(&t3);
+    box.addChild(&t1); box.addChild(&span); box.addChild(&block);
+    SNode ref; ref.init();
+    SNode t4; t4.textNode("Hopper dash"); ref.addChild(&t4);
+    check(near(computeMaxContentWidth(&box, m), computeMaxContentWidth(&ref, m)),
+          "max-content: text and an inline element before a block sum on their line");
+}
+
 void testSizingFixes() {
     printf("=== Sizing fixes ===\n");
     testBorderBoxMinMax();
@@ -571,4 +589,5 @@ void testSizingFixes() {
     testPercentWidthColumnFlexItem();
     testInlineBlockMinMaxWidth();
     testNowrapInlinesMinContent();
+    testMaxContentInlineRunBesideBlock();
 }
