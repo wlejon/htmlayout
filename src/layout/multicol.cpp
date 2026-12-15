@@ -4,6 +4,7 @@
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -125,10 +126,20 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
     }
 
     // Determine actual column count and width
+    constexpr int kMaxMulticolColumns = 1000;
     if (columnWidth > 0 && (colCountStr.empty() || colCountStr == "auto")) {
         // Only column-width specified: compute count from available width
-        columnCount = std::max(1, static_cast<int>((contentWidth + columnGap) / (columnWidth + columnGap)));
+        const double denom = static_cast<double>(columnWidth) + static_cast<double>(columnGap);
+        if (denom > 0.0 && std::isfinite(contentWidth) && std::isfinite(denom)) {
+            const double raw = (static_cast<double>(contentWidth) + static_cast<double>(columnGap)) / denom;
+            if (!std::isfinite(raw) || raw < 1.0) columnCount = 1;
+            else if (raw > static_cast<double>(kMaxMulticolColumns)) columnCount = kMaxMulticolColumns;
+            else columnCount = static_cast<int>(raw);
+        } else {
+            columnCount = 1;
+        }
     }
+    columnCount = std::clamp(columnCount, 1, kMaxMulticolColumns);
     // Compute actual column width from count
     float actualColWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
     if (actualColWidth < 0) actualColWidth = 0;

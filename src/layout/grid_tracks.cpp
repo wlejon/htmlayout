@@ -36,6 +36,7 @@ TrackSize parseTrackSize(const std::string& token, float available, float fontSi
         ts.kind = TrackSize::Fractional;
         ts.minIsAuto = true; // <flex> alone means minmax(auto, <flex>)
         try { ts.value = std::stof(token.substr(0, token.size() - 2)); } catch (...) { ts.value = 1; }
+        if (!std::isfinite(ts.value) || ts.value < 0.0f) ts.value = 0.0f;
         return ts;
     }
     // fit-content(L): minmax(auto, max-content) with the max clamped to L.
@@ -67,6 +68,7 @@ TrackSize parseTrackSize(const std::string& token, float available, float fontSi
             if (maxStr.size() > 2 && maxStr.substr(maxStr.size() - 2) == "fr") {
                 ts.kind = TrackSize::Fractional;
                 try { ts.value = std::stof(maxStr.substr(0, maxStr.size() - 2)); } catch (...) { ts.value = 1; }
+                if (!std::isfinite(ts.value) || ts.value < 0.0f) ts.value = 0.0f;
             } else if (maxStr == "auto") {
                 ts.kind = TrackSize::Auto;
             } else if (maxStr == "max-content") {
@@ -202,6 +204,7 @@ ParsedTrackList parseTrackListWithNames(const std::string& value, float availabl
 
                 auto subTokens = tokenizeTrackList(trackStr);
 
+                constexpr int kMaxRepeatTracks = 10000;
                 int count = 0;
                 bool isAutoFill = (countStr == "auto-fill");
                 bool isAutoFit = (countStr == "auto-fit");
@@ -213,21 +216,31 @@ ParsedTrackList parseTrackListWithNames(const std::string& value, float availabl
                     for (auto& st : subTokens)
                         if (st.empty() || st.front() != '[') tracksPerRep++;
                     float denom = patternSize + tracksPerRep * gap;
-                    if (patternSize > 0 && denom > 0) {
-                        count = static_cast<int>(std::floor((available + gap) / denom));
-                        if (count < 1) count = 1;
+                    if (patternSize > 0 && denom > 0 && std::isfinite(available) && std::isfinite(denom)) {
+                        const double raw = std::floor((static_cast<double>(available) + static_cast<double>(gap)) /
+                                                      static_cast<double>(denom));
+                        if (!std::isfinite(raw) || raw < 1.0) count = 1;
+                        else if (raw > static_cast<double>(kMaxRepeatTracks)) count = kMaxRepeatTracks;
+                        else count = static_cast<int>(raw);
                     } else {
                         count = 1;
                     }
+                    const int maxReps = tracksPerRep > 0 ? std::max(1, kMaxRepeatTracks / tracksPerRep) : 1;
+                    count = std::clamp(count, 1, maxReps);
                     if (isAutoFit) {
                         result.autoFitBegin = static_cast<int>(result.tracks.size());
                         result.autoFitEnd = result.autoFitBegin + count * tracksPerRep;
                     }
                 } else {
                     try { count = std::stoi(countStr); } catch (...) { count = 1; }
+                    int tracksPerRep = 0;
+                    for (auto& st : subTokens)
+                        if (st.empty() || st.front() != '[') tracksPerRep++;
+                    const int maxReps = tracksPerRep > 0 ? std::max(1, kMaxRepeatTracks / tracksPerRep) : 1;
+                    count = std::clamp(count, 0, maxReps);
                 }
 
-                for (int r = 0; r < count; r++) {
+                for (int r = 0; r < count && static_cast<int>(result.tracks.size()) < kMaxRepeatTracks; r++) {
                     for (auto& st : subTokens) {
                         if (!st.empty() && st.front() == '[' && st.back() == ']') {
                             std::string names = st.substr(1, st.size() - 2);

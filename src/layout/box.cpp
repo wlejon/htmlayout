@@ -881,18 +881,17 @@ static const std::vector<std::string_view>& layoutProperties() {
     return props;
 }
 
-std::vector<LayoutNode*> getLayoutChildren(LayoutNode* node) {
-    std::vector<LayoutNode*> result;
+namespace {
+void collectLayoutChildren(LayoutNode* node, std::vector<LayoutNode*>& result, int depth) {
+    if (!node || depth > 64) return;
     if (auto* before = node->pseudoBefore()) {
         result.push_back(before);
     }
     for (auto* child : node->children()) {
+        if (!child) continue;
         if (!child->isTextNode()) {
-            auto& cs = child->computedStyle();
             if (styleVal(child, Prop::Display) == "contents") {
-                // Flatten: promote this node's children into the parent's sequence
-                auto grandchildren = getLayoutChildren(child);
-                result.insert(result.end(), grandchildren.begin(), grandchildren.end());
+                collectLayoutChildren(child, result, depth + 1);
                 continue;
             }
         }
@@ -901,6 +900,12 @@ std::vector<LayoutNode*> getLayoutChildren(LayoutNode* node) {
     if (auto* after = node->pseudoAfter()) {
         result.push_back(after);
     }
+}
+}  // namespace
+
+std::vector<LayoutNode*> getLayoutChildren(LayoutNode* node) {
+    std::vector<LayoutNode*> result;
+    collectLayoutChildren(node, result, 0);
     return result;
 }
 

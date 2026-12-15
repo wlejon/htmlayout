@@ -499,9 +499,12 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             gs.node->box.contentRect.height = bodyH;
         }
         // Now make each col's x relative to its parent colgroup (it lives
-        // inside the colgroup, not the table directly).
-        for (auto& ci : colInfos) {
+        // inside the colgroup, not the table directly). Deduplicate <col span="N">
+        // entries sharing the same colNode so we only subtract once.
+        for (size_t i = 0; i < colInfos.size(); i++) {
+            auto& ci = colInfos[i];
             if (!ci.colNode || !ci.colGroupNode) continue;
+            if (i > 0 && colInfos[i - 1].colNode == ci.colNode) continue;
             ci.colNode->box.contentRect.x -= ci.colGroupNode->box.contentRect.x;
             ci.colNode->box.contentRect.y -= ci.colGroupNode->box.contentRect.y;
         }

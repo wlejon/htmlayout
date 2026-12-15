@@ -4,6 +4,7 @@
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <numeric>
 
@@ -200,7 +201,11 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
         item.flexGrow = resolveLength(styleVal(child, Prop::FlexGrow), 0, childFontSize);
         item.flexShrink = resolveLength(styleVal(child, Prop::FlexShrink), 0, childFontSize);
         if (item.flexShrink < 0) item.flexShrink = 1.0f;
-        item.order = static_cast<int>(resolveLength(styleVal(child, Prop::Order), 0, childFontSize));
+        const float rawOrder = resolveLength(styleVal(child, Prop::Order), 0, childFontSize);
+        if (!std::isfinite(rawOrder)) item.order = 0;
+        else if (rawOrder > static_cast<float>(INT_MAX / 2)) item.order = INT_MAX / 2;
+        else if (rawOrder < static_cast<float>(INT_MIN / 2)) item.order = INT_MIN / 2;
+        else item.order = static_cast<int>(rawOrder);
 
         child->box.margin = resolveEdges(child, kMarginProps, containerMain, childFontSize);
 

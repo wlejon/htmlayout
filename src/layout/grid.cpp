@@ -4,6 +4,7 @@
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <vector>
 #include <string>
@@ -139,76 +140,102 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     size_t numCols = colTracks.size();
     size_t numRows = rowTracks.size();
 
-    // No explicit column tracks: the explicit grid is zero columns wide and the
-    // implicit grid supplies the rest (CSS Grid section 8). Under the default
-    // `grid-auto-flow: row` that means ONE column - items stack downwards into
-    // implicit rows.
-    if (numCols == 0) {
-        const bool columnFlowEarly = (styleVal(node, Prop::GridAutoFlow) == "column");
-        size_t maxCol = 1;
-        for (auto& item : items) {
-            const auto& gp = item.placement;
-            if (gp.colStart > 0)
-                maxCol = std::max(maxCol, static_cast<size_t>(gp.colStart));
-            if (gp.colEnd > 1)
-                maxCol = std::max(maxCol, static_cast<size_t>(gp.colEnd - 1));
-            if (gp.colStart > 0 && gp.colEnd < 0)
-                maxCol = std::max(maxCol, static_cast<size_t>(gp.colStart - gp.colEnd - 1));
-            else if (gp.colStart == 0 && gp.colEnd < 0)
-                maxCol = std::max(maxCol, static_cast<size_t>(-gp.colEnd));
-            if (gp.colStart < 0)
-                maxCol = std::max(maxCol, static_cast<size_t>(-gp.colStart));
-        }
-        numCols = columnFlowEarly
-            ? std::max(maxCol, items.empty() ? size_t(1) : items.size())
-            : maxCol;
+    constexpr size_t kMaxGridTracks = 10000;
+    if (numCols > kMaxGridTracks) {
+        numCols = kMaxGridTracks;
+        colTracks.resize(kMaxGridTracks);
+    }
+    if (numRows > kMaxGridTracks) {
+        numRows = kMaxGridTracks;
+        rowTracks.resize(kMaxGridTracks);
     }
 
-    // Resolve item placements
-    std::vector<std::vector<bool>> occupied; // [row][col]
-    auto ensureRows = [&](size_t r) {
-        while (occupied.size() <= r) {
-            occupied.push_back(std::vector<bool>(numCols, false));
-        }
+    auto clampGridPos = [](int v) -> int {
+        return std::clamp(v, 0, static_cast<int>(kMaxGridTracks) - 1);
+    };
+    auto clampGridSpan = [](int v) -> int {
+        return std::clamp(v, 1, static_cast<int>(kMaxGridTracks));
     };
 
+    // Resolve item explicit positions and spans first (clamped so hostile
+    // grid-column/grid-row line numbers cannot overflow int or OOM occupied[][]).
     for (auto& item : items) {
         auto& gp = item.placement;
 
-        if (gp.colStart > 0) item.col = gp.colStart - 1;
-        if (gp.rowStart > 0) item.row = gp.rowStart - 1;
+        if (gp.colStart > 0) item.col = clampGridPos(gp.colStart - 1);
+        if (gp.rowStart > 0) item.row = clampGridPos(gp.rowStart - 1);
 
         if (gp.colEnd < 0) {
-            item.colSpan = -gp.colEnd;
+            item.colSpan = clampGridSpan(gp.colEnd == INT_MIN ? static_cast<int>(kMaxGridTracks) : -gp.colEnd);
         } else if (gp.colEnd > 0 && item.col >= 0) {
-            item.colSpan = gp.colEnd - gp.colStart;
-            if (item.colSpan < 1) item.colSpan = 1;
+            const int64_t diff = static_cast<int64_t>(gp.colEnd) - static_cast<int64_t>(gp.colStart);
+            item.colSpan = clampGridSpan(diff < 1 ? 1 : static_cast<int>(std::min<int64_t>(diff, kMaxGridTracks)));
         } else if (gp.colStart < 0) {
-            item.colSpan = -gp.colStart;
+            item.colSpan = clampGridSpan(gp.colStart == INT_MIN ? static_cast<int>(kMaxGridTracks) : -gp.colStart);
             item.col = -1;
         }
 
         if (gp.rowEnd < 0) {
-            item.rowSpan = -gp.rowEnd;
+            item.rowSpan = clampGridSpan(gp.rowEnd == INT_MIN ? static_cast<int>(kMaxGridTracks) : -gp.rowEnd);
         } else if (gp.rowEnd > 0 && item.row >= 0) {
-            item.rowSpan = gp.rowEnd - gp.rowStart;
-            if (item.rowSpan < 1) item.rowSpan = 1;
+            const int64_t diff = static_cast<int64_t>(gp.rowEnd) - static_cast<int64_t>(gp.rowStart);
+            item.rowSpan = clampGridSpan(diff < 1 ? 1 : static_cast<int>(std::min<int64_t>(diff, kMaxGridTracks)));
         } else if (gp.rowStart < 0) {
-            item.rowSpan = -gp.rowStart;
+            item.rowSpan = clampGridSpan(gp.rowStart == INT_MIN ? static_cast<int>(kMaxGridTracks) : -gp.rowStart);
             item.row = -1;
+        }
+
+        if (item.col >= 0 && static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan) > kMaxGridTracks) {
+            item.colSpan = std::max(1, static_cast<int>(kMaxGridTracks) - item.col);
+        }
+        if (item.row >= 0 && static_cast<size_t>(item.row) + static_cast<size_t>(item.rowSpan) > kMaxGridTracks) {
+            item.rowSpan = std::max(1, static_cast<int>(kMaxGridTracks) - item.row);
         }
     }
 
     // Check auto-flow direction
     const std::string& autoFlow = styleVal(node, Prop::GridAutoFlow);
-    bool columnFlow = (autoFlow == "column");
+    const bool columnFlow = (autoFlow == "column");
+
+    // Ensure numCols covers explicit column placements and every item's colSpan
+    // (even when explicit grid-template-columns was provided), preventing OOB
+    // access on occupied[r][item.col] / colPositions[c] and infinite loops in
+    // row auto-placement when colSpan > numCols.
+    if (numCols == 0) {
+        numCols = columnFlow ? std::max<size_t>(1, items.size()) : 1;
+    }
+    for (const auto& item : items) {
+        if (item.col >= 0) {
+            numCols = std::max(numCols, static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan));
+        } else {
+            numCols = std::max(numCols, static_cast<size_t>(item.colSpan));
+        }
+    }
+    numCols = std::clamp<size_t>(numCols, 1, kMaxGridTracks);
+
+    // Resolve item placements
+    std::vector<std::vector<bool>> occupied; // [row][col]
+    auto ensureCols = [&](size_t neededCols) {
+        if (neededCols > kMaxGridTracks) neededCols = kMaxGridTracks;
+        if (neededCols > numCols) {
+            numCols = neededCols;
+            for (auto& rowVec : occupied) rowVec.resize(numCols, false);
+        }
+    };
+    auto ensureRows = [&](size_t r) {
+        if (r >= kMaxGridTracks) r = kMaxGridTracks - 1;
+        while (occupied.size() <= r) {
+            occupied.push_back(std::vector<bool>(numCols, false));
+        }
+    };
 
     // Pre-pass: mark cells occupied for items with fully explicit placement
     // BEFORE auto-placing the rest.
     for (auto& item : items) {
         if (item.col >= 0 && item.row >= 0) {
-            for (int r = item.row; r < item.row + item.rowSpan; r++) {
-                ensureRows(r);
+            ensureCols(static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan));
+            for (int r = item.row; r < item.row + item.rowSpan && r < static_cast<int>(kMaxGridTracks); r++) {
+                ensureRows(static_cast<size_t>(r));
                 for (int c = item.col; c < item.col + item.colSpan && c < static_cast<int>(numCols); c++) {
                     if (c >= 0 && r >= 0) occupied[r][c] = true;
                 }
@@ -225,8 +252,12 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (item.col < 0 && item.row < 0) {
             ensureRows(autoRow);
             if (columnFlow) {
-                size_t wrapRows = numRows > 0 ? numRows : items.size();
+                const size_t wrapRows = std::clamp<size_t>(
+                    std::max<size_t>(numRows > 0 ? numRows : items.size(), static_cast<size_t>(item.rowSpan)),
+                    1, kMaxGridTracks);
                 auto fits = [&](size_t r, size_t c) {
+                    if (c + static_cast<size_t>(item.colSpan) > kMaxGridTracks) return true;
+                    ensureCols(c + static_cast<size_t>(item.colSpan));
                     for (int dr = 0; dr < item.rowSpan; dr++) {
                         ensureRows(r + dr);
                         for (int dc = 0; dc < item.colSpan; dc++) {
@@ -237,16 +268,23 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 };
                 while (!fits(autoRow, autoCol)) {
                     autoRow++;
-                    if (autoRow + item.rowSpan > wrapRows) { autoRow = 0; autoCol++; }
+                    if (autoRow + static_cast<size_t>(item.rowSpan) > wrapRows) {
+                        autoRow = 0;
+                        autoCol++;
+                        if (autoCol + static_cast<size_t>(item.colSpan) > kMaxGridTracks) break;
+                    }
                     ensureRows(autoRow);
                 }
-                item.row = static_cast<int>(autoRow);
-                item.col = static_cast<int>(autoCol);
-                autoRow += item.rowSpan;
+                item.row = static_cast<int>(std::min(autoRow, kMaxGridTracks - 1));
+                item.col = static_cast<int>(std::min(autoCol, kMaxGridTracks - 1));
+                ensureCols(static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan));
+                autoRow += static_cast<size_t>(item.rowSpan);
                 if (autoRow >= wrapRows) { autoRow = 0; autoCol++; }
             } else {
+                ensureCols(static_cast<size_t>(item.colSpan));
                 auto fits = [&](size_t r, size_t c) {
                     for (int dr = 0; dr < item.rowSpan; dr++) {
+                        if (r + dr >= kMaxGridTracks) return true;
                         ensureRows(r + dr);
                         for (int dc = 0; dc < item.colSpan; dc++) {
                             if (c + dc >= numCols || occupied[r + dr][c + dc]) return false;
@@ -256,28 +294,57 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 };
                 while (!fits(autoRow, autoCol)) {
                     autoCol++;
-                    if (autoCol + item.colSpan > numCols) { autoCol = 0; autoRow++; ensureRows(autoRow); }
+                    if (autoCol + static_cast<size_t>(item.colSpan) > numCols) {
+                        autoCol = 0;
+                        autoRow++;
+                        if (autoRow >= kMaxGridTracks) break;
+                        ensureRows(autoRow);
+                    }
                 }
-                item.row = static_cast<int>(autoRow);
-                item.col = static_cast<int>(autoCol);
-                autoCol += item.colSpan;
+                item.row = static_cast<int>(std::min(autoRow, kMaxGridTracks - 1));
+                item.col = static_cast<int>(std::min(autoCol, numCols - 1));
+                autoCol += static_cast<size_t>(item.colSpan);
                 if (autoCol >= numCols) { autoCol = 0; autoRow++; }
             }
         } else if (item.col < 0) {
-            ensureRows(item.row);
+            ensureRows(static_cast<size_t>(item.row));
             size_t c = 0;
-            while (c + item.colSpan > numCols || (c < numCols && occupied[item.row][c])) c++;
-            item.col = static_cast<int>(c);
+            while (c + static_cast<size_t>(item.colSpan) <= kMaxGridTracks) {
+                ensureCols(c + static_cast<size_t>(item.colSpan));
+                bool ok = true;
+                for (int dr = 0; dr < item.rowSpan && ok; dr++) {
+                    ensureRows(static_cast<size_t>(item.row) + dr);
+                    for (int dc = 0; dc < item.colSpan; dc++) {
+                        if (occupied[item.row + dr][c + dc]) { ok = false; break; }
+                    }
+                }
+                if (ok) break;
+                c++;
+            }
+            item.col = static_cast<int>(std::min(c, kMaxGridTracks - 1));
+            ensureCols(static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan));
         } else if (item.row < 0) {
+            ensureCols(static_cast<size_t>(item.col) + static_cast<size_t>(item.colSpan));
             size_t r = 0;
-            ensureRows(r);
-            while (occupied.size() > r && occupied[r][item.col]) { r++; ensureRows(r); }
-            item.row = static_cast<int>(r);
+            while (r < kMaxGridTracks) {
+                ensureRows(r);
+                bool ok = true;
+                for (int dr = 0; dr < item.rowSpan && ok; dr++) {
+                    if (r + dr >= kMaxGridTracks) break;
+                    ensureRows(r + dr);
+                    for (int dc = 0; dc < item.colSpan && static_cast<size_t>(item.col + dc) < numCols; dc++) {
+                        if (occupied[r + dr][item.col + dc]) { ok = false; break; }
+                    }
+                }
+                if (ok) break;
+                r++;
+            }
+            item.row = static_cast<int>(std::min(r, kMaxGridTracks - 1));
         }
 
         // Mark cells as occupied
-        for (int r = item.row; r < item.row + item.rowSpan; r++) {
-            ensureRows(r);
+        for (int r = item.row; r < item.row + item.rowSpan && r < static_cast<int>(kMaxGridTracks); r++) {
+            ensureRows(static_cast<size_t>(r));
             for (int c = item.col; c < item.col + item.colSpan && c < static_cast<int>(numCols); c++) {
                 occupied[r][c] = true;
             }
@@ -332,6 +399,13 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         collapseEmptyTracks(colTracks, numCols, autoFitColBegin, autoFitColEnd, true);
     if (hasAutoFitRows)
         collapseEmptyTracks(rowTracks, numRows, autoFitRowBegin, autoFitRowEnd, false);
+
+    // Ensure at least one track exists when items are present (e.g. if all
+    // auto-fit tracks collapsed while an item sat beyond fitEnd).
+    if (!items.empty()) {
+        if (numCols == 0) { numCols = 1; colTracks.push_back(autoColTrack); }
+        if (numRows == 0) { numRows = 1; rowTracks.push_back(autoRowTrack); }
+    }
 
     // Layout items to determine content sizes for auto tracks
     std::vector<float> colContentSizes(numCols, 0);
@@ -560,8 +634,8 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Position items in their grid areas
     for (auto& item : items) {
-        size_t c = static_cast<size_t>(item.col);
-        size_t r = static_cast<size_t>(item.row);
+        size_t c = static_cast<size_t>(std::clamp(item.col, 0, static_cast<int>(numCols)));
+        size_t r = static_cast<size_t>(std::clamp(item.row, 0, static_cast<int>(numRows)));
 
         float areaX = colPositions[c];
         float areaY = rowPositions[r];

@@ -26,14 +26,32 @@ bool isCustomProperty(const std::string& name) {
 // `invalid` is set when any reference substitutes the guaranteed-invalid value
 // (an unset or cyclic variable with no fallback): the declaration is then
 // invalid at computed-value time and acts as `unset`.
+constexpr int kMaxVarDepth = 64;
+constexpr size_t kMaxVarResultBytes = 128 * 1024;
+
 std::string resolveVarReferences(const std::string& value,
                                   const ComputedStyle& style,
                                   const ComputedStyle* parentStyle,
                                   std::unordered_set<std::string>& visiting,
-                                  bool& invalid) {
+                                  bool& invalid,
+                                  int depth,
+                                  size_t& budget) {
+    if (depth >= kMaxVarDepth || budget == 0) {
+        invalid = true;
+        return {};
+    }
     std::string result;
+    auto appendBounded = [&](const std::string& s) {
+        if (s.size() > budget) {
+            invalid = true;
+            budget = 0;
+            return;
+        }
+        result += s;
+        budget -= s.size();
+    };
     size_t i = 0;
-    while (i < value.size()) {
+    while (i < value.size() && !invalid) {
         // Look for "var("
         if (i + 3 < value.size() && value.compare(i, 4, "var(") == 0) {
             i += 4; // skip "var("
@@ -78,7 +96,7 @@ std::string resolveVarReferences(const std::string& value,
                 // Guaranteed-invalid value per CSS Variables L1 spec
                 // Try fallback if available, otherwise empty
                 if (!fallback.empty()) {
-                    result += resolveVarReferences(fallback, style, parentStyle, visiting, invalid);
+                    appendBounded(resolveVarReferences(fallback, style, parentStyle, visiting, invalid, depth + 1, budget));
                 } else {
                     invalid = true;
                 }
@@ -104,13 +122,18 @@ std::string resolveVarReferences(const std::string& value,
 
             // Recursively resolve any var() in the resolved value, tracking this variable
             visiting.insert(varName);
-            result += resolveVarReferences(resolved, style, parentStyle, visiting, invalid);
+            appendBounded(resolveVarReferences(resolved, style, parentStyle, visiting, invalid, depth + 1, budget));
             visiting.erase(varName);
         } else {
+            if (budget == 0) {
+                invalid = true;
+                break;
+            }
             result += value[i++];
+            --budget;
         }
     }
-    return result;
+    return invalid ? std::string{} : result;
 }
 
 // Convenience overload that creates a fresh visited set
@@ -119,7 +142,8 @@ std::string resolveVarReferences(const std::string& value,
                                   const ComputedStyle* parentStyle,
                                   bool& invalid) {
     std::unordered_set<std::string> visiting;
-    return resolveVarReferences(value, style, parentStyle, visiting, invalid);
+    size_t budget = kMaxVarResultBytes;
+    return resolveVarReferences(value, style, parentStyle, visiting, invalid, 0, budget);
 }
 
 std::string resolveVarReferences(const std::string& value,

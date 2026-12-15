@@ -285,17 +285,20 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                             w = resolveLength(gWidthVal, availableWidth, fontSize);
                         }
                         ci.specWidth = w;
+                        constexpr int kMaxColSpan = 1000;
                         int span = 1;
                         std::string colSpanAttr(gc->attribute("span"));
                         if (colSpanAttr.empty()) colSpanAttr = styleVal(gc, Prop::Span);
-                        if (!colSpanAttr.empty()) span = std::max(1, std::atoi(colSpanAttr.c_str()));
-                        for (int s = 0; s < span; s++) colInfos.push_back(ci);
+                        if (!colSpanAttr.empty()) span = std::clamp(std::atoi(colSpanAttr.c_str()), 1, kMaxColSpan);
+                        for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
+                            colInfos.push_back(ci);
                     }
                 }
                 if (!hasColChildren) {
                     // colgroup with no <col> children: span N columns at colgroup width
+                    constexpr int kMaxColSpan = 1000;
                     int span = 1;
-                    if (!gSpan.empty()) span = std::max(1, std::atoi(gSpan.c_str()));
+                    if (!gSpan.empty()) span = std::clamp(std::atoi(gSpan.c_str()), 1, kMaxColSpan);
                     float w = -1.0f;
                     if (!gWidthVal.empty() && gWidthVal != "auto") {
                         w = resolveLength(gWidthVal, availableWidth, fontSize);
@@ -303,7 +306,8 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                     ColInfo ci;
                     ci.colGroupNode = child;
                     ci.specWidth = w;
-                    for (int s = 0; s < span; s++) colInfos.push_back(ci);
+                    for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
+                        colInfos.push_back(ci);
                 }
             } else if (d == "table-column") {
                 // Stray <col> without a <colgroup>
@@ -313,11 +317,13 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                 if (!wVal.empty() && wVal != "auto") {
                     ci.specWidth = resolveLength(wVal, availableWidth, fontSize);
                 }
+                constexpr int kMaxColSpan = 1000;
                 int span = 1;
                 std::string colSpanAttr(child->attribute("span"));
                 if (colSpanAttr.empty()) colSpanAttr = styleVal(child, Prop::Span);
-                if (!colSpanAttr.empty()) span = std::max(1, std::atoi(colSpanAttr.c_str()));
-                for (int s = 0; s < span; s++) colInfos.push_back(ci);
+                if (!colSpanAttr.empty()) span = std::clamp(std::atoi(colSpanAttr.c_str()), 1, kMaxColSpan);
+                for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
+                    colInfos.push_back(ci);
             } else if (isTableCaption(d)) {
                 ts.captions.push_back(child);
             } else if (isTableCell(d)) {
@@ -359,16 +365,20 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
 
     // Read colspan/rowspan from the HTML attribute when the consumer bridges
     // it, or from the computed style otherwise (the cascade surfaces the
-    // colspan/rowspan attributes as computed keys). Returns >= 1.
-    auto readSpan = [&](LayoutNode* cell, const char* name) -> int {
+    // colspan/rowspan attributes as computed keys). Clamped to HTML Living
+    // Standard §4.9.11 limits (colspan <= 1000, rowspan <= 65534).
+    auto readSpan = [&](LayoutNode* cell, const char* name, int maxSpan) -> int {
         std::string a(cell->attribute(name));
         int v = 0;
         if (!a.empty()) v = std::atoi(a.c_str());
         if (v <= 0) {
             auto& cs = cell->computedStyle();
-            v = static_cast<int>(resolveLength(styleVal(cs, name), 0, fontSize));
+            const float f = resolveLength(styleVal(cs, name), 0, fontSize);
+            if (std::isfinite(f) && f >= 1.0f) {
+                v = f > static_cast<float>(maxSpan) ? maxSpan : static_cast<int>(f);
+            }
         }
-        return v < 1 ? 1 : v;
+        return std::clamp(v, 1, maxSpan);
     };
 
     size_t numRows = rows.size();
@@ -378,7 +388,7 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
     for (auto& row : rows) {
         size_t cols = 0;
         for (auto* cell : row.cells) {
-            cols += static_cast<size_t>(readSpan(cell, "colspan"));
+            cols += static_cast<size_t>(readSpan(cell, "colspan", 1000));
         }
         numCols = std::max(numCols, cols);
     }
@@ -420,8 +430,13 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
             while (gridCol < numCols && grid[r][gridCol] != nullptr) gridCol++;
             if (gridCol >= numCols) ensureGridCols(gridCol + 1);
 
-            int cspan = readSpan(cell, "colspan");
-            int rspan = readSpan(cell, "rowspan");
+            int cspan = readSpan(cell, "colspan", 1000);
+            int rspan = readSpan(cell, "rowspan", 65534);
+            // Cap effective rowspan so a single cell cannot expand grid[][] into OOM.
+            const size_t maxAllowedRows = std::max<size_t>(rows.size(), 1) + 1000;
+            if (r + static_cast<size_t>(rspan) > maxAllowedRows) {
+                rspan = static_cast<int>(std::max<size_t>(1, maxAllowedRows - r));
+            }
 
             ensureGridCols(gridCol + cspan);
             ensureGridRows(r + rspan);

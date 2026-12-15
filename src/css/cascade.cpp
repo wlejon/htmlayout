@@ -8,15 +8,43 @@
 namespace htmlayout::css {
 
 int Cascade::getOrCreateLayerIndex(const std::string& name) {
-    for (int i = 0; i < static_cast<int>(layerNames_.size()); i++) {
-        if (layerNames_[i] == name) return i;
+    auto findLayer = [&](const std::string& n) -> int {
+        for (int i = 0; i < static_cast<int>(layerNames_.size()); i++) {
+            if (layerNames_[i] == n) return i;
+        }
+        return -1;
+    };
+    if (int existing = findLayer(name); existing >= 0) return existing;
+
+    // Iteratively collect ancestor prefixes (`a`, `a.b`, `a.b.c`) with a depth cap
+    // so a hostile `@layer a.a.a...` cannot overflow the stack or rank O(n^3).
+    constexpr size_t kMaxLayerDepth = 64;
+    std::vector<std::string> prefixes;
+    size_t pos = 0;
+    while (pos < name.size() && prefixes.size() < kMaxLayerDepth) {
+        size_t dot = name.find('.', pos);
+        if (dot == std::string::npos) {
+            prefixes.push_back(name);
+            break;
+        }
+        if (dot > 0) prefixes.push_back(name.substr(0, dot));
+        pos = dot + 1;
     }
-    // A sublayer's parent exists first: `@layer a.b` declares `a` too.
-    auto dot = name.rfind('.');
-    if (dot != std::string::npos && dot > 0) getOrCreateLayerIndex(name.substr(0, dot));
-    layerNames_.push_back(name);
-    rankLayers();
-    return static_cast<int>(layerNames_.size()) - 1;
+    if (prefixes.empty()) prefixes.push_back(name);
+
+    bool added = false;
+    int lastIdx = -1;
+    for (const auto& p : prefixes) {
+        int idx = findLayer(p);
+        if (idx < 0) {
+            layerNames_.push_back(p);
+            idx = static_cast<int>(layerNames_.size()) - 1;
+            added = true;
+        }
+        lastIdx = idx;
+    }
+    if (added) rankLayers();
+    return lastIdx;
 }
 
 void Cascade::rankLayers() {

@@ -122,16 +122,26 @@ bool hasTopLevelAmp(std::string_view s) {
 }
 
 // Replace `&` inside (), e.g. `:not(&)`, with the whole parent list.
+// Bounded against kMaxInnerAmpBytes to prevent pre-bound OOM on `:not(&&&...&)`.
+constexpr size_t kMaxInnerAmpBytes = 1 << 20;
 std::string replaceInnerAmps(std::string_view s, const std::string& parentList) {
     std::string out;
     size_t last = 0;
+    bool overflow = false;
     walk(s, [&](size_t i, int depth) {
+        if (overflow) return;
         if (depth > 0 && s[i] == '&') {
-            out.append(s.substr(last, i - last));
+            const size_t seg = i - last;
+            if (out.size() + seg + parentList.size() > kMaxInnerAmpBytes) {
+                overflow = true;
+                return;
+            }
+            out.append(s.substr(last, seg));
             out += parentList;
             last = i + 1;
         }
     });
+    if (overflow) return std::string(s);
     out.append(s.substr(last));
     return out;
 }

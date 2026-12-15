@@ -108,7 +108,13 @@ struct SupportsEvaluator {
         return true;
     }
 
+    int depth_ = 0;
+    static constexpr int kMaxDepth = 64;
+
     bool parseCondition(bool& ok) {
+        if (depth_ >= kMaxDepth) return false;
+        ++depth_;
+        struct Guard { int& d; ~Guard() { --d; } } guard{depth_};
         ws();
         if (keyword("not")) {
             bool inner;
@@ -138,6 +144,9 @@ struct SupportsEvaluator {
     }
 
     bool parseInParens(bool& ok) {
+        if (depth_ >= kMaxDepth) return false;
+        ++depth_;
+        struct Guard { int& d; ~Guard() { --d; } } guard{depth_};
         ws();
         if (pos < s.size() && s[pos] == '(') {
             pos++; // '('

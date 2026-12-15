@@ -714,6 +714,12 @@ private:
                                              return s.type == SimpleSelectorType::PseudoElement;
                                          }),
                           simples.end());
+            if (simples.empty()) {
+                SimpleSelector univ;
+                univ.type = SimpleSelectorType::Universal;
+                univ.value = "*";
+                simples.push_back(std::move(univ));
+            }
             for (auto& d : rule.declarations)
                 if (d.property == "content") { rule.declaresContent = true; break; }
         }

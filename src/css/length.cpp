@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -267,7 +268,9 @@ float evalLengthCalc(const std::string& expr, float referenceSize, float fontSiz
     };
 
     CalcParser parser{expr, 0, referenceSize, fontSize};
-    return parser.parseExpr();
+    const float result = parser.parseExpr();
+    if (!std::isfinite(result)) return 0.0f;
+    return std::clamp(result, -1e7f, 1e7f);
 }
 
 bool isLengthMathFunction(std::string_view v) {

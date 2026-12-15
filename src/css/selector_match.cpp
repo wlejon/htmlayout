@@ -55,9 +55,10 @@ bool equalsLowered(std::string_view tag, const std::string& lowered) {
 
 bool matchNth(int a, int b, int index) {
     if (a == 0) return index == b;
-    int n = index - b;
-    if (a < 0) return n <= 0 && (n % a == 0);
-    return n >= 0 && (n % a == 0);
+    const int64_t n = static_cast<int64_t>(index) - static_cast<int64_t>(b);
+    const int64_t step = static_cast<int64_t>(a);
+    if (step < 0) return n <= 0 && (n % step == 0);
+    return n >= 0 && (n % step == 0);
 }
 
 bool isDescendantOf(const ElementRef* e, const ElementRef* scope) {
@@ -68,9 +69,17 @@ bool isDescendantOf(const ElementRef* e, const ElementRef* scope) {
 
 template <typename F>
 bool anyDescendant(const ElementRef& root, F&& f) {
+    std::vector<const ElementRef*> stack;
     for (ElementRef* c : root.children()) {
-        if (f(*c)) return true;
-        if (anyDescendant(*c, f)) return true;
+        if (c) stack.push_back(c);
+    }
+    while (!stack.empty()) {
+        const ElementRef* cur = stack.back();
+        stack.pop_back();
+        if (f(*cur)) return true;
+        for (ElementRef* c : cur->children()) {
+            if (c) stack.push_back(c);
+        }
     }
     return false;
 }
@@ -129,8 +138,9 @@ bool matchChainTop(const SelectorChain& chain, const ElementRef& elem,
                 if (!p) return false;
                 int idx = current->childIndex();
                 auto siblings = p->children();
-                for (int j = idx - 1; j >= 0; j--) {
-                    if (matchCompound(entry.compound, *siblings[j])) {
+                const int start = std::min(idx - 1, static_cast<int>(siblings.size()) - 1);
+                for (int j = start; j >= 0; j--) {
+                    if (siblings[j] && matchCompound(entry.compound, *siblings[j])) {
                         current = siblings[j];
                         found = true;
                         break;

@@ -342,6 +342,10 @@ HTMLAYOUT_API bool hl_node_append_child(hl_node* parent, hl_node* child) {
     if (!parent || !child || parent == child || parent->doc != child->doc || parent->isText) {
         return false;
     }
+    // Reject cycles: child cannot be an ancestor of parent.
+    for (hl_node* anc = parent->parentNode; anc; anc = anc->parentNode) {
+        if (anc == child) return false;
+    }
     try {
         if (child->parentNode) {
             hl_node_remove_child(child->parentNode, child);
