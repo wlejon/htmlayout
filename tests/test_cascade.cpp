@@ -61,6 +61,10 @@ static void testUserStyle() {
     check(rs["line-height"] == "1.5", "user style: line height at least 1.5");
     check(rs["letter-spacing"] == "3.6px", "user style: letter spacing 0.12em");
     check(rs["font-family"].rfind("\"Atkinson Hyperlegible\"", 0) == 0, "user style: the font ahead");
+    u.paragraphSpacingEm = 2;
+    cascade.setUserStyle(u);
+    MockElement para; para.tag = "p";
+    check(cascade.resolve(para, "margin: 0", &rs)["margin-bottom"] == "60px", "user style: a paragraph's 0 margin raised to 2em");
 
     UserStyle f;
     f.forcedColors = true;
@@ -71,8 +75,16 @@ static void testUserStyle() {
     MockElement keep; keep.tag = "div"; keep.classes = "keep";
     auto ks = cascade.resolve(keep);
     check(ks["color"] == "red", "forced colours: forced-color-adjust: none keeps its own");
+    MockElement inner; inner.tag = "div";
+    check(cascade.resolve(inner, {}, &ks)["color"] == "red", "forced colours: and its children, as it inherits");
     MockElement link; link.tag = "a";
     check(cascade.resolve(link, {}, &rs)["color"] == f.linkText, "forced colours: links");
+    MockElement html; html.tag = "html";
+    check(cascade.resolve(html)["background-color"] == f.canvas, "forced colours: the root is the canvas");
+    f.canvasRoot = false;
+    cascade.setUserStyle(f);
+    const auto clear = cascade.resolve(html)["background-color"];
+    check(clear != f.canvas, "forced colours: a root drawn over another stays clear");
 }
 
 static void testSpecificityOrder() {

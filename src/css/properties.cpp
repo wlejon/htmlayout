@@ -99,6 +99,8 @@ const std::vector<PropertyDef>& knownProperties() {
         {"vertical-align",    "baseline",  false},
         {"visibility",        "visible",   true},
         {"cursor",            "auto",      true},
+        // CSS Color Adjust 1: whether forced colours apply (user_style.h).
+        {"forced-color-adjust", "auto",    true},
 
         // Form-control theming (inherited — declare once on body/root).
         // color-scheme: renderers draw dark UA control chrome (range track,

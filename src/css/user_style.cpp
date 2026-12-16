@@ -91,7 +91,7 @@ void atLeast(ComputedStyle& s, const char* prop, float em, float fontPx)
         if (!numberUnit(it->second, n, u)) return;
         if (u == "px") have = n;
         else if (u == "em") have = n * fontPx;
-        else return;
+        else if (!(u.empty() && n == 0)) return;   // a bare 0 is nothing
     }
     if (have < want) s[prop] = pxText(want);
 }
@@ -110,11 +110,12 @@ void forceColors(ComputedStyle& s, std::string_view tag, const UserStyle& u)
     const bool control = isControl(tag);
     const std::string& text = t == "a" ? u.linkText : control ? u.buttonText : u.canvasText;
     s["color"] = text;
-    // A background the page painted becomes the canvas; the root always is.
+    // A background the page painted becomes the canvas, and the root's always
+    // does unless the document is drawn over another (UserStyle::canvasRoot).
     auto bg = s.find("background-color");
     const bool painted = bg != s.end() && bg->second != "transparent" && bg->second != "rgba(0, 0, 0, 0)" &&
                          bg->second != "initial";
-    if (t == "html" || painted || control) s["background-color"] = control ? u.buttonFace : u.canvas;
+    if ((t == "html" && u.canvasRoot) || painted || control) s["background-color"] = control ? u.buttonFace : u.canvas;
     auto img = s.find("background-image");
     if (img != s.end() && img->second.find("gradient") != std::string::npos) s["background-image"] = "none";
     for (const char* p : {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color",

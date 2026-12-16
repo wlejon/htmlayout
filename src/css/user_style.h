@@ -31,6 +31,10 @@ struct UserStyle {
     std::string buttonFace = "#000000";
     std::string buttonText = "#ffffff";
     std::string highlight = "#1aebff";
+    // The root's background is the canvas even when the page paints none.
+    // False for a document drawn over another, whose clear root lets what is
+    // beneath show (only a background it paints becomes the canvas).
+    bool canvasRoot = true;
 
     bool active() const {
         return textScale != 1.0f || minFontPx > 0.0f || !fontFamily.empty() || lineHeight > 0.0f ||
@@ -42,7 +46,7 @@ struct UserStyle {
                wordSpacingEm == o.wordSpacingEm && paragraphSpacingEm == o.paragraphSpacingEm &&
                forcedColors == o.forcedColors && canvas == o.canvas && canvasText == o.canvasText &&
                linkText == o.linkText && buttonFace == o.buttonFace && buttonText == o.buttonText &&
-               highlight == o.highlight;
+               highlight == o.highlight && canvasRoot == o.canvasRoot;
     }
     bool operator!=(const UserStyle& o) const { return !(*this == o); }
 };
