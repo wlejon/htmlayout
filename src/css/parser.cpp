@@ -25,6 +25,7 @@ public:
         Scope top{&sheet.rules, &sheet.mediaBlocks, {}};
         skipWhitespace();
         while (!atEnd()) {
+            const size_t before = m_pos;
             if (peek().type == TokenType::AtKeyword) {
                 const std::string& kw = peek().value;
                 if (kw == "media" || kw == "supports" || kw == "layer" || kw == "container" ||
@@ -58,6 +59,7 @@ public:
             }
             // Try to parse a qualified rule (selector { declarations })
             parseQualifiedRule(top, nullptr);
+            if (m_pos == before && !atEnd()) advance();
             skipWhitespace();
         }
         m_sheet = nullptr;
@@ -70,13 +72,17 @@ public:
         while (!atEnd()) {
             skipWhitespace();
             if (atEnd()) break;
-            if (peek().type == TokenType::Semicolon) {
+            if (peek().type == TokenType::Semicolon || peek().type == TokenType::RightBrace) {
                 advance();
                 continue;
             }
+            const size_t before = m_pos;
             auto decl = parseDeclaration();
             if (!decl.property.empty()) {
                 decls.push_back(std::move(decl));
+            }
+            if (m_pos == before && !atEnd()) {
+                advance();
             }
         }
         return decls;
@@ -261,20 +267,24 @@ private:
                 advance();
                 continue;
             }
+            const size_t before = m_pos;
             if (peek().type == TokenType::AtKeyword) {
                 sawNested = true;
                 flush();
                 parseConditionalAtRule(s, parents, selText);
+                if (m_pos == before && !atEnd() && peek().type != TokenType::RightBrace) advance();
                 continue;
             }
             if (!parents || nextIsNestedRule()) {
                 sawNested = true;
                 flush();
                 parseQualifiedRule(s, parents);
+                if (m_pos == before && !atEnd() && peek().type != TokenType::RightBrace) advance();
                 continue;
             }
             auto decl = parseDeclaration();
             if (!decl.property.empty()) pending.declarations.push_back(std::move(decl));
+            if (m_pos == before && !atEnd() && peek().type != TokenType::RightBrace) advance();
         }
         if (!atEnd() && peek().type == TokenType::RightBrace) advance();
         if (!pending.declarations.empty()) flush();
