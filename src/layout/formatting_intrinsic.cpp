@@ -218,9 +218,16 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     float letterSpacing = resolveLength(styleVal(node, Prop::LetterSpacing), 0, fontSize);
 
     float maxChildMin = 0.0f;
+    float sumChildMin = 0.0f;
+    int inflowCountMin = 0;
 
     const std::string& displayMin = styleVal(node, Prop::Display);
     bool isFlexContainerMin = (displayMin == "flex" || displayMin == "inline-flex");
+    const std::string& flexDirMin = styleVal(node, Prop::FlexDirection);
+    const std::string& flexWrapMin = styleVal(node, Prop::FlexWrap);
+    bool isHorizontalNowrapMin = isFlexContainerMin &&
+        (flexDirMin.empty() || flexDirMin == "row" || flexDirMin == "row-reverse") &&
+        (flexWrapMin.empty() || flexWrapMin == "nowrap");
 
     for (auto* child : getLayoutChildren(node)) {
         if (child->isTextNode()) {
@@ -265,6 +272,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                             fontWeight, letterSpacing, wordSpacing, tt, metrics);
                     }
                     maxChildMin = std::max(maxChildMin, w);
+                    sumChildMin += w;
+                    ++inflowCountMin;
                     continue;
                 }
             }
@@ -292,6 +301,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 }
             }
             maxChildMin = std::max(maxChildMin, widestWord);
+            sumChildMin += widestWord;
+            ++inflowCountMin;
         } else {
             if (styleVal(child, Prop::Display) == "none") continue;
             // Out-of-flow children contribute nothing to intrinsic sizes.
@@ -356,7 +367,19 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 if (childMin > t) childMin = t;
             }
             maxChildMin = std::max(maxChildMin, childMin);
+            sumChildMin += childMin;
+            ++inflowCountMin;
         }
+    }
+    // CSS Flexbox §9.9.1: a single-line (nowrap) row flex container's
+    // min-content main size is the sum of its items' min-content contributions
+    // plus inter-item column gaps.
+    if (isHorizontalNowrapMin) {
+        if (inflowCountMin > 1) {
+            float gap = resolveLength(styleVal(node, Prop::ColumnGap), 0, fontSize);
+            sumChildMin += gap * static_cast<float>(inflowCountMin - 1);
+        }
+        return sumChildMin;
     }
     return maxChildMin;
 }
