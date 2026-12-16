@@ -438,6 +438,8 @@ struct LayoutNode {
     // a read is served.
     mutable std::unique_ptr<NodeStyleCache> styleCache;
     mutable uint32_t styleCachePass = 0;
+    mutable uint32_t styleLivePass = 0;
+    mutable uint8_t  styleLiveReads = 0;
 
     // Root node only: the document-global inputs that any node's lengths may
     // resolve against — the viewport (vw/vh/vmin/vmax) and the root font-size

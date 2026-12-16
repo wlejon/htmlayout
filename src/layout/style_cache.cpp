@@ -65,12 +65,38 @@ const std::string& styleValLive(const LayoutNode* node, Prop p) {
     // it. A clean node is only glanced at (the reasoning in style_cache.h) and
     // stays on the live map. Text nodes are never laid out on their own and
     // keep their dirty flag, so they are left out.
-    if (g_passActive && node->box.dirty && !node->isTextNode()) {
-        buildStyleCache(node);
-        return *node->styleCache->slot[size_t(p)];
+    if (g_passActive && !node->isTextNode()) {
+        if (node->box.dirty) {
+            buildStyleCache(node);
+            return *node->styleCache->slot[size_t(p)];
+        }
+        // Clean nodes touched only a few times in a pass (e.g., hit-bounds walk
+        // reading `overflow`) stay on the live map. Once a clean node is read
+        // repeatedly in the same pass (e.g., clean grid/flex items queried for
+        // ~20 sizing/placement properties), project its style cache for the
+        // rest of the pass so the remaining lookups are O(1) array indexing.
+        const uint32_t pass = currentLayoutPass();
+        if (node->styleLivePass != pass) {
+            node->styleLivePass = pass;
+            node->styleLiveReads = 1;
+        } else if (++node->styleLiveReads >= 5) {
+            buildStyleCache(node);
+            return *node->styleCache->slot[size_t(p)];
+        }
     }
+#ifdef HTMLAYOUT_STYLE_PROFILE
     const std::string& v = styleVal(node->computedStyle(), kPropNames[size_t(p)]);
     return p == Prop::Display ? *layoutDisplay(&v) : v;
+#else
+    layoutStatsMut().styleLookups++;
+    const auto& cs = node->computedStyle();
+    auto it = cs.find(kPropNames[size_t(p)]);
+    if (it != cs.end()) {
+        return p == Prop::Display ? *layoutDisplay(&it->second) : it->second;
+    }
+    layoutStatsMut().styleMisses++;
+    return initialValues()[size_t(p)];
+#endif
 }
 
 void buildStyleCache(const LayoutNode* node) {
