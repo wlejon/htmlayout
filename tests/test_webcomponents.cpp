@@ -447,7 +447,7 @@ static void testContainerSizeType() {
 static void testContainerShorthand() {
     printf("--- container shorthand ---\n");
 
-    auto expanded = expandShorthand("container", "inline-size / sidebar");
+    auto expanded = expandShorthand("container", "sidebar / inline-size");   // name / type
     check(expanded.size() == 2, "container shorthand expands to 2 properties");
     bool hasType = false, hasName = false;
     for (auto& e : expanded) {

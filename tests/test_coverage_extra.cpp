@@ -125,21 +125,22 @@ static void testColumnRule() {
 
 static void testContainerShorthand() {
     printf("--- Shorthand: container ---\n");
-    auto r = expandShorthand("container", "inline-size / sidebar");
+    // CSS Containment L3: <'container-name'> [ / <'container-type'> ]?
+    auto r = expandShorthand("container", "sidebar / inline-size");
     bool t = false, n = false;
     for (auto& d : r) {
         if (d.property == "container-type" && d.value == "inline-size") t = true;
         if (d.property == "container-name" && d.value == "sidebar") n = true;
     }
-    check(t && n, "container type / name");
+    check(t && n, "container name / type");
 
-    r = expandShorthand("container", "size");
-    bool ts = false, nn = false;
+    r = expandShorthand("container", "sidebar");
+    bool tn = false, ns = false;
     for (auto& d : r) {
-        if (d.property == "container-type" && d.value == "size") ts = true;
-        if (d.property == "container-name" && d.value == "none") nn = true;
+        if (d.property == "container-type" && d.value == "normal") tn = true;
+        if (d.property == "container-name" && d.value == "sidebar") ns = true;
     }
-    check(ts && nn, "container type only -> name none");
+    check(tn && ns, "container name only -> type normal");
 }
 
 static void testPlaceShorthands() {
