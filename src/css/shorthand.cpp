@@ -718,25 +718,24 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return out;
     }
 
-    // container shorthand: type / name
+    // container shorthand (CSS Containment L3): <'container-name'> [ / <'container-type'> ]?
     if (property == "container") {
         std::vector<ExpandedDecl> out;
         auto slashPos = value.find('/');
         if (slashPos != std::string::npos) {
-            std::string type = value.substr(0, slashPos);
-            std::string name = value.substr(slashPos + 1);
-            // Trim
+            std::string name = value.substr(0, slashPos);
+            std::string type = value.substr(slashPos + 1);
             auto trimStr = [](std::string& s) {
                 size_t a = s.find_first_not_of(" \t"); size_t b = s.find_last_not_of(" \t");
                 s = (a != std::string::npos) ? s.substr(a, b - a + 1) : "";
             };
-            trimStr(type);
             trimStr(name);
-            out.push_back({"container-type", type});
+            trimStr(type);
             out.push_back({"container-name", name});
+            out.push_back({"container-type", type});
         } else {
-            out.push_back({"container-type", value});
-            out.push_back({"container-name", "none"});
+            out.push_back({"container-name", value});
+            out.push_back({"container-type", "normal"});
         }
         return out;
     }

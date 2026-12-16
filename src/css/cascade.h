@@ -564,56 +564,51 @@ private:
         // One a sibling combinator leads from (`.a + .b`, `.a ~ .b .c`) decides
         // the match of the element's LATER siblings (and what is below them),
         // which are not below it: siblingClasses_ too.
-        for (size_t i = 1; i < rule.selector.chain.entries.size(); i++) {
-            const auto& entry = rule.selector.chain.entries[i];
-            const bool sibling = entry.combinator == Combinator::AdjacentSibling ||
-                                 entry.combinator == Combinator::GeneralSibling;
-            if (sibling) usesSiblingQualifiers_ = true;
-            for (auto& s : entry.compound.simples) {
-                collectClasses(s, ancestorClasses_);
-                if (sibling) collectClasses(s, siblingClasses_);
-            }
-        }
-        // Focus: named in a qualifier (`.checkbox:focus-visible .box`), focus
-        // moving re-matches below an element that compound can name (its key
-        // recorded, as for :hover); :focus-within anywhere, above it.
-        {
-            const auto& es = rule.selector.chain.entries;
+        // Walk top-level qualifiers (entries[1..]) AND any nested complex
+        // chains inside :is() / :where() / :not() so invalidation indices
+        // never miss selectors like `:is(.dark .btn)` or `:not(.row:hover .x)`.
+        auto classifyChainQualifiers = [&](auto&& self, const SelectorChain& ch, const CompoundSelector& subj) -> void {
+            const auto& es = ch.entries;
             for (size_t i = 0; i < es.size(); i++) {
                 bool focusHere = false;
                 for (auto& s : es[i].compound.simples) {
                     if (simpleMentionsFocus(s, false)) focusHere = true;
                     if (!usesFocusWithin_ && simpleMentionsFocus(s, true)) usesFocusWithin_ = true;
+                    if (!s.chainListArg.empty()) {
+                        for (const auto& inner : s.chainListArg) self(self, inner, subj);
+                    }
                 }
-                if (i >= 1 && focusHere) {
-                    addKey(es[i].compound, focusSrcIds_, focusSrcClasses_, focusSrcTags_, focusSrcUniversal_);
-                    // And everything the subject requires by name, so only
-                    // an element that can be it re-matches inside the scope:
-                    // `.row.cursor`, not every `.row`.
+                if (i == 0) continue;
+                const auto& entry = es[i];
+                const bool sibling = entry.combinator == Combinator::AdjacentSibling ||
+                                     entry.combinator == Combinator::GeneralSibling;
+                if (sibling) usesSiblingQualifiers_ = true;
+                bool mentionsHover = false;
+                for (auto& s : entry.compound.simples) {
+                    collectClasses(s, ancestorClasses_);
+                    if (sibling) collectClasses(s, siblingClasses_);
+                    if (simpleMentionsHover(s)) mentionsHover = true;
+                    if (!usesStructuralQualifiers_ && simpleIsStructural(s)) usesStructuralQualifiers_ = true;
+                }
+                if (!usesStructuralQualifiers_ && i >= 2 && sibling) usesStructuralQualifiers_ = true;
+                if (focusHere) {
+                    addKey(entry.compound, focusSrcIds_, focusSrcClasses_, focusSrcTags_, focusSrcUniversal_);
                     SubjectNames req;
-                    for (auto& s : es[0].compound.simples) {
+                    for (auto& s : subj.simples) {
                         if (s.type == SimpleSelectorType::Id) req.id = s.value;
                         else if (s.type == SimpleSelectorType::Tag) req.tag = toLowerKey(s.value);
                         else if (s.type == SimpleSelectorType::Class) req.classes.push_back(s.value);
                     }
                     focusSubjects_.push_back(std::move(req));
                 }
+                if (mentionsHover) {
+                    addKey(entry.compound, hoverSrcIds_, hoverSrcClasses_, hoverSrcTags_, hoverSrcUniversal_);
+                    addKey(subj, hoverDescIds_, hoverDescClasses_, hoverDescTags_, hoverDescUniversal_);
+                    if (sibling) hoverSiblings_ = true;
+                }
             }
-        }
-        // A qualifier (entries[1..], an ancestor or a sibling of one) that
-        // reads a place among siblings, or two qualifiers related as siblings:
-        // then where an element sits in its parent decides how rules match
-        // BELOW it, not only on it (`li:first-child .x`, `.a + .b .c`).
-        if (!usesStructuralQualifiers_) {
-            const auto& es = rule.selector.chain.entries;
-            for (size_t i = 1; i < es.size() && !usesStructuralQualifiers_; i++) {
-                if (i >= 2 && (es[i].combinator == Combinator::AdjacentSibling ||
-                               es[i].combinator == Combinator::GeneralSibling))
-                    usesStructuralQualifiers_ = true;
-                for (auto& s : es[i].compound.simples)
-                    if (simpleIsStructural(s)) { usesStructuralQualifiers_ = true; break; }
-            }
-        }
+        };
+        classifyChainQualifiers(classifyChainQualifiers, rule.selector.chain, rule.selector.chain.entries[0].compound);
         // :has(): a change below an element (a child added or removed, a
         // class, an attribute, focus or hover on a descendant) can change
         // what matches it. Record each compound that holds one: what it

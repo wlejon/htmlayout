@@ -92,31 +92,25 @@ bool matchChainTop(const SelectorChain& chain, const ElementRef& elem,
     if (!matchCompound(chain.entries[0].compound, elem)) return false;
 
     // Now match the rest (entries[1..n]) walking the tree
-    const ElementRef* current = &elem;
-    for (size_t i = 1; i < chain.entries.size(); i++) {
-        auto& entry = chain.entries[i];
-        bool found = false;
-
+    // Recursive backtracking match over entries[i..end) so Descendant (' ') and
+    // GeneralSibling ('~') combinators try earlier ancestors/siblings when the
+    // remainder of the chain fails (e.g. `.a > .b .c` on `.a > .x > .b > .b > .c`).
+    auto matchFrom = [&](auto&& self, size_t i, const ElementRef* current) -> bool {
+        if (i >= chain.entries.size()) {
+            if (topOut) *topOut = current;
+            return true;
+        }
+        const auto& entry = chain.entries[i];
         switch (entry.combinator) {
             case Combinator::Child: {
                 ElementRef* p = current->parent();
-                if (!p || !matchCompound(entry.compound, *p)) return false;
-                current = p;
-                found = true;
-                break;
+                return p && matchCompound(entry.compound, *p) && self(self, i + 1, p);
             }
             case Combinator::Descendant: {
-                ElementRef* p = current->parent();
-                while (p) {
-                    if (matchCompound(entry.compound, *p)) {
-                        current = p;
-                        found = true;
-                        break;
-                    }
-                    p = p->parent();
+                for (ElementRef* p = current->parent(); p; p = p->parent()) {
+                    if (matchCompound(entry.compound, *p) && self(self, i + 1, p)) return true;
                 }
-                if (!found) return false;
-                break;
+                return false;
             }
             case Combinator::AdjacentSibling: {
                 ElementRef* p = current->parent();
@@ -124,14 +118,9 @@ bool matchChainTop(const SelectorChain& chain, const ElementRef& elem,
                 int idx = current->childIndex();
                 if (idx <= 0) return false;
                 auto siblings = p->children();
-                if (idx < static_cast<int>(siblings.size()) &&
-                    matchCompound(entry.compound, *siblings[idx - 1])) {
-                    current = siblings[idx - 1];
-                    found = true;
-                } else {
-                    return false;
-                }
-                break;
+                return idx < static_cast<int>(siblings.size()) && siblings[idx - 1] &&
+                       matchCompound(entry.compound, *siblings[idx - 1]) &&
+                       self(self, i + 1, siblings[idx - 1]);
             }
             case Combinator::GeneralSibling: {
                 ElementRef* p = current->parent();
@@ -140,21 +129,18 @@ bool matchChainTop(const SelectorChain& chain, const ElementRef& elem,
                 auto siblings = p->children();
                 const int start = std::min(idx - 1, static_cast<int>(siblings.size()) - 1);
                 for (int j = start; j >= 0; j--) {
-                    if (siblings[j] && matchCompound(entry.compound, *siblings[j])) {
-                        current = siblings[j];
-                        found = true;
-                        break;
+                    if (siblings[j] && matchCompound(entry.compound, *siblings[j]) &&
+                        self(self, i + 1, siblings[j])) {
+                        return true;
                     }
                 }
-                if (!found) return false;
-                break;
+                return false;
             }
             default:
                 return false;
         }
-    }
-    if (topOut) *topOut = current;
-    return true;
+    };
+    return matchFrom(matchFrom, 1, &elem);
 }
 
 // :has(rel) — does any element match the relative selector with the :has()

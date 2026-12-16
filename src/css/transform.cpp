@@ -89,10 +89,14 @@ float parseAngleRad(std::string_view s, size_t& pos) {
     return v * kPi / 180.0f; // deg (default)
 }
 
-// After parsing a function's argument list, advance pos past the closing ')'.
+// After parsing a function's argument list, advance pos past the matching ')'.
 void skipToCloseParen(std::string_view s, size_t& pos) {
-    while (pos < s.size() && s[pos] != ')') ++pos;
-    if (pos < s.size()) ++pos;
+    int depth = 1;
+    while (pos < s.size() && depth > 0) {
+        if (s[pos] == '(') ++depth;
+        else if (s[pos] == ')') --depth;
+        ++pos;
+    }
 }
 
 // Peek whether the next non-separator char is the closing ')'.
@@ -257,13 +261,13 @@ Matrix2D parseTransform(std::string_view val, float refW, float refH) {
     size_t pos = 0;
     while (pos < val.size()) {
         // Skip leading whitespace
-        while (pos < val.size() && (val[pos] == ' ' || val[pos] == '\t'))
+        while (pos < val.size() && (val[pos] == ' ' || val[pos] == '\t' || val[pos] == '\n' || val[pos] == '\r' || val[pos] == '\f'))
             ++pos;
         if (pos >= val.size()) break;
 
         // Parse function name
         size_t nameStart = pos;
-        while (pos < val.size() && val[pos] != '(' && val[pos] != ' ')
+        while (pos < val.size() && val[pos] != '(' && val[pos] != ' ' && val[pos] != '\t' && val[pos] != '\n' && val[pos] != '\r')
             ++pos;
         std::string_view func = val.substr(nameStart, pos - nameStart);
         if (pos >= val.size() || val[pos] != '(') break;
@@ -322,12 +326,12 @@ Matrix3D parseTransform3D(std::string_view val, float refW, float refH) {
 
     size_t pos = 0;
     while (pos < val.size()) {
-        while (pos < val.size() && (val[pos] == ' ' || val[pos] == '\t'))
+        while (pos < val.size() && (val[pos] == ' ' || val[pos] == '\t' || val[pos] == '\n' || val[pos] == '\r' || val[pos] == '\f'))
             ++pos;
         if (pos >= val.size()) break;
 
         size_t nameStart = pos;
-        while (pos < val.size() && val[pos] != '(' && val[pos] != ' ')
+        while (pos < val.size() && val[pos] != '(' && val[pos] != ' ' && val[pos] != '\t' && val[pos] != '\n' && val[pos] != '\r')
             ++pos;
         std::string_view func = val.substr(nameStart, pos - nameStart);
         if (pos >= val.size() || val[pos] != '(') break;
@@ -432,20 +436,21 @@ void parseTransformOrigin(std::string_view val, float refW, float refH,
         skipSep(val, pos);
         if (pos >= val.size()) return false;
 
-        // Try keyword
+        // Try keyword (not a CSS math function like calc()/min()/max()/clamp()).
         size_t ks = pos;
         while (pos < val.size() && std::isalpha(static_cast<unsigned char>(val[pos])))
             ++pos;
-        std::string_view kw = val.substr(ks, pos - ks);
-        if (!kw.empty()) {
+        if (pos > ks && (pos >= val.size() || val[pos] != '(')) {
+            std::string_view kw = val.substr(ks, pos - ks);
             if      (kw == "left"   || kw == "top")    out = 0.0f;
             else if (kw == "center")                   out = (isX ? refW : refH) * 0.5f;
             else if (kw == "right"  || kw == "bottom") out = (isX ? refW : refH);
             else { /* unknown keyword, ignore */ }
             return true;
         }
+        pos = ks;
 
-        // Fall back to numeric length
+        // Fall back to numeric length / calc()
         out = parseLength(val, pos, isX ? refW : refH);
         return true;
     };
@@ -467,10 +472,14 @@ void parseTransformOrigin3D(std::string_view val, float refW, float refH,
     while (pos < val.size() && tokens < 2) {
         skipSep(val, pos);
         if (pos >= val.size()) break;
-        // Skip a single token (keyword or number+unit).
+        // Skip a single token (keyword, math function, or number+unit).
         if (std::isalpha(static_cast<unsigned char>(val[pos]))) {
             while (pos < val.size() && std::isalpha(static_cast<unsigned char>(val[pos])))
                 ++pos;
+            if (pos < val.size() && val[pos] == '(') {
+                ++pos;
+                skipToCloseParen(val, pos);
+            }
         } else {
             (void)parseNumber(val, pos);
             while (pos < val.size() && std::isalpha(static_cast<unsigned char>(val[pos])))

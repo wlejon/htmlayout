@@ -488,8 +488,11 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
         for (auto& gs : groupSpans) {
             if (!gs.node) continue;
-            float gx = colXPositions[gs.first];
-            float gw = (colXPositions[gs.last] + colWidths[gs.last]) - gx;
+            const float x0 = std::min(colXPositions[gs.first], colXPositions[gs.last]);
+            const float x1 = std::max(colXPositions[gs.first] + colWidths[gs.first],
+                                      colXPositions[gs.last] + colWidths[gs.last]);
+            float gx = x0;
+            float gw = x1 - x0;
             gs.node->box.margin = {};
             gs.node->box.padding = {};
             gs.node->box.border = {};

@@ -259,6 +259,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     if (c + static_cast<size_t>(item.colSpan) > kMaxGridTracks) return true;
                     ensureCols(c + static_cast<size_t>(item.colSpan));
                     for (int dr = 0; dr < item.rowSpan; dr++) {
+                        if (r + dr >= kMaxGridTracks) return true;
                         ensureRows(r + dr);
                         for (int dc = 0; dc < item.colSpan; dc++) {
                             if (c + dc >= numCols || occupied[r + dr][c + dc]) return false;

@@ -157,8 +157,12 @@ std::string resolveVarReferences(const std::string& value,
 // value for an inherited property, the initial value otherwise.
 std::string unsetValue(const std::string& prop, const ComputedStyle* parentStyle) {
     if (isInherited(prop) && parentStyle) {
-        auto it = parentStyle->find(prop);
-        if (it != parentStyle->end()) return it->second;
+        if (isCustomProperty(prop)) {
+            if (const std::string* cp = parentStyle->customProperty(prop)) return *cp;
+        } else {
+            auto it = parentStyle->find(prop);
+            if (it != parentStyle->end()) return it->second;
+        }
     }
     return initialValue(prop);
 }
@@ -441,19 +445,26 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     }
 
     // 5. Resolve inherit/initial/unset/revert keywords
+    auto parentValueOf = [&](const std::string& prop, std::string& outVal) -> bool {
+        if (!parentStyle) return false;
+        if (isCustomProperty(prop)) {
+            if (const std::string* cp = parentStyle->customProperty(prop)) {
+                outVal = *cp;
+                return true;
+            }
+            return false;
+        }
+        auto it = parentStyle->find(prop);
+        if (it != parentStyle->end()) {
+            outVal = it->second;
+            return true;
+        }
+        return false;
+    };
     for (auto& [prop, val] : style) {
         if (val == "inherit") {
             // Force inheritance regardless of whether property normally inherits
-            if (parentStyle) {
-                auto it = parentStyle->find(prop);
-                if (it != parentStyle->end()) {
-                    val = it->second;
-                } else {
-                    val = initialValue(prop);
-                }
-            } else {
-                val = initialValue(prop);
-            }
+            if (!parentValueOf(prop, val)) val = initialValue(prop);
         } else if (val == "initial") {
             val = initialValue(prop);
         } else if (val == "revert") {
@@ -461,25 +472,15 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             auto it = uaStyle.find(prop);
             if (it != uaStyle.end()) {
                 val = it->second;
-            } else if (isInherited(prop) && parentStyle) {
-                auto pit = parentStyle->find(prop);
-                val = (pit != parentStyle->end()) ? pit->second : initialValue(prop);
+            } else if (isInherited(prop) && parentValueOf(prop, val)) {
+                // inherited from parent
             } else {
                 val = initialValue(prop);
             }
         } else if (val == "unset") {
             // unset: if inherited property -> inherit, else -> initial
-            if (isInherited(prop)) {
-                if (parentStyle) {
-                    auto it = parentStyle->find(prop);
-                    if (it != parentStyle->end()) {
-                        val = it->second;
-                    } else {
-                        val = initialValue(prop);
-                    }
-                } else {
-                    val = initialValue(prop);
-                }
+            if (isInherited(prop) && parentValueOf(prop, val)) {
+                // inherited from parent
             } else {
                 val = initialValue(prop);
             }
@@ -729,7 +730,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     auto applies = [&](const ScopedRule& rule) {
         // Pseudo-elements have no starting style here.
         if (rule.startingStyle) return false;
-        if (rule.scope != nullptr && rule.scope != elem.scope()) return false;
+        if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin == Origin::UserAgent)) return false;
         // The selector with the pseudo-element already stripped from its
         // subject (classifyLastRule); an empty subject matches everything.
         if (!rule.pseudoSelector.matches(elem)) return false;
