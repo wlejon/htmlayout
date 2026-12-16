@@ -29,10 +29,10 @@ StrutMetrics computeStrut(const LayoutNode* node, float fontSize,
     StrutMetrics s;
     s.lineHeight = resolveLineHeight(styleVal(node, Prop::LineHeight), fontSize,
                                      fam, wt, metrics);
-    float natural = fontSize > 0 ? metrics.lineHeight(fam, fontSize, wt) : 0.0f;
+    float natural = fontSize > 0 ? metrics.naturalHeight(fam, fontSize, wt) : 0.0f;
     if (natural <= 0) natural = fontSize * 1.2f;
     float asc = fontSize > 0 ? metrics.ascent(fam, fontSize, wt) : 0.0f;
-    if (fontSize > 0 && (asc <= 0 || asc >= natural)) asc = natural * 0.8f;
+    if (fontSize > 0 && (asc <= 0 || asc > natural)) asc = natural * 0.8f;
     float leading = s.lineHeight - natural;
     float half = std::floor(leading * 0.5f);
     s.ascent = asc;
@@ -649,7 +649,7 @@ void ItemCollector::children(LayoutNode* parent, const std::vector<LayoutNode*>&
             // Natural font line-height so getBoundingClientRect returns the
             // inline content height for the <br>, not 0.
             child->box.contentRect.height =
-                metrics.lineHeight(*c.family, c.fontSize, *c.weight);
+                metrics.naturalHeight(*c.family, c.fontSize, *c.weight);
             forcedBreak(child, c, parent);
             continue;
         }

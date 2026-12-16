@@ -458,9 +458,9 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                 // 6px high. Atomic inlines keep the top placement.
                 if (styleVal(child, Prop::Display) == "inline" &&
                     child->box.baselineOffset >= 0) {
-                    float ibNatural = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+                    float ibNatural = metrics.naturalHeight(fontFamily, fontSize, fontWeight);
                     if (ibNatural <= 0) ibNatural = fontSize * 1.2f;
-                    float asc = (ibAscent > 0 && ibAscent < ibNatural)
+                    float asc = (ibAscent > 0 && ibAscent <= ibNatural)
                         ? ibAscent : ibNatural * 0.8f;
                     float strutBase = std::floor((ibLineHeight - ibNatural) * 0.5f) + asc;
                     child->box.contentRect.y = cursorY + strutBase - child->box.baselineOffset;
@@ -480,7 +480,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                     const std::string& cfw = styleVal(child, Prop::FontWeight);
                     float cLH = resolveLineHeight(styleVal(child, Prop::LineHeight), cfs,
                         cff, cfw, metrics);
-                    float cNat = metrics.lineHeight(cff, cfs, cfw);
+                    float cNat = metrics.naturalHeight(cff, cfs, cfw);
                     if (cNat <= 0) cNat = cfs * 1.2f;
                     float cHalf = std::floor((cLH - cNat) * 0.5f);
                     // The last line's natural box ends at the content
@@ -501,9 +501,9 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                 // line top — so the parent line box aligns us there
                 // rather than at the bottom margin edge.
                 {
-                    float ibNatural = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+                    float ibNatural = metrics.naturalHeight(fontFamily, fontSize, fontWeight);
                     if (ibNatural <= 0) ibNatural = fontSize * 1.2f;
-                    float asc = (ibAscent > 0 && ibAscent < ibNatural)
+                    float asc = (ibAscent > 0 && ibAscent <= ibNatural)
                         ? ibAscent : ibNatural * 0.8f;
                     float half = std::floor((ibLineHeight - ibNatural) * 0.5f);
                     node->box.baselineOffset = cursorY + asc + half;

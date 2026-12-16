@@ -277,16 +277,17 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         layoutNode(ci.node, layoutW, metrics);
 
         // Per CSS, percentage padding/margin on a table cell resolves against
-        // the table's containing block (its content width), not the cell's
-        // own width. layoutNode used 'cw' as the basis, so re-resolve any
-        // percentage-bearing edges using tableContentWidth and re-layout the
-        // cell's content if any edge changed.
+        // the table's grid/inner content width (subtracting the outer half-
+        // borders in border-collapse mode), not the cell's own width.
+        // layoutNode used 'cw' as the basis, so re-resolve any percentage-
+        // bearing edges and re-layout the cell's content if any edge changed.
         {
             auto& cs = ci.node->computedStyle();
             float cfs = resolveLength(styleVal(ci.node, Prop::FontSize), fontSize, fontSize);
             if (cfs <= 0) cfs = fontSize;
-            Edges newPad = resolveEdges(ci.node, kPaddingProps, tableContentWidth, cfs);
-            Edges newMar = resolveEdges(ci.node, kMarginProps, tableContentWidth, cfs);
+            float cellPctBasis = std::max(0.0f, tableContentWidth - insetExtra);
+            Edges newPad = resolveEdges(ci.node, kPaddingProps, cellPctBasis, cfs);
+            Edges newMar = resolveEdges(ci.node, kMarginProps, cellPctBasis, cfs);
             bool padChanged =
                 newPad.left  != ci.node->box.padding.left  ||
                 newPad.right != ci.node->box.padding.right ||
@@ -303,7 +304,7 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     layoutW - newPad.left - newPad.right - newMar.left - newMar.right - borderH);
                 float prevOverride = ci.node->overrideContentWidth;
                 ci.node->overrideContentWidth = newContentW;
-                layoutNode(ci.node, tableContentWidth, metrics);
+                layoutNode(ci.node, cellPctBasis, metrics);
                 ci.node->overrideContentWidth = prevOverride;
                 ci.node->box.padding = newPad;
                 ci.node->box.margin  = newMar;

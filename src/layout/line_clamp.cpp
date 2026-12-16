@@ -375,7 +375,7 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
     } else if (w.lastKeptText.text) {
         carrier = w.lastKeptText;
         Font f = fontOf(carrier.fontNode);
-        carrierH = metrics.lineHeight(*f.family, f.size, *f.weight);
+        carrierH = metrics.naturalHeight(*f.family, f.size, *f.weight);
         if (carrierH <= 0.0f) carrierH = f.size * 1.2f;
         carrierY = line.bottom - carrierH;
     }
@@ -395,7 +395,7 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
         if (!carrier.text) {
             // No text node to draw it with: the clamp container holds it as
             // its own run, in its content coordinates (see line_clamp.h).
-            float h = metrics.lineHeight(*f.family, f.size, *f.weight);
+            float h = metrics.naturalHeight(*f.family, f.size, *f.weight);
             if (h <= 0.0f) h = f.size * 1.2f;
             PlacedTextRun e;
             e.srcStart = e.srcEnd = kContainerEllipsisSrc;

@@ -371,10 +371,10 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                     if (cfs <= 0) cfs = fontSize;
                     const std::string& cff = styleVal(child, Prop::FontFamily);
                     const std::string& cfw = styleVal(child, Prop::FontWeight);
-                    float cNatural = metrics.lineHeight(cff, cfs, cfw);
+                    float cNatural = metrics.naturalHeight(cff, cfs, cfw);
                     if (cNatural <= 0) cNatural = cfs * 1.2f;
                     float cAscent = metrics.ascent(cff, cfs, cfw);
-                    if (cAscent <= 0 || cAscent >= cNatural) cAscent = cNatural * 0.8f;
+                    if (cAscent <= 0 || cAscent > cNatural) cAscent = cNatural * 0.8f;
                     float cLH = resolveLineHeight(styleVal(child, Prop::LineHeight),
                                                   cfs, cff, cfw, metrics);
                     float cLead = cLH - cNatural;
@@ -596,9 +596,9 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
         // strip — inline-block children, bigger-font descendants — overflows
         // it without growing it; the extents recorded below let parent line
         // boxes still size around that content.
-        float naturalH = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+        float naturalH = metrics.naturalHeight(fontFamily, fontSize, fontWeight);
         if (naturalH <= 0) naturalH = fontSize * 1.2f;
-        float ascent = (ownAscent > 0 && ownAscent < naturalH)
+        float ascent = (ownAscent > 0 && ownAscent <= naturalH)
             ? ownAscent : naturalH * 0.8f;
         float firstBase = lineBoxes.front().maxBaseline;
         float lastBase = (cursorY - lineBoxes.back().maxHeight) +

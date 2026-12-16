@@ -631,6 +631,59 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return out;
     }
 
+    // text-decoration shorthand (CSS Text Decoration 4 §2.3):
+    //   <'text-decoration-line'> || <'text-decoration-style'> ||
+    //   <'text-decoration-color'> || <'text-decoration-thickness'>
+    // Emits the shorthand itself (preserving computed["text-decoration"])
+    // alongside the four longhands.
+    if (property == "text-decoration") {
+        std::vector<ExpandedDecl> out;
+        if (parts.size() == 1) {
+            std::string lw = asciiLower(parts[0]);
+            if (lw == "inherit" || lw == "initial" || lw == "unset" ||
+                lw == "revert" || lw == "revert-layer") {
+                out.push_back({"text-decoration", lw});
+                out.push_back({"text-decoration-line", lw});
+                out.push_back({"text-decoration-style", lw});
+                out.push_back({"text-decoration-color", lw});
+                out.push_back({"text-decoration-thickness", lw});
+                return out;
+            }
+        }
+        std::string line, style = "solid", color = "currentcolor", thickness = "auto";
+        for (const auto& p : parts) {
+            std::string lw = asciiLower(p);
+            if (lw == "none" || lw == "underline" || lw == "overline" ||
+                lw == "line-through" || lw == "blink") {
+                if (lw == "none") {
+                    line = "none";
+                } else {
+                    if (!line.empty() && line != "none") line += " ";
+                    else line.clear();
+                    line += lw;
+                }
+            } else if (lw == "solid" || lw == "double" || lw == "dotted" ||
+                       lw == "dashed" || lw == "wavy") {
+                style = lw;
+            } else if (lw == "auto" || lw == "from-font" ||
+                       (!p.empty() && (std::isdigit(static_cast<unsigned char>(p[0])) ||
+                                       p[0] == '.' || p[0] == '+' || p[0] == '-')) ||
+                       lw.rfind("calc(", 0) == 0 || lw.rfind("min(", 0) == 0 ||
+                       lw.rfind("max(", 0) == 0 || lw.rfind("clamp(", 0) == 0) {
+                thickness = p;
+            } else {
+                color = p;
+            }
+        }
+        if (line.empty()) line = "none";
+        out.push_back({"text-decoration", value});
+        out.push_back({"text-decoration-line", line});
+        out.push_back({"text-decoration-style", style});
+        out.push_back({"text-decoration-color", color});
+        out.push_back({"text-decoration-thickness", thickness});
+        return out;
+    }
+
     // transition shorthand: the full value plus the five longhands.
     if (property == "transition") {
         return expandTransitionShorthand(value);

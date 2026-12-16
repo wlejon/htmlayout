@@ -30,6 +30,7 @@
 #include "test_margin_collapse.h"
 #include "test_sizing_fixes.h"
 #include "test_inline_boxes.h"
+#include "test_parity_fixes.h"
 #include <cstdio>
 #include <cstring>
 
@@ -77,6 +78,7 @@ constexpr Suite kSuites[] = {
     {"margin_collapse", testMarginCollapse, true},
     {"sizing_fixes", testSizingFixes, false},
     {"inline_boxes", testInlineBoxes, true},
+    {"parity_fixes", testParityFixes, true},
 };
 
 } // namespace
