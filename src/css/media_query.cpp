@@ -173,7 +173,9 @@ bool evaluateMediaFeature(const std::string& feature, const MediaContext& ctx) {
 
     auto colonPos = f.find(':');
     if (colonPos == std::string::npos) {
-        // Boolean feature, e.g. (color)
+        // Boolean feature, e.g. (color); (prefers-reduced-motion) is true
+        // only when the viewer asks for less.
+        if (f == "prefers-reduced-motion") return ctx.reducedMotion;
         return true;
     }
 
@@ -185,6 +187,12 @@ bool evaluateMediaFeature(const std::string& feature, const MediaContext& ctx) {
     if (name == "prefers-color-scheme") {
         for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return value == ctx.colorScheme;
+    }
+    if (name == "prefers-reduced-motion") {
+        for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (value == "reduce") return ctx.reducedMotion;
+        if (value == "no-preference") return !ctx.reducedMotion;
+        return false;
     }
 
     // Resolution (dppx) against the device pixel ratio, standard and

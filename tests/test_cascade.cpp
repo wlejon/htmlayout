@@ -322,6 +322,18 @@ static void testMediaQueries() {
                              {1024, 768, "screen", "dark"}) == true,
           "@media: prefers-color-scheme combines with type and width");
 
+    // prefers-reduced-motion
+    MediaContext calm{1024, 768, "screen", "light", 1.0f, true};
+    check(evaluateMediaQuery("(prefers-reduced-motion: reduce)", calm) == true,
+          "@media: prefers-reduced-motion:reduce matches a viewer asking for less");
+    check(evaluateMediaQuery("(prefers-reduced-motion: reduce)", {1024, 768, "screen"}) == false,
+          "@media: prefers-reduced-motion:reduce does not match by default");
+    check(evaluateMediaQuery("(prefers-reduced-motion: no-preference)", {1024, 768, "screen"}) == true,
+          "@media: no-preference by default");
+    check(evaluateMediaQuery("(prefers-reduced-motion)", calm) == true &&
+          evaluateMediaQuery("(prefers-reduced-motion)", {1024, 768, "screen"}) == false,
+          "@media: the boolean form is true only when asked for less");
+
     // resolution / device-pixel-ratio against MediaContext::resolution (dppx)
     MediaContext hidpi{1024, 768, "screen", "light", 2.0f};
     MediaContext lodpi{1024, 768, "screen", "light", 1.0f};

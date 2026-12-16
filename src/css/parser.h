@@ -141,6 +141,7 @@ struct MediaContext {
     std::string mediaType = "screen"; // "screen", "print", "all"
     std::string colorScheme = "light"; // "light" or "dark" — (prefers-color-scheme)
     float resolution = 1.0f;           // device pixels per CSS px, in dppx — (resolution)
+    bool reducedMotion = false;        // the viewer asks for less motion — (prefers-reduced-motion)
 };
 
 // Evaluate whether a @media condition string matches the given context
