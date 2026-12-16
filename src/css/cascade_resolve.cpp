@@ -571,6 +571,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //     child of a <pre> is back at 16px), so the active keyword is
     //     tracked in an internal, manually-inherited key and materialized
     //     as a px font-size per element.
+    bool fontSizeFresh = fontSizeSpecifiedHere;   // set here, not inherited (user_style.h)
     {
         static constexpr const char* kFsKeyword = "-hl-font-size-keyword";
         std::string keyword;
@@ -602,6 +603,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
                     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
             style["font-size"] = (fam == "monospace") ? "13px" : "16px";
+            fontSizeFresh = true;
         }
     }
 
@@ -653,6 +655,10 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    do not apply — it collapses to a zero-size box instead of honouring
     //    its inset/size properties.
     blockify(style, parentStyle);
+
+    // 9c. The viewer's adjustments over the page's style (user_style.h):
+    //     text size and spacing, their font, forced colours.
+    if (userStyle_.active()) applyUserStyle(style, parentStyle, fontSizeFresh, elem.tagName(), userStyle_);
 
     // 9d. CSS Logical Properties L1 — resolve inline-axis logical properties to
     //     physical sides now that `direction` is known. Block-axis logical
@@ -829,6 +835,13 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
                 style[prop.name] = prop.initialValue;
             }
         }
+    }
+
+    // The viewer's adjustments (user_style.h), as for an element.
+    if (userStyle_.active()) {
+        const bool sized = std::any_of(matched.begin(), matched.end(),
+                                       [](const MatchedDecl& m) { return *m.property == "font-size" || *m.property == "font"; });
+        applyUserStyle(style, &elemStyle, sized, elem.tagName(), userStyle_);
     }
 
     // A positioned ::after (a divider rule, a badge dot) or one inside a flex

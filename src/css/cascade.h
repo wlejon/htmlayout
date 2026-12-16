@@ -2,6 +2,7 @@
 #include "css/parser.h"
 #include "css/selector.h"
 #include "css/properties.h"
+#include "css/user_style.h"
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -145,6 +146,16 @@ public:
     // as written.
     using UrlRebaser = std::function<std::string(const std::string& url, const std::string& baseUrl)>;
     void setUrlRebaser(UrlRebaser rebaser) { urlRebaser_ = std::move(rebaser); }
+
+    // The viewer's adjustments over every computed style (user_style.h).
+    // Styles resolved before a change keep the old ones: the consumer
+    // restyles (and drops any style it cached) when it changes them.
+    void setUserStyle(const UserStyle& u) {
+        if (u == userStyle_) return;
+        userStyle_ = u;
+        ++generation_;
+    }
+    const UserStyle& userStyle() const { return userStyle_; }
 
     // Add a stylesheet to a given scope.
     // scope = nullptr means document-level (global).
@@ -896,6 +907,7 @@ private:
 
     // @import resolution
     BasedImportResolver importResolver_;
+    UserStyle userStyle_;
     UrlRebaser urlRebaser_;
     void addRebasedStylesheet(const Stylesheet& sheet, void* scope, const MediaContext* media, Origin origin);
     std::unordered_set<std::string> loadedImports_;

@@ -15,13 +15,14 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted()`, `::part()`.
 - **Cascade**: full Cascade Level 5 resolution with specificity, source order, `!important`, and inheritance.
 - **Built-in UA stylesheet**: default user-agent stylesheet via `defaultUserAgentStylesheet()`.
+- **User style** (`Cascade::setUserStyle`, `css/user_style.h`): the reader's adjustments over every computed style, after the page's cascade. Absolute font sizes are scaled (once, where set; `em` and `%` sizes compute against the scaled parent), a minimum font size, a font family put ahead of the page's (monospace text keeps its own), line height, letter, word and paragraph spacing raised to at least a given amount, and forced colours: a palette replaces `color`, painted backgrounds, border, outline, decoration and caret colours, gradients and shadows go, and an element with `forced-color-adjust: none` keeps its own. A change bumps `Cascade::generation()`.
 - **Shadow DOM & web components**: `:host`, `:host()`, `:host-context()`, `::slotted()`, `::part()`, and scoped stylesheets.
 
 ### At-Rules & CSS Nesting
 
 - **`@layer`**: cascade layers with spec-compliant priority ordering (including `!important` reversal).
 - **`@container`**: container queries with named containers and size containment.
-- **`@media`**: media query evaluation (`min/max-width`, `min/max-height`, `orientation`, `prefers-color-scheme`, range syntax, logical `or`).
+- **`@media`**: media query evaluation (`min/max-width`, `min/max-height`, `orientation`, `resolution`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, range syntax, logical `or`), each against the consumer's `MediaContext`.
 - **`@supports`**: feature queries.
 - **`@import`**: resolution via consumer-provided callback, including media and layer qualifiers.
 - **CSS nesting**:

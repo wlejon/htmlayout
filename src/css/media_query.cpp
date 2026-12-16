@@ -176,6 +176,9 @@ bool evaluateMediaFeature(const std::string& feature, const MediaContext& ctx) {
         // Boolean feature, e.g. (color); (prefers-reduced-motion) is true
         // only when the viewer asks for less.
         if (f == "prefers-reduced-motion") return ctx.reducedMotion;
+        if (f == "prefers-contrast") return ctx.contrast != "no-preference";
+        if (f == "forced-colors") return ctx.forcedColors;
+        if (f == "prefers-reduced-transparency") return ctx.reducedTransparency;
         return true;
     }
 
@@ -192,6 +195,22 @@ bool evaluateMediaFeature(const std::string& feature, const MediaContext& ctx) {
         for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (value == "reduce") return ctx.reducedMotion;
         if (value == "no-preference") return !ctx.reducedMotion;
+        return false;
+    }
+    if (name == "prefers-contrast") {
+        for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return value == ctx.contrast;
+    }
+    if (name == "forced-colors") {
+        for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (value == "active") return ctx.forcedColors;
+        if (value == "none") return !ctx.forcedColors;
+        return false;
+    }
+    if (name == "prefers-reduced-transparency") {
+        for (auto& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (value == "reduce") return ctx.reducedTransparency;
+        if (value == "no-preference") return !ctx.reducedTransparency;
         return false;
     }
 

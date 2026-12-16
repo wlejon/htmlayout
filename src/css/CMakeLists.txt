@@ -7,6 +7,7 @@ add_library(htmlayout_css STATIC
     selector_match.cpp
     cascade.cpp
     cascade_resolve.cpp
+    user_style.cpp
     container_query.cpp
     properties.cpp
     shorthand.cpp

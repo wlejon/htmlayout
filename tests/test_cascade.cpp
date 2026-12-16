@@ -26,6 +26,55 @@ static void testBasicResolve() {
     check(sv(style, "display") == "inline", "cascade: display gets initial value 'inline'");
 }
 
+// The viewer's adjustments (user_style.h): absolute sizes scaled once, a
+// relative one against the scaled parent, an inherited one left alone, the
+// minimum, spacing, the font put ahead, forced colours unless opted out.
+static void testUserStyle() {
+    printf("--- Cascade: user style ---\n");
+    Cascade cascade;
+    cascade.addStylesheet(parse("div { font-size: 20px; line-height: 1.2; color: red; background-color: white; "
+                                "box-shadow: 0 0 4px black; } .em { font-size: 0.5em; } .keep { forced-color-adjust: none; }"));
+    UserStyle u;
+    u.textScale = 1.5f;
+    const uint64_t g = cascade.generation();
+    cascade.setUserStyle(u);
+    check(cascade.generation() != g, "user style: a change is a new generation");
+
+    MockElement root; root.tag = "div";
+    auto rs = cascade.resolve(root);
+    check(rs["font-size"] == "30px", "user style: 20px scaled to 30px");
+    MockElement span; span.tag = "span";
+    auto ss = cascade.resolve(span, {}, &rs);
+    check(ss["font-size"] == "30px", "user style: inherited once, not scaled again");
+    MockElement half; half.tag = "span"; half.classes = "em";
+    auto hs = cascade.resolve(half, {}, &rs);
+    check(hs["font-size"] == "15px", "user style: 0.5em of the scaled parent");
+
+    u.minFontPx = 18;
+    u.lineHeight = 1.5f;
+    u.letterSpacingEm = 0.12f;
+    u.fontFamily = "Atkinson Hyperlegible";
+    cascade.setUserStyle(u);
+    hs = cascade.resolve(half, {}, &rs);
+    check(hs["font-size"] == "18px", "user style: the minimum");
+    rs = cascade.resolve(root);
+    check(rs["line-height"] == "1.5", "user style: line height at least 1.5");
+    check(rs["letter-spacing"] == "3.6px", "user style: letter spacing 0.12em");
+    check(rs["font-family"].rfind("\"Atkinson Hyperlegible\"", 0) == 0, "user style: the font ahead");
+
+    UserStyle f;
+    f.forcedColors = true;
+    cascade.setUserStyle(f);
+    rs = cascade.resolve(root);
+    check(rs["color"] == f.canvasText && rs["background-color"] == f.canvas, "forced colours: text and canvas");
+    check(rs["box-shadow"] == "none", "forced colours: no shadow");
+    MockElement keep; keep.tag = "div"; keep.classes = "keep";
+    auto ks = cascade.resolve(keep);
+    check(ks["color"] == "red", "forced colours: forced-color-adjust: none keeps its own");
+    MockElement link; link.tag = "a";
+    check(cascade.resolve(link, {}, &rs)["color"] == f.linkText, "forced colours: links");
+}
+
 static void testSpecificityOrder() {
     printf("--- Cascade: specificity ordering ---\n");
     Cascade cascade;
@@ -333,6 +382,23 @@ static void testMediaQueries() {
     check(evaluateMediaQuery("(prefers-reduced-motion)", calm) == true &&
           evaluateMediaQuery("(prefers-reduced-motion)", {1024, 768, "screen"}) == false,
           "@media: the boolean form is true only when asked for less");
+
+    // prefers-contrast, forced-colors, prefers-reduced-transparency
+    MediaContext plain{1024, 768, "screen"};
+    MediaContext high = plain;
+    high.contrast = "more";
+    high.forcedColors = true;
+    high.reducedTransparency = true;
+    check(evaluateMediaQuery("(prefers-contrast: more)", high) && !evaluateMediaQuery("(prefers-contrast: more)", plain),
+          "@media: prefers-contrast: more");
+    check(evaluateMediaQuery("(prefers-contrast: no-preference)", plain) && evaluateMediaQuery("(prefers-contrast)", high) &&
+          !evaluateMediaQuery("(prefers-contrast)", plain), "@media: prefers-contrast's other forms");
+    check(evaluateMediaQuery("(forced-colors: active)", high) && evaluateMediaQuery("(forced-colors: none)", plain) &&
+          evaluateMediaQuery("(forced-colors)", high) && !evaluateMediaQuery("(forced-colors)", plain),
+          "@media: forced-colors");
+    check(evaluateMediaQuery("(prefers-reduced-transparency: reduce)", high) &&
+          evaluateMediaQuery("(prefers-reduced-transparency: no-preference)", plain),
+          "@media: prefers-reduced-transparency");
 
     // resolution / device-pixel-ratio against MediaContext::resolution (dppx)
     MediaContext hidpi{1024, 768, "screen", "light", 2.0f};
@@ -1322,6 +1388,7 @@ void testCascade() {
     testSourceOrder();
     testImportant();
     testInlineStyle();
+    testUserStyle();
     testInheritance();
     testInitialValues();
     testMultipleStylesheets();
