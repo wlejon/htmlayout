@@ -248,16 +248,11 @@ bool cascadesBefore(const M& a, const M& b) {
     if (a.important != b.important) return !a.important;
 
     // Origin ordering (CSS Cascade L5):
-    //   Normal:    UA < Author  (author wins)
-    //   Important: Author !important < UA !important  (UA wins)
+    //   Normal:    UA < User < Author  (author wins)
+    //   Important: Author < User < UA  (UA wins)
     if (a.origin != b.origin) {
-        if (a.important) {
-            // For !important: UA beats Author — UA comes later (wins)
-            return a.origin == Origin::Author;
-        } else {
-            // For normal: Author beats UA — UA comes earlier (loses)
-            return a.origin == Origin::UserAgent;
-        }
+        const int ra = static_cast<int>(a.origin), rb = static_cast<int>(b.origin);
+        return a.important ? ra > rb : ra < rb;
     }
 
     // Layer ordering
@@ -392,7 +387,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     for (auto& m : matched) {
         if (!isCustomProperty(*m.property)) continue;
         style[*m.property] = *m.value;
-        if (m.origin == Origin::UserAgent) {
+        if (m.origin != Origin::Author) {   // what an author `revert` rolls back to
             uaStyle[*m.property] = *m.value;
         }
     }
@@ -420,7 +415,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         auto [it, inserted] = style.try_emplace(prop, value);
         if (!inserted) it->second = value;
         noteSubstituted(it->first, was);
-        if (anyRevert && origin == Origin::UserAgent) uaStyle[prop] = value;
+        if (anyRevert && origin != Origin::Author) uaStyle[prop] = value;
     };
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) continue;
@@ -736,7 +731,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     auto applies = [&](const ScopedRule& rule) {
         // Pseudo-elements have no starting style here.
         if (rule.startingStyle) return false;
-        if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin == Origin::UserAgent)) return false;
+        if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
         // The selector with the pseudo-element already stripped from its
         // subject (classifyLastRule); an empty subject matches everything.
         if (!rule.pseudoSelector.matches(elem)) return false;

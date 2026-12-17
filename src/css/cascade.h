@@ -100,8 +100,11 @@ private:
     mutable bool childVarsBuilt_ = false;
 };
 
-// Stylesheet origin for the cascade
-enum class Origin { UserAgent, Author };
+// Stylesheet origin for the cascade (CSS Cascade 5 §6.2). The user origin is
+// the viewer's own sheet: it applies in every tree like the UA's, a page's
+// normal declarations beat its normal ones, and its !important ones beat the
+// page's !important ones.
+enum class Origin { UserAgent, User, Author };
 
 // Callback to resolve @import URLs. Returns the CSS text for the given URL.
 // The consumer is responsible for file I/O, URL resolution, etc.

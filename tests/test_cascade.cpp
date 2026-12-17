@@ -85,6 +85,45 @@ static void testUserStyle() {
     cascade.setUserStyle(f);
     const auto clear = cascade.resolve(html)["background-color"];
     check(clear != f.canvas, "forced colours: a root drawn over another stays clear");
+
+    UserStyle a;
+    a.accent = "#ffcc00";
+    Cascade ac;
+    ac.addStylesheet(parse(".own { accent-color: red; } .sys { color: AccentColor; background-color: accentcolor; "
+                           "border-top-color: AccentColorText; }"));
+    ac.setUserStyle(a);
+    MockElement box; box.tag = "input";
+    check(ac.resolve(box)["accent-color"] == "#ffcc00", "accent: auto takes the viewer's");
+    MockElement own; own.tag = "input"; own.classes = "own";
+    check(ac.resolve(own)["accent-color"] == "red", "accent: a page's own stays");
+    MockElement sys; sys.tag = "div"; sys.classes = "sys";
+    auto sy = ac.resolve(sys);
+    check(sy["color"] == "#ffcc00" && sy["background-color"] == "#ffcc00", "accent: AccentColor is the viewer's");
+    check(sy["border-top-color"] == "#000000", "accent: AccentColorText readable over a light accent");
+}
+
+// The user origin (CSS Cascade 5 §6.2): its normal declarations lose to the
+// page's, its !important ones beat the page's !important, and it reaches
+// into shadow trees like the UA sheet.
+static void testUserOrigin() {
+    printf("--- Cascade: user origin ---\n");
+    Cascade cascade;
+    cascade.addStylesheet(parse("div { color: green; outline-width: 9px; }"), nullptr, nullptr, Origin::UserAgent);
+    cascade.addStylesheet(parse("div { color: blue; outline-width: 3px !important; letter-spacing: 2px; }"),
+                          nullptr, nullptr, Origin::User);
+    cascade.addStylesheet(parse("div { color: red !important; outline-width: 0 !important; } .p { letter-spacing: 0; }"));
+    MockElement div; div.tag = "div";
+    auto s = cascade.resolve(div);
+    check(s["color"] == "red", "user origin: the page's declaration beats the user's normal one");
+    check(s["outline-width"] == "3px", "user origin: the user's !important beats the page's !important");
+    check(s["letter-spacing"] == "2px", "user origin: the user's normal applies where the page says nothing");
+    MockElement p; p.tag = "div"; p.classes = "p";
+    check(cascade.resolve(p)["letter-spacing"] == "0", "user origin: a page's normal rule beats it");
+    check(cascade.resolve(div, "outline-width: 1px !important")["outline-width"] == "3px",
+          "user origin: beats inline !important too");
+    int shadowScope = 0;
+    MockElement inShadow; inShadow.tag = "div"; inShadow.scopePtr = &shadowScope;
+    check(cascade.resolve(inShadow)["outline-width"] == "3px", "user origin: reaches into a shadow tree");
 }
 
 static void testSpecificityOrder() {
@@ -1401,6 +1440,7 @@ void testCascade() {
     testImportant();
     testInlineStyle();
     testUserStyle();
+    testUserOrigin();
     testInheritance();
     testInitialValues();
     testMultipleStylesheets();

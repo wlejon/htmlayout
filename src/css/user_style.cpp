@@ -1,6 +1,7 @@
 #include "css/user_style.h"
 
 #include "css/cascade.h"
+#include "css/color.h"
 
 #include <algorithm>
 #include <cctype>
@@ -126,6 +127,24 @@ void forceColors(ComputedStyle& s, std::string_view tag, const UserStyle& u)
     s["text-shadow"] = "none";
 }
 
+// The viewer's accent: controls the page leaves to the system (accent-color
+// auto) take it, and so does the AccentColor system colour wherever the page
+// names it, with AccentColorText readable over it.
+void applyAccent(ComputedStyle& s, const UserStyle& u)
+{
+    auto ac = s.find("accent-color");
+    if (ac == s.end() || ac->second == "auto") s["accent-color"] = u.accent;
+    std::string over = "#ffffff";
+    const Color c = parseColor(u.accent);
+    if (0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b > 150.0f) over = "#000000";
+    for (auto& [prop, value] : s) {
+        if (value.size() < 11 || value.size() > 15 || (value[0] != 'a' && value[0] != 'A')) continue;
+        const std::string v = lower(value);
+        if (v == "accentcolor") value = u.accent;
+        else if (v == "accentcolortext") value = over;
+    }
+}
+
 } // namespace
 
 void applyUserStyle(ComputedStyle& style, const ComputedStyle* parentStyle, bool fontSizeHere,
@@ -185,6 +204,8 @@ void applyUserStyle(ComputedStyle& style, const ComputedStyle* parentStyle, bool
     atLeast(style, "letter-spacing", u.letterSpacingEm, fontPx);
     atLeast(style, "word-spacing", u.wordSpacingEm, fontPx);
     if (u.paragraphSpacingEm > 0 && lower(tagName) == "p") atLeast(style, "margin-bottom", u.paragraphSpacingEm, fontPx);
+
+    if (!u.accent.empty()) applyAccent(style, u);
 
     if (u.forcedColors) forceColors(style, tagName, u);
 }

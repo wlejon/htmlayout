@@ -36,9 +36,14 @@ struct UserStyle {
     // beneath show (only a background it paints becomes the canvas).
     bool canvasRoot = true;
 
+    // The viewer's accent colour (empty: the page's own): accent-color auto
+    // and the AccentColor / AccentColorText system colours become it.
+    std::string accent;
+
     bool active() const {
         return textScale != 1.0f || minFontPx > 0.0f || !fontFamily.empty() || lineHeight > 0.0f ||
-               letterSpacingEm > 0.0f || wordSpacingEm > 0.0f || paragraphSpacingEm > 0.0f || forcedColors;
+               letterSpacingEm > 0.0f || wordSpacingEm > 0.0f || paragraphSpacingEm > 0.0f || forcedColors ||
+               !accent.empty();
     }
     bool operator==(const UserStyle& o) const {
         return textScale == o.textScale && minFontPx == o.minFontPx && fontFamily == o.fontFamily &&
@@ -46,7 +51,7 @@ struct UserStyle {
                wordSpacingEm == o.wordSpacingEm && paragraphSpacingEm == o.paragraphSpacingEm &&
                forcedColors == o.forcedColors && canvas == o.canvas && canvasText == o.canvasText &&
                linkText == o.linkText && buttonFace == o.buttonFace && buttonText == o.buttonText &&
-               highlight == o.highlight && canvasRoot == o.canvasRoot;
+               highlight == o.highlight && canvasRoot == o.canvasRoot && accent == o.accent;
     }
     bool operator!=(const UserStyle& o) const { return !(*this == o); }
 };
