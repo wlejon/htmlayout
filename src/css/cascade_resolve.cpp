@@ -41,15 +41,11 @@ std::string resolveVarReferences(const std::string& value,
         return {};
     }
     std::string result;
-    auto appendBounded = [&](const std::string& s) {
-        if (s.size() > budget) {
-            invalid = true;
-            budget = 0;
-            return;
-        }
-        result += s;
-        budget -= s.size();
-    };
+    // A nested resolution has already charged `budget` for every byte it
+    // produced (each byte is charged once, where it is copied from a value),
+    // so its result is appended as is; charging it again here would halve the
+    // limit for anything reached through var().
+    auto appendBounded = [&](const std::string& s) { result += s; };
     size_t i = 0;
     while (i < value.size() && !invalid) {
         // Look for "var("

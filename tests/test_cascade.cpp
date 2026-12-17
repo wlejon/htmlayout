@@ -506,6 +506,28 @@ static void testMediaQueries() {
     check(s4["color"] == "black", "@media: dark-scheme block skipped in light context");
 }
 
+// var() substitution is bounded (128 KiB of output), each byte counted once:
+// a 70 KB value reached through var() is within it, a 200 KB one is not.
+static void testVarBudget() {
+    printf("--- Cascade: var() substitution budget ---\n");
+    auto run = [](size_t n) {
+        const std::string big = "url(data:" + std::string(n, 'a') + ")";
+        Cascade cascade;
+        cascade.addStylesheet(parse("html { --bg: " + big + "; }\n"
+                                    "div { background-image: var(--bg); }\n"));
+        MockElement root; root.tag = "html";
+        MockElement div; div.tag = "div";
+        root.addChild(&div);
+        auto rootStyle = cascade.resolve(root);
+        auto divStyle = cascade.resolve(div, {}, &rootStyle);
+        return std::make_pair(divStyle["background-image"], big);
+    };
+    auto [got70, want70] = run(70 * 1024);
+    check(got70 == want70, "var(): a 70 KB value substitutes whole");
+    auto [got200, want200] = run(200 * 1024);
+    check(got200 != want200, "var(): a 200 KB value exceeds the substitution budget");
+}
+
 static void testCustomProperties() {
     printf("--- Cascade: CSS custom properties (var()) ---\n");
 
@@ -1452,6 +1474,7 @@ void testCascade() {
     testInheritInitialUnset();
     testMediaQueries();
     testCustomProperties();
+    testVarBudget();
     testPseudoElements();
     testUserAgentStylesheet();
     testClear();
