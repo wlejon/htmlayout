@@ -2,6 +2,10 @@
 #include "test_helpers.h"
 #include "css/selector.h"
 
+#include <chrono>
+#include <string>
+#include <vector>
+
 using namespace htmlayout::css;
 
 static void testSimpleTag() {
@@ -492,6 +496,51 @@ static void testInvalidSelectorsAndEscapes() {
     check(!matchCompound(emptyCompound, html), "empty CompoundSelector matches nothing");
 }
 
+// Descendant and general-sibling combinators retry earlier candidates when the
+// rest of the chain fails, without going exponential on deep trees.
+static void testBacktracking() {
+    printf("--- Selector: combinator backtracking ---\n");
+    // .a > .b .c on .a > .b > .b > .c: the nearest .b is not a child of .a, the
+    // outer one is, so the match has to retry past the first .b.
+    MockElement a; a.tag = "div"; a.classes = "a";
+    MockElement b1; b1.tag = "div"; b1.classes = "b";
+    MockElement b2; b2.tag = "div"; b2.classes = "b";
+    MockElement c; c.tag = "div"; c.classes = "c";
+    a.addChild(&b1); b1.addChild(&b2); b2.addChild(&c);
+    check(parseSelector(".a > .b .c").matches(c), ".a > .b .c retries to the outer .b");
+    check(!parseSelector(".x > .b .c").matches(c), ".x > .b .c fails with no .x parent");
+
+    // h1 ~ p.x + p: the nearest earlier p is not .x; a later retry is not
+    // allowed to skip past '+', so this must not match.
+    MockElement parent; parent.tag = "div";
+    MockElement h1; h1.tag = "h1";
+    MockElement px; px.tag = "p"; px.classes = "x";
+    MockElement py; py.tag = "p";
+    MockElement pz; pz.tag = "p";
+    parent.addChild(&h1); parent.addChild(&px); parent.addChild(&py); parent.addChild(&pz);
+    check(parseSelector("h1 ~ p.x + p").matches(py), "h1 ~ p.x + p matches the p after p.x");
+    check(!parseSelector("h1 ~ p.x + p").matches(pz), "h1 ~ p.x + p refuses a p two after p.x");
+    check(parseSelector("h1 ~ p ~ p").matches(pz), "h1 ~ p ~ p retries across siblings");
+
+    // .none div div ... div against 200 nested divs: plain backtracking tries
+    // C(200, 12) ancestor combinations; a bounded matcher answers at once.
+    std::vector<MockElement> chain(200);
+    for (size_t i = 0; i < chain.size(); ++i) {
+        chain[i].tag = "div";
+        if (i > 0) chain[i - 1].addChild(&chain[i]);
+    }
+    std::string sel = ".none";
+    for (int i = 0; i < 12; ++i) sel += " div";
+    auto start = std::chrono::steady_clock::now();
+    check(!parseSelector(sel).matches(chain.back()), "deep failing descendant chain does not match");
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    check(ms < 2000, "deep failing descendant chain answers without exponential backtracking");
+    std::string ok = "div";
+    for (int i = 0; i < 12; ++i) ok += " div";
+    check(parseSelector(ok).matches(chain.back()), "deep matching descendant chain matches");
+}
+
 void testSelector() {
     testInvalidSelectorsAndEscapes();
     testScope();
@@ -516,4 +565,5 @@ void testSelector() {
     testOnlyChild();
     testFirstOfType();
     testIsWhereHas();
+    testBacktracking();
 }

@@ -91,56 +91,85 @@ bool matchChainTop(const SelectorChain& chain, const ElementRef& elem,
     // entries[0] is the subject
     if (!matchCompound(chain.entries[0].compound, elem)) return false;
 
-    // Now match the rest (entries[1..n]) walking the tree
-    // Recursive backtracking match over entries[i..end) so Descendant (' ') and
-    // GeneralSibling ('~') combinators try earlier ancestors/siblings when the
-    // remainder of the chain fails (e.g. `.a > .b .c` on `.a > .x > .b > .b > .c`).
-    auto matchFrom = [&](auto&& self, size_t i, const ElementRef* current) -> bool {
+    // Now match the rest (entries[1..n]) walking the tree, right to left.
+    // Descendant (' ') and GeneralSibling ('~') try each earlier ancestor or
+    // sibling when the rest of the chain fails there (`.a > .b .c` on
+    // `.a > .x > .b > .b > .c` needs the outer .b). Plain backtracking is
+    // exponential (`.none div div ... div` against deep nesting), so a failure
+    // says how far back the retry has to go, the way browsers bound it
+    // (Servo's SelectorMatchingResult): a chain that ran out of ancestors fails
+    // everywhere; one that failed below a `>` or `+` retries at the nearest
+    // ' ' or '~' only. Each (entry, element) pair is then tried at most a
+    // bounded number of times.
+    enum class Result { Matched, RestartFromClosestLaterSibling, RestartFromClosestDescendant, NotMatchedGlobally };
+    auto matchFrom = [&](auto&& self, size_t i, const ElementRef* current) -> Result {
         if (i >= chain.entries.size()) {
             if (topOut) *topOut = current;
-            return true;
+            return Result::Matched;
         }
         const auto& entry = chain.entries[i];
+        const bool siblingCombinator =
+            entry.combinator == Combinator::AdjacentSibling || entry.combinator == Combinator::GeneralSibling;
+        const Result notFound = siblingCombinator ? Result::RestartFromClosestDescendant : Result::NotMatchedGlobally;
+
+        // One candidate: the compound must match it, then the rest of the chain.
+        // Answers whether the caller should stop and with what.
+        auto tryCandidate = [&](const ElementRef* cand, Result& out) -> bool {
+            const Result r = matchCompound(entry.compound, *cand) ? self(self, i + 1, cand)
+                                                                    : Result::RestartFromClosestLaterSibling;
+            if (r == Result::Matched || r == Result::NotMatchedGlobally ||
+                entry.combinator == Combinator::AdjacentSibling) {
+                out = r;
+                return true;
+            }
+            if (entry.combinator == Combinator::Child) {
+                out = Result::RestartFromClosestDescendant;
+                return true;
+            }
+            if (r == Result::RestartFromClosestDescendant && entry.combinator == Combinator::GeneralSibling) {
+                out = r;
+                return true;
+            }
+            return false;  // Descendant, or '~' asked to retry at a sibling: next candidate
+        };
+
+        Result out = notFound;
         switch (entry.combinator) {
             case Combinator::Child: {
-                ElementRef* p = current->parent();
-                return p && matchCompound(entry.compound, *p) && self(self, i + 1, p);
+                if (ElementRef* p = current->parent()) tryCandidate(p, out);
+                return out;
             }
             case Combinator::Descendant: {
                 for (ElementRef* p = current->parent(); p; p = p->parent()) {
-                    if (matchCompound(entry.compound, *p) && self(self, i + 1, p)) return true;
+                    if (tryCandidate(p, out)) return out;
                 }
-                return false;
+                return notFound;
             }
             case Combinator::AdjacentSibling: {
                 ElementRef* p = current->parent();
-                if (!p) return false;
-                int idx = current->childIndex();
-                if (idx <= 0) return false;
+                if (!p) return notFound;
+                const int idx = current->childIndex();
                 auto siblings = p->children();
-                return idx < static_cast<int>(siblings.size()) && siblings[idx - 1] &&
-                       matchCompound(entry.compound, *siblings[idx - 1]) &&
-                       self(self, i + 1, siblings[idx - 1]);
+                if (idx <= 0 || idx >= static_cast<int>(siblings.size()) || !siblings[idx - 1]) return notFound;
+                tryCandidate(siblings[idx - 1], out);
+                return out;
             }
             case Combinator::GeneralSibling: {
                 ElementRef* p = current->parent();
-                if (!p) return false;
-                int idx = current->childIndex();
+                if (!p) return notFound;
+                const int idx = current->childIndex();
                 auto siblings = p->children();
                 const int start = std::min(idx - 1, static_cast<int>(siblings.size()) - 1);
                 for (int j = start; j >= 0; j--) {
-                    if (siblings[j] && matchCompound(entry.compound, *siblings[j]) &&
-                        self(self, i + 1, siblings[j])) {
-                        return true;
-                    }
+                    if (siblings[j] && tryCandidate(siblings[j], out)) return out;
                 }
-                return false;
+                return notFound;
             }
             default:
-                return false;
+                return Result::NotMatchedGlobally;
         }
     };
-    return matchFrom(matchFrom, 1, &elem);
+    return matchFrom(matchFrom, 1, &elem) == Result::Matched;
 }
 
 // :has(rel) — does any element match the relative selector with the :has()
