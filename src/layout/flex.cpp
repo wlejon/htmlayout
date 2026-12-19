@@ -41,7 +41,10 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Container dimensions
     float specW = resolveDim(styleVal(node, Prop::Width), availableWidth, fontSize);
     float containerMain;
-    if (specW >= 0) {
+    if (const std::string& wVal = styleVal(node, Prop::Width); isIntrinsicSizingKeyword(wVal)) {
+        containerMain = intrinsicKeywordWidth(node, wVal,
+            availableWidth - node->box.margin.left - node->box.margin.right - paddingH - borderH, metrics);
+    } else if (specW >= 0) {
         if (styleVal(node, Prop::BoxSizing) == "border-box")
             containerMain = specW - paddingH - borderH;
         else

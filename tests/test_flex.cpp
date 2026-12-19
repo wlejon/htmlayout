@@ -364,6 +364,31 @@ static void testFlexGap() {
     check(approx(c2.box.contentRect.x, 120), "gap: c2 at 120 (100 + 20 gap)");
 }
 
+static void testFlexIntrinsicWidth() {
+    printf("--- Flex, grid: width as an intrinsic sizing keyword ---\n");
+    auto widthOf = [](const char* display, const char* width, const char* maxWidth, const char* wrap) {
+        FlexMockNode root; initFlexContainer(root);
+        root.style["display"] = display;
+        root.style["width"] = width;
+        root.style["flex-wrap"] = wrap;
+        root.style["column-gap"] = "20px";
+        if (maxWidth) root.style["max-width"] = maxWidth;
+        FlexMockNode c1, c2;
+        initFlexItem(c1); c1.style["width"] = "100px"; c1.style["height"] = "40px";
+        initFlexItem(c2); c2.style["width"] = "100px"; c2.style["height"] = "40px";
+        root.addChild(&c1); root.addChild(&c2);
+        FlexTextMetrics m;
+        layoutTree(&root, 600, m);
+        return root.box.contentRect.width;
+    };
+    check(approx(widthOf("flex", "max-content", nullptr, "nowrap"), 220), "flex max-content: both items and the gap");
+    check(approx(widthOf("flex", "max-content", nullptr, "wrap"), 220), "flex max-content: wrapping does not narrow it");
+    check(approx(widthOf("flex", "max-content", "150px", "wrap"), 150), "flex max-content: held by max-width");
+    check(approx(widthOf("flex", "min-content", nullptr, "wrap"), 100), "flex min-content: the widest item");
+    check(approx(widthOf("flex", "fit-content", nullptr, "wrap"), 220), "flex fit-content: no wider than its content");
+    check(approx(widthOf("grid", "max-content", nullptr, "nowrap"), 100), "grid max-content: its one column");
+}
+
 static void testFlexOrder() {
     printf("--- Flex: order ---\n");
     FlexMockNode root; initFlexContainer(root);
@@ -990,6 +1015,7 @@ void testFlexLayout() {
     testFlexWrapInsideColumn();
     testFlexBaselineAlignment();
     testFlexGap();
+    testFlexIntrinsicWidth();
     testFlexOrder();
     testFlexDisplayNone();
     testFlexAlignStretch();

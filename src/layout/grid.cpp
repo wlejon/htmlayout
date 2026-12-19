@@ -32,7 +32,10 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Container width
     float specW = resolveDim(styleVal(node, Prop::Width), availableWidth, fontSize);
     float containerWidth;
-    if (specW >= 0) {
+    if (const std::string& wVal = styleVal(node, Prop::Width); isIntrinsicSizingKeyword(wVal)) {
+        containerWidth = intrinsicKeywordWidth(node, wVal,
+            availableWidth - node->box.margin.left - node->box.margin.right - paddingH - borderH, metrics);
+    } else if (specW >= 0) {
         if (styleVal(node, Prop::BoxSizing) == "border-box")
             containerWidth = specW - paddingH - borderH;
         else

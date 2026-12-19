@@ -164,6 +164,15 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     return w;
 }
 
+float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
+                            float available, TextMetrics& metrics) {
+    if (keyword == "min-content") return computeMinContentWidth(node, metrics);
+    const float maxC = computeMaxContentWidth(node, metrics);
+    if (keyword == "max-content") return maxC;
+    return std::min(maxC, std::max(computeMinContentWidth(node, metrics),
+                                   std::max(0.0f, available)));
+}
+
 static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
 
