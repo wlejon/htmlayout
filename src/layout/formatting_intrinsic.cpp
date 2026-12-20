@@ -525,13 +525,21 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                     styleVal(node, Prop::TextTransform), metrics, mn, mx);
                 w = mx;
             } else {
-                // nowrap / pre*: the line is a single whole-string measurement,
-                // so measure the collapsed string as one piece. Shared with the
-                // min-content path, which needs the identical number whenever
-                // wrapping is forbidden.
-                w = measureUnbreakableRun(text, /*collapse=*/true, fontFamily,
-                    fontSize, fontWeight, letterSpacing, wordSpacing,
-                    styleVal(node, Prop::TextTransform), metrics);
+                // nowrap / pre*: a line is a single whole-string measurement,
+                // so each is measured as one piece. Shared with the min-content
+                // path, which needs the identical number whenever wrapping is
+                // forbidden. All but nowrap end a line at a newline, and all
+                // but nowrap and pre-line keep every space, at the ends too.
+                const bool nowrap = wsMode == "nowrap", folds = nowrap || wsMode == "pre-line";
+                w = 0.0f;
+                for (std::string_view rest = text; !rest.empty();) {
+                    const size_t end = nowrap ? std::string_view::npos : rest.find('\n');
+                    w = std::max(w, measureUnbreakableRun(rest.substr(0, end), folds, fontFamily,
+                        fontSize, fontWeight, letterSpacing, wordSpacing,
+                        styleVal(node, Prop::TextTransform), metrics));
+                    if (end == std::string_view::npos) break;
+                    rest.remove_prefix(end + 1);
+                }
             }
             // Both measurements above trim this run's own edge white space —
             // they have to, since a run cannot know what sits beside it. So a

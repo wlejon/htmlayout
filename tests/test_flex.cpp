@@ -971,6 +971,26 @@ static void testFlexAnonymousTextWhitespace() {
     root2.addChild(&t2);
     layoutTree(&root2, 400, m);
     check(approx(t2.box.contentRect.width, 60), "white-space: pre keeps its trailing spaces");
+
+    // And so does the item that is as wide as its contents, where the text
+    // comes after an inline-block ("E" and " to go" are 70), and where it has
+    // lines of its own (the longest is 50).
+    for (const char* mode : {"pre", "pre-wrap"}) {
+        FlexMockNode root3; initFlexContainer(root3);
+        FlexMockNode item; initFlexItem(item); item.style["white-space"] = mode;
+        FlexMockNode key; initFlexItem(key); key.style["display"] = "inline-block"; key.style["white-space"] = mode;
+        FlexMockNode e; e.isText = true; e.text = "E"; e.style["white-space"] = mode;
+        FlexMockNode does; does.isText = true; does.text = " to go"; does.style["white-space"] = mode;
+        key.addChild(&e); item.addChild(&key); item.addChild(&does); root3.addChild(&item);
+        layoutTree(&root3, 400, m);
+        check(approx(item.box.contentRect.width, 70), "white-space that is kept: the leading space counts in max-content");
+        FlexMockNode root4; initFlexContainer(root4);
+        FlexMockNode lines; initFlexItem(lines); lines.style["white-space"] = mode;
+        FlexMockNode l; l.isText = true; l.text = "ab\n abcd\nc"; l.style["white-space"] = mode;
+        lines.addChild(&l); root4.addChild(&lines);
+        layoutTree(&root4, 400, m);
+        check(approx(lines.box.contentRect.width, 50), "white-space that is kept: max-content is the longest line");
+    }
 }
 
 static void testFlexNestedRowText() {
