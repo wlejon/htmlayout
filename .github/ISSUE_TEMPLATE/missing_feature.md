@@ -12,5 +12,5 @@ labels: enhancement
 ```
 
 **Context:** where you ran into it (a page, an app, a component library).
-Check the README's "Current Limitations" first; if it is listed there, say
-what you need from it.
+Check "Current Limitations" in `docs/css-support.md` first; if it is listed
+there, say what you need from it.

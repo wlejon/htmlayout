@@ -35,7 +35,7 @@ LayoutNode* hit = hitTest(rootNode, mouseX, mouseY);
 
 ## Highlights
 
-- **CSS engine (`htmlayout::css`)**: W3C Syntax L3 parser, Selectors 4 (`:is()`, `:where()`, `:has()`, `:not()`), Cascade L5, `@layer`, `@container`, `@media`, `@supports`, `@import`, CSS nesting, `var()`, 240+ CSS properties with shorthand & logical-property expansion, CSS Color 4 (OKLCH, `color-mix()`, `light-dark()`), and 2D/3D transforms.
+- **CSS engine (`htmlayout::css`)**: W3C Syntax L3 parser, Selectors 4 (`:is()`, `:where()`, `:has()`, `:not()`), Cascade L5, `@layer`, `@container`, `@media`, `@supports`, `@import`, CSS nesting, `var()`, 260+ CSS properties with shorthand and logical-property expansion, CSS Color 4 (OKLCH, `color-mix()`, `light-dark()`, system colors), and 2D/3D transforms.
 - **Shadow DOM & SVG**: `:host`, `:host()`, `:host-context()`, `::slotted()`, `::part()`, scoped stylesheets, and SVG presentation attribute seeding.
 - **Layout engines (`htmlayout::layout`)**: Block (margin collapsing, floats), Inline, Flexbox, CSS Grid, Table, Multi-column, `line-clamp` / `-webkit-line-clamp`, `calc()`, `display: contents`, and intrinsic sizing (`min-content`, `max-content`, `fit-content`).
 - **Text & interaction**: UAX #9 rule L2 bidi line reordering, shaper-aware caret/selection geometry (`text_geometry.h`), and z-order hit testing with overflow clipping and `pointer-events`.
@@ -52,7 +52,7 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-CTest runs `htmlayout_test` (over 2,900 C++20 checks across CSS parsing, selectors, cascade, every formatting context, bidi, text geometry, hit testing, and incremental relayout) and `htmlayout_c_api_test` (strict C11 API tests).
+CTest runs `htmlayout_test` (C++20 suite covering CSS parsing, selectors, cascade, all formatting contexts, bidi, text geometry, hit testing, and incremental relayout) and `htmlayout_c_api_test` (strict C11 API tests).
 
 To install CMake config files and `htmlayout.pc`:
 

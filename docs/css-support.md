@@ -15,7 +15,11 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted()`, `::part()`.
 - **Cascade**: full Cascade Level 5 resolution with specificity, source order, `!important`, and inheritance.
 - **Built-in UA stylesheet**: default user-agent stylesheet via `defaultUserAgentStylesheet()`.
-- **User style** (`Cascade::setUserStyle`, `css/user_style.h`): the reader's adjustments over every computed style, after the page's cascade. Absolute font sizes are scaled (once, where set; `em` and `%` sizes compute against the scaled parent), a minimum font size, a font family put ahead of the page's (monospace text keeps its own), line height, letter, word and paragraph spacing raised to at least a given amount, and forced colours: a palette replaces `color`, painted backgrounds, border, outline, decoration and caret colours, gradients and shadows go, and an element with `forced-color-adjust: none` (inherited) keeps its own. The root's background is the canvas unless `UserStyle::canvasRoot` is false, for a document drawn over another. An accent (`UserStyle::accent`) becomes `accent-color` where the page leaves it `auto`, and the `AccentColor` system colour wherever a page names it (`AccentColorText` black or white over it). A change bumps `Cascade::generation()`.
+- **User style** (`Cascade::setUserStyle`, `css/user_style.h`): reader overrides applied after the page cascade (changes bump `Cascade::generation()`):
+  - Font scaling (applied once on absolute sizes; `em`/`%` compute against the scaled parent), minimum font size, and a preferred font family prepended ahead of the page's (monospace keeps its own).
+  - Minimum floors for line height, letter spacing, word spacing, and paragraph spacing.
+  - Forced colors palette replacing `color`, painted backgrounds, borders, outlines, decorations, and caret colors while dropping gradients and shadows; inherited `forced-color-adjust: none` opts an element out.
+  - Canvas root background (`UserStyle::canvasRoot`, set false when compositing over another document) and `UserStyle::accent` (sets `accent-color` when `auto` and drives `AccentColor`/`AccentColorText`).
 - **Origins** (`Origin`): user-agent, user and author sheets in CSS Cascade 5's order. A user sheet's normal declarations lose to the page's and its `!important` ones beat the page's `!important` (inline included); UA and user sheets reach into shadow trees, and an author `revert` rolls back to them.
 - **Shadow DOM & web components**: `:host`, `:host()`, `:host-context()`, `::slotted()`, `::part()`, and scoped stylesheets.
 
@@ -36,15 +40,15 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 ### Properties, Values, Colors & Transforms
 
-- **Shorthand expansion (~150 properties)**: `margin`, `padding`, `border`, `flex`, `grid`, `font`, `container`, `background`, and more.
+- **Properties & shorthand expansion (260+ properties)**: `margin`, `padding`, `border`, `flex`, `grid`, `font`, `container`, `background`, and more.
   - Supports multi-layer `background` with `position / size` slash syntax.
   - Supports `border-image` with `source slice / width / outset repeat` slash syntax; `border-image-*` longhands are registered with spec initial values (rendering the nine-slice is the consumer's job).
 - **Custom properties**: CSS Variables (`var()`) with fallback and inheritance, substituted before shorthand expansion.
 - **Colors**:
   - Named colors, hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`.
   - `color()` for sRGB, Display P3, A98 RGB, ProPhoto RGB, Rec.2020, and XYZ spaces, plus `color-mix()` in any of those spaces with hue interpolation methods.
-  - Supports `none` components, modern space/slash syntax, `calc()`/`min()`/`max()`/`clamp()` inside components, and relative color syntax (`rgb(from <color> r g calc(b / 2))` across every function).
-  - `light-dark()` resolved against `ColorContext::scheme` (`usedColorScheme()` derives it from `color-scheme` and the preferred scheme).
+  - Supports `none` components, CSS Color 4 space/slash syntax, `calc()`/`min()`/`max()`/`clamp()`/`abs()`/`sign()` inside components, and relative color syntax (`rgb(from <color> r g calc(b / 2))` across every function).
+  - `light-dark()` and CSS Color 4 system colors (`Canvas`, `CanvasText`, `ButtonFace`, `Field`, `Highlight`, `AccentColor`, `Mark`, plus §6.2.1 deprecated aliases) resolve against `ColorContext::scheme` (`usedColorScheme()` derives it from `color-scheme` and the preferred scheme).
   - Out-of-gamut colors are gamut-mapped into sRGB using the CSS Color 4 OKLCH chroma-reduction algorithm.
 - **Transforms**: `transform` and `transform-origin` parsed into a 2D affine matrix or 4×4 matrix (3D functions: `translate3d`, `translateZ`, `scale3d`, `scaleZ`, `rotateX`/`Y`/`Z`, `rotate3d`, `perspective`, `matrix3d`) for consumer-side rendering.
 - **SVG presentation properties**: `fill`, `stroke*`, `clip-path`, `paint-order`, `marker-*`, `text-anchor`, `dominant-baseline`, `stop-color`, etc. are settable via CSS and seeded from the matching presentation attribute as the lowest-priority declaration. `direction` and `unicode-bidi` are seeded only on SVG text content elements.
@@ -97,9 +101,9 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 - **Positioning**: `position: sticky` stays in flow in layout; the scroll-time clamp is the host's (`LayoutNode::stickyOffsetPx()`, which hit testing adds).
 - **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`Cascade::fontFaces()` / `Cascade::keyframes()`) for the consumer to act on, but the engine does no font loading or animation. `@scope` is not implemented.
-- **Animations & transitions**: parsed, not executed — transitions and animations produce no time-varying values.
+- **Animations & transitions**: parsed, not executed; transitions and animations produce no time-varying values.
 - **Bidirectional text**: the engine reorders each line (rule L2) and honors `direction` isolates, but does not implement the UAX #9 W/N rules that assign character levels. Supply them from ICU (or equivalent) via `TextMetrics::bidiLevels()` / `bidiAware()`; the default reports one uniform level, reordering boxes but not characters inside a mixed-direction run.
-- **Color**: colors resolve to 8-bit sRGB (wide-gamut colors are gamut-mapped, not preserved). System colors (`Canvas`, `ButtonText`, …) are not parsed. `light-dark()` is resolved by the consumer's `tryParseColor()` call using each element's used color scheme in `ColorContext`; the cascade leaves the function in the computed value.
+- **Color**: colors resolve to 8-bit sRGB (wide-gamut colors are gamut-mapped, not preserved). `light-dark()` is resolved by the consumer's `tryParseColor()` call using each element's used color scheme in `ColorContext`; the cascade leaves the function in the computed value.
 - **Generated content**: `::before` / `::after` boxes participate in layout via consumer-supplied pseudo nodes (`LayoutNode::pseudoBefore()` / `pseudoAfter()`); `content:` string literals, CSS counters, and list-style markers are not synthesized by the engine.
 - **Logical properties**: `margin-inline-*`, `padding-inline-*`, `inset-inline-*`, etc. expand to physical properties assuming `writing-mode: horizontal-tb` and `direction: ltr`.
 - **Grid**: `subgrid` is not implemented.

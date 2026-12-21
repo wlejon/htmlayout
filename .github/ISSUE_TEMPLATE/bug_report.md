@@ -9,11 +9,9 @@ labels: bug
 ```html
 ```
 
-**What Chromium (or Firefox) does** — the box geometry from DevTools, or a
-screenshot:
+**What Chromium (or Firefox) does** (box geometry from DevTools, or a screenshot):
 
-**What htmlayout does instead** (the computed value, the box from
-`layoutTree()`, a crash, or the failing test output — paste it):
+**What htmlayout does instead** (computed value, box from `layoutTree()`, crash, or failing test output):
 
 ```
 ```

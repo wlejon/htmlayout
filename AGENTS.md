@@ -1,4 +1,4 @@
-# AGENTS.md — htmlayout
+# AGENTS.md: htmlayout
 
 ## Role & Boundaries
 
@@ -45,7 +45,7 @@ cmake --build build-release --target htmlayout_bench
 | `htmlayout_css` / `htmlayout_layout` | Static C++20 libs | Core CSS and layout modules (headers rooted at `src/`) |
 | `htmlayout_c` (`htmlayout::c`) | Static C11 wrapper | C11 API (`include/htmlayout/htmlayout_c.h`, `src/c_api/htmlayout_c.cpp`) |
 | `htmlayout_shared` (`htmlayout::shared`) | Optional `SHARED` lib | Shared C11 library (`OUTPUT_NAME htmlayout`) |
-| `htmlayout_test` | Executable (`ctest`) | Main C++20 suite (>2,700 checks) |
+| `htmlayout_test` | Executable (`ctest`) | Main C++20 test suite |
 | `htmlayout_c_api_test` | Executable (`ctest`) | Strict C11 runtime tests for `htmlayout_c` |
 | `htmlayout_c_headers_check` | Static C11 target | Compiles `test_c_headers.c` with `-std=c11 -Wall -Wextra -Werror` |
 
@@ -66,7 +66,7 @@ docs/                architecture.md, css-support.md, embedding.md
 
 ## Load-Bearing Invariants
 
-- **Pass-scoped caches only**: `MeasureCache` and `NodeStyleCache` are strictly scoped to a single synchronous layout pass. That scope is the entire invalidation contract — never extend their lifetime across passes.
+- **Pass-scoped caches only**: `MeasureCache` and `NodeStyleCache` are strictly scoped to a single synchronous layout pass. That scope is the entire invalidation contract; never extend their lifetime across passes.
 - **No global state**: `Cascade` is instance-based and layout is a pure tree walk; multiple instances coexist safely.
 - **Safe `TextMetrics` defaults**: optional shaper hooks (`ascent()`, `xHeight()`, `clusterAware()`, `bidiAware()`, `bidiLevels()`) provide defaults; correctness must never assume they are overridden.
 - **C11 header cleanliness**: `include/htmlayout/htmlayout_c.h` must compile cleanly under strict C11 with `-Wall -Wextra -Werror` (`htmlayout_c_headers_check`).

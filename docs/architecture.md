@@ -1,4 +1,4 @@
-# htmlayout — Architecture & Implementation Guide
+# htmlayout: Architecture & Implementation Guide
 
 ## What This Is
 
@@ -26,7 +26,7 @@ cmake -B build
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 
-# Benchmarks must be Release — see bench/CMakeLists.txt
+# Benchmarks must be Release (see bench/CMakeLists.txt)
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --target htmlayout_bench
 ```
@@ -41,83 +41,86 @@ See [CSS & Layout Support](css-support.md) for the full feature matrix and [Embe
 
 ```
 include/htmlayout/
-  htmlayout_c.h        — Public C11 API header
+  htmlayout_c.h            Public C11 API header
 src/
   c_api/
-    htmlayout_c.cpp    — C11 wrapper over htmlayout_css and htmlayout_layout
+    htmlayout_c.cpp        C11 wrapper over htmlayout_css and htmlayout_layout
   css/
-    tokenizer.h/cpp    — CSS tokenizer (text → tokens)
-    parser.h/cpp       — CSS parser (tokens → rules + declarations); nested
-                         rules are flattened here, in source order
-    nesting.h/cpp      — css-nesting-1 selector resolution (`&`, relative
-                         selectors, parent-list cross product)
-    selector.h/cpp     — CSS selector parser
-    selector_match.cpp — Selector matching and Shadow DOM scope evaluation
-    cascade.h/cpp      — Rule indexing, stylesheet management, restyle hints
-    cascade_resolve.cpp — Style resolution, var(), keywords, inheritance
-    container_query.h/cpp — @container query parsing and evaluation
-    media_query.cpp    — @media query parsing and evaluation
-    supports.cpp       — @supports condition evaluation
-    properties.h/cpp   — CSS property registry (defaults, inheritance)
-    shorthand.cpp      — Shorthand property expansion
-    length.h/cpp       — CSS length unit parsing and resolution helpers
-    font_features.h/cpp — Font feature/variation tag parsing
-    color.h/cpp        — Color parsing (named, hex, rgb, hsl, hwb, lab, lch,
-                         oklab, oklch, color(), color-mix(), light-dark(),
-                         relative colour syntax)
-    color_calc.h/cpp   — calc()/min()/max()/clamp() in colour components
-    color_space.h/cpp  — Colour-space conversion, color-mix() interpolation
-                         and gamut mapping into sRGB
-    transform.h/cpp    — transform / transform-origin → 2D affine or 4x4 matrix
-    ua_stylesheet.h/cpp — Built-in default styles
+    tokenizer.h/cpp        CSS tokenizer (text -> tokens)
+    parser.h/cpp           CSS parser (tokens -> rules + declarations); nested
+                           rules are flattened here, in source order
+    nesting.h/cpp          css-nesting-1 selector resolution (`&`, relative
+                           selectors, parent-list cross product)
+    selector.h/cpp         CSS selector parser
+    selector_match.cpp     Selector matching and Shadow DOM scope evaluation
+    cascade.h/cpp          Rule indexing, stylesheet management, restyle hints
+    cascade_resolve.cpp    Style resolution, var(), keywords, inheritance
+    user_style.h/cpp       Reader overrides (font scaling, spacing, forced colors, accent)
+    container_query.h/cpp  @container query parsing and evaluation
+    media_query.cpp        @media query parsing and evaluation
+    supports.cpp           @supports condition evaluation
+    properties.h/cpp       CSS property registry (defaults, inheritance)
+    shorthand.cpp          Shorthand property expansion
+    length.h/cpp           CSS length unit parsing and resolution helpers
+    font_features.h/cpp    Font feature/variation tag parsing
+    color.h/cpp            Color parsing (named, hex, rgb, hsl, hwb, lab, lch,
+                           oklab, oklch, color(), color-mix(), light-dark(),
+                           relative color syntax, system colors)
+    color_calc.h/cpp       calc()/min()/max()/clamp()/abs()/sign() in color components
+    color_space.h/cpp      Color-space conversion, color-mix() interpolation,
+                           and gamut mapping into sRGB
+    transform.h/cpp        transform / transform-origin -> 2D affine or 4x4 matrix
+    ua_stylesheet.h/cpp    Built-in default styles
   layout/
-    box.h/cpp          — Core types (Rect, Edges, LayoutBox), LayoutNode /
-                         TextMetrics interfaces, tree entry point, hit testing,
-                         and LayoutStats
-    block.h/cpp        — Block formatting context (BFC, margin collapsing)
-    block_floats.cpp   — Float placement and clearance
-    block_inline.cpp   — Anonymous inline runs inside block containers
-    block_inline_items.h/cpp — Inline item collection and measurement helpers
-    inline.h/cpp       — Inline formatting context (line boxes and IFC)
-    inline_block.cpp   — Inline-block layout inside IFC
-    flex.h/cpp         — Flexbox layout
-    flex_items.h/cpp   — Flex item collection and intrinsic sizing
-    grid.h/cpp         — CSS Grid layout
-    grid_tracks.h/cpp  — Grid track parsing and sizing
-    table.h/cpp        — Table layout
-    table_structure.h/cpp — Anonymous table box generation and span tracking
-    multicol.h/cpp     — Full multi-column layout (column-count/width, gaps,
-                         column-span: all, column breaks, balancing)
-    line_clamp.h/cpp   — line-clamp / -webkit-line-clamp truncation
-    text.h/cpp         — Text measurement and line breaking
-    bidi_line.h/cpp    — Per-line bidi reordering (UAX #9 rule L2)
-    text_geometry.h/cpp — Caret rects, selection rects, text-node hit testing
-    style_cache.h/cpp  — Per-pass projection of ComputedStyle into a flat array
-    measure_cache.h    — Per-pass memo in front of the consumer's shaper
-    style_props.h      — The Prop enum layout reads styles by
-    style_util.h       — Common style-reading helpers
-    formatting_context.h/cpp — Dispatch + length resolution + calc()
-    formatting_abs.cpp — Absolute and fixed positioning pass
-    formatting_intrinsic.cpp — min-content / max-content / fit-content sizing
+    box.h/cpp              Core types (Rect, Edges, LayoutBox), LayoutNode /
+                           TextMetrics interfaces, tree entry point, hit testing,
+                           and LayoutStats
+    hit_lines.h/cpp        Line-level hit testing helpers
+    block.h/cpp            Block formatting context (BFC, margin collapsing)
+    block_floats.cpp       Float placement and clearance
+    block_inline.cpp       Anonymous inline runs inside block containers
+    block_inline_items.h/cpp Inline item collection and measurement helpers
+    inline.h/cpp           Inline formatting context (line boxes and IFC)
+    inline_block.cpp       Inline-block layout inside IFC
+    flex.h/cpp             Flexbox layout
+    flex_items.h/cpp       Flex item collection and intrinsic sizing
+    grid.h/cpp             CSS Grid layout
+    grid_tracks.h/cpp      Grid track parsing and sizing
+    table.h/cpp            Table layout
+    table_structure.h/cpp  Anonymous table box generation and span tracking
+    multicol.h/cpp         Multi-column layout (column-count/width, gaps,
+                           column-span: all, column breaks, balancing)
+    line_clamp.h/cpp       line-clamp / -webkit-line-clamp truncation
+    text.h/cpp             Text measurement and line breaking
+    bidi_line.h/cpp        Per-line bidi reordering (UAX #9 rule L2)
+    text_geometry.h/cpp    Caret rects, selection rects, text-node hit testing
+    style_cache.h/cpp      Per-pass projection of ComputedStyle into a flat array
+    measure_cache.h        Per-pass memo in front of the consumer's shaper
+    style_props.h          Prop enum layout reads styles by
+    style_util.h           Common style-reading helpers
+    formatting_context.h/cpp Dispatch, length resolution, and calc()
+    formatting_abs.cpp     Absolute and fixed positioning pass
+    formatting_intrinsic.cpp min-content / max-content / fit-content sizing
 third_party/
-  gumbo/               — HTML5 parser (C library)
-tests/                 — htmlayout_test (>2,700 checks), htmlayout_c_api_test,
-                         and htmlayout_c_headers_check (strict C11 -Werror)
-bench/                 — Release-only layout benchmark + sampling profiler
-examples/              — Standalone C11 (c_layout) and C++20 (cpp_layout) programs
-tools/                 — ab.sh (A/B against a baseline worktree),
-                         parity.sh (bro-vs-Chromium parity, both halves)
-scripts/               — coverage.ps1
+  gumbo/                   HTML5 parser (C library)
+tests/                     htmlayout_test, htmlayout_c_api_test, and
+                           htmlayout_c_headers_check (strict C11 -Werror)
+bench/                     Release-only layout benchmark and sampling profiler
+examples/                  Standalone C11 (c_layout) and C++20 (cpp_layout) programs
+tools/                     ab.sh (A/B against baseline worktree),
+                           parity.sh (bro-vs-Chromium parity)
+scripts/                   coverage.ps1
 docs/
-  architecture.md      — This file
-  css-support.md       — CSS & layout feature matrix and limitations
-  embedding.md         — Embedding, installation, C11 API, and CI guide
+  architecture.md          This file
+  css-support.md           CSS & layout feature matrix and limitations
+  embedding.md             Embedding, installation, C11 API, and CI guide
 ```
 
-## Namespace
+## Namespaces
 
-- `htmlayout::css` — all CSS types and functions
-- `htmlayout::layout` — all layout types and functions
+- `htmlayout::css`: all CSS types and functions
+- `htmlayout::layout`: all layout types and functions
+- `hl_*`: C11 API symbols in `include/htmlayout/htmlayout_c.h`
 
 ---
 
@@ -135,9 +138,9 @@ Reference: https://www.w3.org/TR/css-syntax-3/#tokenization
 
 Consumes tokens and produces structured CSS data:
 
-- `Stylesheet` — a list of `Rule`s, `MediaBlock`s, `LayerBlock`s, and `ContainerBlock`s.
-- `Rule` — a selector string + a list of `Declaration`s.
-- `Declaration` — a property name + value string + important flag.
+- `Stylesheet`: a list of `Rule`s, `MediaBlock`s, `LayerBlock`s, and `ContainerBlock`s.
+- `Rule`: a selector string plus a list of `Declaration`s.
+- `Declaration`: a property name, value string, and important flag.
 
 Supports `@media`, `@supports`, `@layer`, `@container`, and `@import` rules.
 
@@ -149,7 +152,7 @@ Parses and matches CSS selectors. This is the critical piece for shadow DOM supp
 
 **Parsing**: Converts selector text into a compiled `Selector` struct that can be efficiently matched.
 
-**Matching**: `Selector::matches(ElementRef&)` checks if a selector matches a given element. The `ElementRef` is an abstract interface — the consumer implements it to bridge their DOM.
+**Matching**: `Selector::matches(ElementRef&)` checks if a selector matches a given element. `ElementRef` is an abstract interface that the consumer implements to bridge their DOM.
 
 **Supported selectors**:
 
@@ -170,27 +173,28 @@ Reference: https://www.w3.org/TR/selectors-4/
 
 Resolves the final computed style for each element. This is the "C" in CSS.
 
-**`Cascade::addStylesheet(sheet, scope, mediaContext, origin)`** — Adds rules to the cascade.
+**`Cascade::addStylesheet(sheet, scope, mediaContext, origin)`**: adds rules to the cascade.
 - `scope`: `nullptr` for document-level styles, or a shadow root pointer for shadow-scoped styles.
-- `mediaContext`: Optional viewport dimensions to filter `@media` rules at addition time.
-- `origin`: `Origin::Author` (default) or `Origin::UserAgent` — used by the `revert` keyword.
+- `mediaContext`: optional viewport/media context to filter `@media` rules at addition time.
+- `origin`: `Origin::UserAgent`, `Origin::User`, or `Origin::Author` (default), following CSS Cascade 5 origin ordering and `revert` rollback.
 
-**`Cascade::resolve(elem, inlineStyle, parentStyle)`** — Computes the final style for an element:
+**`Cascade::resolve(elem, inlineStyle, parentStyle)`**: computes the final style for an element:
 
 1. Collect matching rules based on element scope and Shadow DOM pseudo-classes.
-2. Sort by: Origin & Importance (UA < Author < Author !important < UA !important).
-3. Sort by: `@layer` priority (unlayered wins for normal; earlier layers win for important).
-4. Sort by: Specificity (inline style is max).
-5. Sort by: Source order.
+2. Sort by Origin & Importance (UA < User < Author < Author `!important` < User `!important` < UA `!important`).
+3. Sort by `@layer` priority (unlayered wins for normal; earlier layers win for `!important`).
+4. Sort by Specificity (inline style is max).
+5. Sort by Source order.
 6. Apply declarations (last wins per property).
 7. Resolve `var()` references with fallback and inheritance.
 8. Resolve `inherit`, `initial`, `unset`, `revert` keywords.
 9. Inherit properties from `parentStyle` if `inherited: true`.
 10. Fall back to `initialValue` for remaining properties.
+11. Apply `UserStyle` overrides if configured via `setUserStyle()`.
 
-**Output**: `ComputedStyle` — maps longhand property names to their resolved values. The map is heterogeneously keyed (`SvHash`/`SvEq`), because layout reads it hundreds of thousands of times per pass with string literals and a `std::string`-keyed map would construct — and often heap-allocate — a key on every read.
+**Output**: `ComputedStyle` maps longhand property names to resolved values using heterogeneous lookup (`SvHash`/`SvEq`), avoiding temporary `std::string` allocations on string-literal reads during layout.
 
-Inherited custom properties (`--*`) are **not** stored in the per-element property map. Because design-token sheets routinely declare dozens or hundreds of custom properties on `:root` that every descendant inherits, they are stored in a flat set shared by pointer (`ComputedStyle::inheritedVars`): an element that declares none hands its children the pointer it received, and only an element that declares new custom properties builds a new set — once, for all of its children (`varsForChildren()`). Read a custom property through `customProperty("--x")`, which checks the element's own declarations and then the inherited set; `find("--x")` answers only for the element's own. A consumer scoping its restyle by an inherited-value diff compares the pointer (kept stable across a re-resolve when the set's contents do not change — `stableChildVarsFrom`).
+**Inherited custom properties (`--*`)**: stored outside the per-element property map in a shared `std::shared_ptr<const StyleMap>` (`ComputedStyle::inheritedVars`). An element that declares no custom properties passes its inherited pointer through to children; an element that declares new ones builds a single child map via `varsForChildren()` (kept pointer-stable across re-resolves via `stableChildVarsFrom()` when contents are unchanged). Read via `customProperty("--x")` (checks own declarations then inherited); `find("--x")` checks only own declarations.
 
 `::before`/`::after` are gated on `content`: `resolvePseudo()` first matches only the rules that declare it, and returns empty when none applies, avoiding full pseudo-element style resolution for elements matched only by reset rules like `*::before, *::after { box-sizing: border-box }`. The other pseudo-elements (`::placeholder`, `::selection`, `::marker`, …) style a box that exists regardless and are not gated.
 
@@ -204,7 +208,7 @@ Reference: https://www.w3.org/TR/css-cascade-5/
 
 ### Properties (`properties.h`)
 
-Registry of known CSS properties (~150 properties) with metadata:
+Registry of known CSS properties (260+ properties) with metadata:
 
 - **name**: the CSS property name.
 - **initialValue**: default value when not specified.
@@ -221,8 +225,8 @@ Also provides shorthand expansion for many properties: `margin`, `padding`, `bor
 The layout engine takes a tree of styled nodes and computes the position and size of every box. It implements the CSS Visual Formatting Model.
 
 The consumer provides:
-- `LayoutNode` — abstract interface for DOM nodes (tag, text content, children, computed style).
-- `TextMetrics` — abstract interface for text measurement (the consumer's font/text engine).
+- `LayoutNode`: abstract interface for DOM nodes (tag, text content, children, computed style).
+- `TextMetrics`: abstract interface for text measurement (the consumer's font/text engine).
 
 Layout writes results directly into each `LayoutNode::box` (a `LayoutBox` struct with content rect, margin, padding, border).
 
@@ -235,7 +239,7 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& metrics
 
 Walks the tree, resolves CSS lengths, and dispatches each node to the appropriate formatting context based on its `display` property. The `Viewport` overload supplies a height, which `vh`/`vmin`/`vmax` need.
 
-`layoutTree()` runs three passes: in-flow layout, absolute/fixed positioning, and per-node subtree hit-bounds caching. Only the first is incremental, which is why `LayoutStats` times them separately — a pass whose cost does not move with `laidOut` is being spent in one of the other two.
+`layoutTree()` runs three passes: in-flow layout, absolute/fixed positioning, and per-node subtree hit-bounds caching. Only the first is incremental, so `LayoutStats` times them separately (a pass whose cost does not move with `laidOut` is spending time in the absolute or hit-bounds pass).
 
 Within a pass, `layoutNode()` is deliberately re-entrant: a flex or grid container lays an item out to measure it, resolves its tracks, writes the item's used size into its box, and lays it out again to push that size through. To avoid exponential revisits under nested containers, a repeat visit with the same inputs is answered directly from the box: same available width and height, same `overrideContentWidth`, and the same preset content size the container wrote into the box before the call (`visitPresetW/H`, recorded at every visit). That preset carries inputs such as a nested `flex: 1` height, so any visit with a different preset still re-runs. `LayoutStats::revisitsSkipped` counts skipped revisits.
 
@@ -338,7 +342,7 @@ Finds the deepest node whose layout box contains the point (x, y). Respects z-or
 
 ### Bidi Reordering (`bidi_line.h`)
 
-UAX #9 resolves embedding levels over a *paragraph* and reorders them per *line*, which is why this runs after line breaking rather than inside the text splitter: only once the breaker has decided which runs share a line is there a line to reorder. Every inline formatting context funnels through here — the dedicated IFC, the anonymous-block IFC, and the pure-inline path.
+UAX #9 resolves embedding levels over a *paragraph* and reorders them per *line*, so this runs after line breaking rather than inside the text splitter. Every inline formatting context funnels through here: the dedicated IFC, the anonymous-block IFC, and the pure-inline path.
 
 The split of responsibility with the consumer:
 
@@ -349,17 +353,17 @@ The split of responsibility with the consumer:
 
 Caret rect, selection rectangles (emitted per direction run), and text-node hit testing, for consumers building editors or selection UIs.
 
-Caret positions come from `TextMetrics::caretXAtOffset()` / `offsetAtCaretX()` / `clusterRangeAt()` when the consumer implements them from a shaper's cluster map. The defaults reproduce prefix-width measurement, which is wrong for any font that kerns and wrong by construction where two characters ligate — so a consumer with a real shaper should say so via `clusterAware()`.
+Caret positions come from `TextMetrics::caretXAtOffset()` / `offsetAtCaretX()` / `clusterRangeAt()` when the consumer implements them from a shaper's cluster map. The defaults reproduce prefix-width measurement, which is inaccurate for kerned fonts and ligatures, so consumers with a shaper should override them and return `true` from `clusterAware()`.
 
 ### Incremental Relayout
 
-`markDirty(node)` marks a node and its ancestor chain; `markSubtreeDirty(node)` marks a whole branch. `layoutTreeIncremental()` then re-runs only the dirty chains and hands back cached subtrees untouched. Flex and grid items are reusable across passes, and subtree intrinsic widths are cached.
+`markDirty(node)` marks a node and its ancestor chain; `markSubtreeDirty(node)` marks a whole branch. `layoutTree()` is incremental by default (`layoutTreeIncremental()` is a deprecated alias): it re-runs only dirty chains and returns cached subtrees untouched. Flex and grid items are reusable across passes, and subtree intrinsic widths are cached.
 
-`needsRelayout({props...})` lets a consumer skip the pass entirely when no changed property can move a box. Document-global inputs (viewport size, root font size) have no local signal, so the root compares them and dirties the whole tree when they move.
+`needsRelayout({props...})` lets a consumer skip the pass entirely when no changed property can move a box. Document-global inputs (viewport size, root font size) have no local signal, so the root compares them and dirties the whole tree when they change.
 
 ### Per-Pass Caches
 
-Both caches are scoped to one synchronous layout pass, and that scope *is* the invalidation story — nothing they cache can change while the pass runs, and the next pass starts empty.
+Both caches are scoped to one synchronous layout pass, and that scope is the entire invalidation contract: nothing they cache can change while the pass runs, and the next pass starts empty.
 
 - **`MeasureCache`** wraps the consumer's `TextMetrics`. Min-content sizing, max-content sizing, and line breaking each walk the same words, so one pass over a large document makes tens of thousands of `measureWidth()` calls resolving to a few hundred distinct questions. Shaping is the most expensive thing layout asks anyone to do, so the repeats belong to the library rather than to every consumer in turn.
 - **`NodeStyleCache`** projects a node's `ComputedStyle` into a flat array indexed by `Prop` on its first visit in a pass. Layout visits a node ~2.75 times per pass and asks each for every property it knows about; most of those miss, and a miss pays a map probe *plus* a second lookup in the property registry for the initial value. Keeping the cache pass-scoped is deliberate: a consumer may rewrite a `ComputedStyle` without marking the node dirty (a paint-only `:hover` does exactly that), so a cache outliving the pass could hand hit testing a stale transform.
@@ -376,9 +380,9 @@ Outside a pass, reads go to the live map.
 
 - **Positioning**: `position: sticky` stays in flow in layout (its offsets are thresholds, not shifts); the scroll-time clamp is the host's, reported through `LayoutNode::stickyOffsetPx()`, which hit testing adds.
 - **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`fontFaces()` / `keyframes()`) for the consumer to act on; the engine loads no fonts and runs no animations. `@scope` is not implemented.
-- **Animations & transitions**: parsed, never advanced — no time-varying values.
+- **Animations & transitions**: parsed, never advanced (no time-varying values).
 - **Bidirectional text**: the engine reorders lines and honors isolates, but does not implement the UAX #9 W/N rules that assign character levels; supply those via `TextMetrics::bidiLevels()`.
-- **Color**: resolved to 8-bit sRGB; out-of-gamut colours are gamut-mapped (CSS Color 4 §13.2, OKLCH chroma reduction). `calc()` in components, the relative colour syntax, `light-dark()` and `a98-rgb` / `prophoto-rgb` / `rec2020` are parsed; system colours are not. `light-dark()` picks its branch from the `ColorContext` the consumer passes at paint time (`usedColorScheme()` turns `color-scheme` plus the preferred scheme into one).
+- **Color**: resolved to 8-bit sRGB; out-of-gamut colors are gamut-mapped (CSS Color 4 §13.2, OKLCH chroma reduction). `calc()` in components, relative color syntax, `light-dark()`, system colors (CSS Color 4 + §6.2.1 aliases), and `a98-rgb` / `prophoto-rgb` / `rec2020` are all parsed. `light-dark()` and system colors pick their light/dark branch from `ColorContext` at paint time (`usedColorScheme()` derives it from `color-scheme` and the preferred scheme).
 - **Generated content**: `::before` / `::after` boxes lay out via consumer-supplied pseudo nodes; the engine synthesizes no `content:` strings, counters, or list markers.
 - **Logical properties**: Map to physical properties assuming `writing-mode: horizontal-tb` and `direction: ltr`. Vertical writing modes are not supported.
 - **Grid subgrid**: `subgrid` keyword is not implemented.
@@ -388,9 +392,9 @@ Outside a pass, reads go to the live map.
 
 ## Design Principles
 
-1. **No global state** — all state lives in Cascade, Stylesheet, etc. Multiple instances can coexist.
-2. **Consumer owns the DOM** — htmlayout never allocates or owns DOM nodes. It operates on abstract interfaces.
-3. **Scope-aware by design** — shadow DOM scoping is a first-class parameter, not an afterthought.
-4. **Minimal dependencies** — only gumbo (C library) for HTML parsing. Everything else is standalone C++20.
-5. **Testable in isolation** — each module (tokenizer, parser, selector, cascade, layout) can be tested independently with mock inputs.
-6. **The repeated work belongs to the library** — caching the shaper, projecting styles, scoping a restyle, and pruning hit tests are all things a consumer would otherwise rediscover. They live here, behind pass-scoped lifetimes that need no invalidation contract.
+1. **No global state**: all state lives in `Cascade`, `Stylesheet`, etc. Multiple instances can coexist.
+2. **Consumer owns the DOM**: `htmlayout` never allocates or owns DOM nodes; it operates on abstract interfaces.
+3. **Scope-aware by design**: Shadow DOM scoping is an explicit parameter across selector matching and cascade resolution.
+4. **Minimal dependencies**: only `gumbo` (bundled C library) for HTML parsing; everything else is standalone C++20.
+5. **Testable in isolation**: each module (tokenizer, parser, selector, cascade, layout) is tested independently with mock inputs.
+6. **Repeated work belongs to the library**: shaper caching, style projection, restyle scoping, and hit-test pruning live inside `htmlayout` behind pass-scoped lifetimes that require no external invalidation contract.
