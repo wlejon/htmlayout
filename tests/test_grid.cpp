@@ -352,6 +352,35 @@ static void testLineHeightResolution() {
     check(approx(resolveLineHeight("", 16.0f), 19.2f), "line-height: empty = normal");
 }
 
+// An auto-height item stretched to its row is laid out again at the stretched
+// height; that second layout keeps the stretched width, inline margins counted once.
+static void testGridStretchKeepsMarginsOnce() {
+    printf("--- Grid: block-stretched item keeps its inline margins once ---\n");
+    GridNode grid;
+    grid.initBlock();
+    grid.style_["display"] = "grid";
+    grid.style_["grid-template-columns"] = "1fr 1fr";
+    grid.style_["grid-template-rows"] = "100px";
+    grid.style_["width"] = "300px";
+    grid.style_["row-gap"] = "0";
+    grid.style_["column-gap"] = "0";
+
+    GridNode c1, c2;
+    c1.initBlock();
+    c1.style_["margin-left"] = "10px";
+    c1.style_["margin-right"] = "20px";
+    c2.initBlock(); c2.style_["height"] = "40px";
+    grid.addChild(&c1);
+    grid.addChild(&c2);
+
+    GridMetrics metrics;
+    layoutTree(&grid, 800.0f, metrics);
+
+    check(approx(c1.box.contentRect.height, 100.0f), "stretched item fills its 100px row");
+    check(approx(c1.box.contentRect.width, 120.0f), "stretched item is 150 - 10 - 20 = 120px wide");
+    check(approx(c1.box.contentRect.x, 10.0f), "stretched item starts after its 10px left margin");
+}
+
 // ========== Margin Collapsing Through Empty Boxes ==========
 
 static void testMarginCollapseEmptyBox() {
@@ -853,6 +882,7 @@ void testGridLayout() {
     testGridMultiRow();
     testGridWithGap();
     testGridRepeat();
+    testGridStretchKeepsMarginsOnce();
     testColorNamed();
     testColorHex();
     testColorRgb();

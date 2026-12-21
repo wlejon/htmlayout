@@ -670,9 +670,12 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 const bool reused = item.node->lastLayoutPass != currentLayoutPass();
                 item.node->box.contentRect.height = ch;
                 if (grew || reused) {
+                    // Available width includes the margins, as in the first layout:
+                    // layoutNode takes them back off.
                     float itemWidth = item.node->box.contentRect.width +
                         item.node->box.padding.left + item.node->box.padding.right +
-                        item.node->box.border.left + item.node->box.border.right;
+                        item.node->box.border.left + item.node->box.border.right +
+                        item.node->box.margin.left + item.node->box.margin.right;
                     item.node->availableHeight = ch +
                         item.node->box.padding.top + item.node->box.padding.bottom +
                         item.node->box.border.top + item.node->box.border.bottom;
