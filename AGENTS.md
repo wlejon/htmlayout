@@ -33,11 +33,18 @@ cmake --build build-release --target htmlayout_bench
 ./tools/parity.sh   # bro-vs-Chromium layout parity check (uses ../broparity)
 ```
 
+## Formal Verification Gates (Agent Inner Loop)
+
+| If you touched... | Run immediately |
+|---|---|
+| `src/layout/` (incremental dirty-bit caching, `hitBounds`/`scrollBounds`, block/inline/flex/grid/table) | `cmake --build build-release --target htmlayout_incremental_oracle_test -j4 && ./build-release/tests/htmlayout_incremental_oracle_test` |
+| Ecosystem-wide fast formal gate | `../bro/scripts/verify-formal.sh --repo htmlayout` (or `--repo all`) |
+
 ## CMake Options & Targets
 
 | Option / Target | Default / Type | Purpose |
 |---|---|---|
-| `HTMLAYOUT_BUILD_TESTS` | `PROJECT_IS_TOP_LEVEL` | Builds `htmlayout_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check` |
+| `HTMLAYOUT_BUILD_TESTS` | `PROJECT_IS_TOP_LEVEL` | Builds `htmlayout_test`, `htmlayout_incremental_oracle_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check` |
 | `HTMLAYOUT_BUILD_BENCH` | `PROJECT_IS_TOP_LEVEL` | Builds Release-only `htmlayout_bench` |
 | `HTMLAYOUT_BUILD_SHARED` | `OFF` | Builds `htmlayout_shared` (`htmlayout::shared`) |
 | `HTMLAYOUT_INSTALL` | `PROJECT_IS_TOP_LEVEL` | Installs headers, CMake config, and `htmlayout.pc` |
@@ -57,7 +64,7 @@ src/css/             Tokenizer, parser, nesting, selector matcher, cascade, prop
 src/layout/          Block, floats, inline, flex, grid, table, multicol, line-clamp, bidi, text geometry, caches
 src/c_api/           C11 wrapper implementation (htmlayout_c.cpp)
 third_party/gumbo/   Bundled C HTML5 parser
-tests/               htmlayout_test, htmlayout_c_api_test, htmlayout_c_headers_check
+tests/               htmlayout_test, htmlayout_incremental_oracle_test, htmlayout_c_api_test, htmlayout_c_headers_check
 bench/               Release-only layout benchmark and sampling profiler
 examples/            Standalone C11 (c_layout) and C++20 (cpp_layout) examples
 tools/               ab.sh, parity.sh
