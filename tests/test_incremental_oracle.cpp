@@ -176,6 +176,7 @@ int main() {
         {"flex_wrap_order", buildFlexWrapOrderTree},
         {"grid", buildGridTree},
         {"grid_advanced", buildGridAdvancedTree},
+        {"grid_fitted", buildGridFittedTree},
         {"float_clear", buildFloatClearTree},
         {"inline_clamp", buildInlineClampTree},
         {"abs_containing", buildAbsContainingBlockTree},

@@ -872,6 +872,126 @@ static void testGridPercentageHeightAndMinmaxIntrinsic() {
     }
 }
 
+// A 300x100 grid of one column holding `item`.
+static void layoutOneItem(GridNode& grid, GridNode& item, GridMetrics& metrics) {
+    grid.initBlock();
+    grid.style_["display"] = "grid";
+    grid.style_["grid-template-columns"] = "300px";
+    grid.style_["width"] = "300px";
+    grid.style_["height"] = "100px";
+    grid.addChild(&item);
+    layoutTree(&grid, 500.0f, metrics);
+}
+
+static void giveText(GridNode& item, GridNode& text, const char* words) {
+    text.isText = true;
+    text.tag = "";
+    text.text = words;
+    item.addChild(&text);
+}
+
+static void testGridItemsFitWhenNotStretched() {
+    printf("--- Grid: an item that is not stretched fits its contents ---\n");
+    GridMetrics metrics;
+    float wordW = 0.0f;
+    {
+        GridNode grid, item, text;
+        item.initBlock();
+        giveText(item, text, "short");
+        item.style_["justify-self"] = "start";
+        layoutOneItem(grid, item, metrics);
+        wordW = item.box.contentRect.width;
+        check(wordW > 1.0f && wordW < 200.0f, "justify-self: start takes the text's width");
+        check(approx(item.box.contentRect.x, 0.0f), "and sits at the start");
+    }
+    {
+        GridNode grid, item, text;
+        item.initBlock();
+        giveText(item, text, "short");
+        grid.style_["justify-items"] = "center";
+        grid.style_["align-items"] = "center";
+        layoutOneItem(grid, item, metrics);
+        const auto& r = item.box.contentRect;
+        check(approx(r.width, wordW) && approx(r.x, (300.0f - wordW) / 2), "place-items: center centres it across");
+        check(r.height < 60.0f && approx(r.y, (100.0f - r.height) / 2), "and down");
+    }
+    {
+        GridNode grid, item, text;
+        item.initBlock();
+        giveText(item, text, "short");
+        item.style_["margin-left"] = "auto";
+        layoutOneItem(grid, item, metrics);
+        check(approx(item.box.contentRect.width, wordW) && approx(item.box.contentRect.x, 300.0f - wordW),
+              "margin-left: auto fits it and sends it to the end");
+    }
+    {
+        GridNode grid, item;
+        item.initBlock();
+        item.style_["width"] = "60px";
+        item.style_["height"] = "20px";
+        for (const char* side : {"margin-left", "margin-right", "margin-top", "margin-bottom"}) item.style_[side] = "auto";
+        layoutOneItem(grid, item, metrics);
+        check(approx(item.box.contentRect.x, 120.0f) && approx(item.box.contentRect.y, 40.0f),
+              "margin: auto centres a sized item both ways");
+    }
+    {
+        GridNode grid, item, text;
+        item.initBlock();
+        giveText(item, text, "many words that wrap and wrap and wrap and go on wrapping for some while yet");
+        item.style_["max-width"] = "50%";
+        item.style_["justify-self"] = "center";
+        layoutOneItem(grid, item, metrics);
+        check(approx(item.box.contentRect.width, 150.0f) && approx(item.box.contentRect.x, 75.0f),
+              "a percentage max-width is of the area, not of the fitted width");
+    }
+    {
+        GridNode grid, item;
+        item.initBlock();
+        item.style_["max-width"] = "40px";
+        item.style_["max-height"] = "30px";
+        layoutOneItem(grid, item, metrics);
+        check(approx(item.box.contentRect.width, 40.0f) && approx(item.box.contentRect.height, 30.0f),
+              "a stretched item keeps to its max-width and max-height");
+    }
+}
+
+static void testGridBareText() {
+    printf("--- Grid: a text node is an item of its own ---\n");
+    GridMetrics metrics;
+    GridNode grid, text;
+    text.isText = true;
+    text.tag = "";
+    text.text = "hi";
+    grid.style_["justify-items"] = "center";
+    grid.style_["align-items"] = "center";
+    layoutOneItem(grid, text, metrics);
+    const auto& r = text.box.contentRect;
+    check(r.width > 1.0f && r.height > 1.0f, "it has a size");
+    check(approx(r.x, (300.0f - r.width) / 2) && approx(r.y, (100.0f - r.height) / 2), "and is centred");
+}
+
+static void testGridRowHeightAtColumnWidth() {
+    printf("--- Grid: a row is as tall as its items at their own columns' widths ---\n");
+    GridMetrics metrics;
+    GridNode grid, wide, narrow, words;
+    grid.initBlock();
+    grid.style_["display"] = "grid";
+    grid.style_["grid-template-columns"] = "360px 40px";
+    grid.style_["width"] = "400px";
+    wide.initBlock();
+    narrow.initBlock();
+    // Fits in 360, not in the even share of 200.
+    giveText(wide, words, "thirty letters or so, one line");
+    grid.addChild(&wide);
+    grid.addChild(&narrow);
+    layoutTree(&grid, 500.0f, metrics);
+    GridNode alone, sameWords;
+    alone.initBlock();
+    giveText(alone, sameWords, "thirty letters or so, one line");
+    layoutTree(&alone, 360.0f, metrics);
+    check(approx(grid.box.contentRect.height, alone.box.contentRect.height), "one line of text makes a row of one line");
+}
+
 // ========== Entry point ==========
 
 void testGridLayout() {
@@ -910,4 +1030,7 @@ void testGridLayout() {
     testGridNoTemplateSingleColumn();
     testGridRowsOnlyExplicitColumnExtends();
     testGridPercentageHeightAndMinmaxIntrinsic();
+    testGridItemsFitWhenNotStretched();
+    testGridBareText();
+    testGridRowHeightAtColumnWidth();
 }

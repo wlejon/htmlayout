@@ -1,4 +1,5 @@
 #include "layout/grid_tracks.h"
+#include "layout/flex_items.h"
 #include "layout/grid.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
@@ -659,7 +660,11 @@ float gridMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
 
     float itemMax = 0.0f;
     for (auto* child : getLayoutChildren(node)) {
-        if (child->isTextNode()) continue;
+        if (child->isTextNode()) {
+            if (measureTextItem(node, child, fontSize, metrics, nullptr))
+                itemMax = std::max(itemMax, child->box.contentRect.width);
+            continue;
+        }
         if (styleVal(child, Prop::Display) == "none") continue;
         const std::string& cpos = styleVal(child, Prop::Position);
         if (cpos == "absolute" || cpos == "fixed") continue;

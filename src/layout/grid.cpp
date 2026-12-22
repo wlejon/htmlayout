@@ -1,4 +1,5 @@
 #include "layout/grid.h"
+#include "layout/flex_items.h"
 #include "layout/grid_tracks.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
@@ -12,6 +13,50 @@
 namespace htmlayout::layout {
 
 using layout::styleVal;
+
+namespace {
+
+bool isAuto(const std::string& v) { return v.empty() || v == "auto"; }
+
+bool hasAutoMargin(const LayoutNode* n, Prop a, Prop b) {
+    return styleVal(n, a) == "auto" || styleVal(n, b) == "auto";
+}
+
+// An item's content size `v` kept within its min and max property, which name
+// the border box under border-box sizing; percentages are of its grid area.
+float clampToMinMax(const LayoutNode* n, float v, Prop minP, Prop maxP, float area, float edges, float parentFontSize) {
+    float fs = resolveLength(styleVal(n, Prop::FontSize), parentFontSize, parentFontSize);
+    if (fs <= 0) fs = parentFontSize;
+    const bool borderBox = styleVal(n, Prop::BoxSizing) == "border-box";
+    auto limit = [&](Prop p) {
+        const std::string& s = styleVal(n, p);
+        if (isIntrinsicSizingKeyword(s)) return -1.0f;
+        const float r = resolveDim(s, area, fs);
+        return borderBox && r >= 0 ? std::max(0.0f, r - edges) : r;
+    };
+    const float hi = limit(maxP), lo = limit(minP);
+    if (hi >= 0 && v > hi) v = hi;
+    if (lo >= 0 && v < lo) v = lo;
+    return v;
+}
+
+float edgesH(const LayoutBox& b) { return b.padding.left + b.padding.right + b.border.left + b.border.right; }
+float edgesV(const LayoutBox& b) { return b.padding.top + b.padding.bottom + b.border.top + b.border.bottom; }
+
+// The content width of an auto-width item that is not stretched across its
+// area: its contents', no more than the area leaves (Grid §6.2, fit-content).
+float fitItemWidth(LayoutNode* n, float areaW, float parentFontSize, TextMetrics& metrics) {
+    float fs = resolveLength(styleVal(n, Prop::FontSize), parentFontSize, parentFontSize);
+    if (fs <= 0) fs = parentFontSize;
+    const Edges m = resolveEdges(n, kMarginProps, areaW, fs), p = resolveEdges(n, kPaddingProps, areaW, fs);
+    const Edges b = resolveBorders(n, areaW, fs);
+    const float edges = p.left + p.right + b.left + b.right;
+    const float avail = std::max(0.0f, areaW - m.left - m.right - edges);
+    const float fit = std::min(computeMaxContentWidth(n, metrics), std::max(computeMinContentWidth(n, metrics), avail));
+    return clampToMinMax(n, fit, Prop::MinWidth, Prop::MaxWidth, areaW, edges, parentFontSize);
+}
+
+} // namespace
 
 void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (!node) return;
@@ -112,25 +157,58 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
     }
 
-    // Collect grid items (skip text nodes, display:none, and absolute/fixed positioned)
+    // Collect grid items (skip white space, display:none, and absolute/fixed positioned)
     struct GridItem {
         LayoutNode* node;
         GridPlacement placement;
         int row, col;     // 0-based resolved position
         int rowSpan, colSpan;
+        std::string justify, align;   // used self-alignment; "start" beside an auto margin
+        bool text = false;            // an anonymous item: a text node of the container's own
+        float textW = 0.0f, textMin = 0.0f;   // its one line, and its widest word
     };
     std::vector<GridItem> items;
 
+    const std::string& containerJustifyItems = styleVal(node, Prop::JustifyItems);
+    const std::string& containerAlignItems = styleVal(node, Prop::AlignItems);
+    // `normal` stretches, but leaves replaced media (an image, a canvas) at
+    // its own size (Grid §6.2).
+    auto resolveAlign = [](const std::string& self, const std::string& all, bool media) {
+        if (!self.empty() && self != "auto" && self != "normal") return self;
+        if (!all.empty() && all != "normal") return all;
+        return std::string(media ? "start" : "stretch");
+    };
+
     for (auto* child : getLayoutChildren(node)) {
-        if (child->isTextNode()) continue;
+        if (child->isTextNode()) {
+            GridItem item{};
+            if (!measureTextItem(node, child, fontSize, metrics, &item.textMin)) continue;
+            item.node = child;
+            item.text = true;
+            item.textW = child->box.contentRect.width;
+            item.row = item.col = -1;
+            item.rowSpan = item.colSpan = 1;
+            item.justify = resolveAlign("", containerJustifyItems, false);
+            item.align = resolveAlign("", containerAlignItems, false);
+            // Across its column a stretched one's line goes where text-align says.
+            if (item.justify == "stretch") item.justify = styleVal(node, Prop::TextAlign);
+            items.push_back(std::move(item));
+            continue;
+        }
         if (styleVal(child, Prop::Display) == "none") {
             clearHiddenBox(child);
             continue;
         }
         const std::string& childPos = styleVal(child, Prop::Position);
         if (childPos == "absolute" || childPos == "fixed") continue;
-        GridItem item;
+        GridItem item{};
         item.node = child;
+        float mediaW = 0.0f, mediaH = 0.0f;
+        const bool media = child->hasIntrinsicRatio() && child->intrinsicSize(mediaW, mediaH, 0.0f);
+        item.justify = hasAutoMargin(child, Prop::MarginLeft, Prop::MarginRight)
+            ? "start" : resolveAlign(styleVal(child, Prop::JustifySelf), containerJustifyItems, media);
+        item.align = hasAutoMargin(child, Prop::MarginTop, Prop::MarginBottom)
+            ? "start" : resolveAlign(styleVal(child, Prop::AlignSelf), containerAlignItems, media);
         item.placement = parseGridPlacement(child, namedAreas, colLineNames, rowLineNames,
                                             static_cast<int>(colTracks.size()),
                                             static_cast<int>(rowTracks.size()));
@@ -416,6 +494,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     std::vector<float> rowContentSizes(numRows, 0);
 
     for (auto& item : items) {
+        if (item.text) continue;
         item.node->viewportHeight = node->viewportHeight;
         float itemAvail = containerWidth / numCols;
         if (item.node->box.dirty || !(item.node->gridMeasuredAtW == itemAvail)) {
@@ -426,11 +505,6 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 item.node->box.margin.left + item.node->box.margin.right;
             item.node->gridMeasuredOuterH = item.node->box.fullHeight() +
                 item.node->box.margin.top + item.node->box.margin.bottom;
-        }
-        float itemH = item.node->gridMeasuredOuterH;
-
-        if (item.rowSpan == 1 && item.row < static_cast<int>(numRows)) {
-            rowContentSizes[item.row] = std::max(rowContentSizes[item.row], itemH);
         }
     }
 
@@ -444,7 +518,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (t.kind != TrackSize::Fractional || (t.isMinmax && !t.minIsAuto))
             continue;
         colMinSizes[item.col] = std::max(colMinSizes[item.col],
-            itemMinContentContribution(item.node, fontSize, metrics));
+            item.text ? item.textMin : itemMinContentContribution(item.node, fontSize, metrics));
     }
 
     // The items' min-content and max-content contributions to the intrinsic
@@ -457,10 +531,10 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                               (t.isMinmax && (t.minIsAuto || t.minIsMaxContent));
         if (!needsIntrinsic) continue;
         colContentSizes[item.col] = std::max(colContentSizes[item.col],
-            itemMinContentContribution(item.node, fontSize, metrics));
+            item.text ? item.textMin : itemMinContentContribution(item.node, fontSize, metrics));
         if (t.kind != TrackSize::MinContent || t.minIsMaxContent)
             colContentMax[item.col] = std::max(colContentMax[item.col],
-                itemMaxContentContribution(item.node, fontSize, metrics));
+                item.text ? item.textW : itemMaxContentContribution(item.node, fontSize, metrics));
     }
 
     // Resolve track sizes
@@ -549,18 +623,15 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
         if (rowAvailable < 0) rowAvailable = 0;
     }
-    auto rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowContentSizes, rowContentSizes,
-                                      rowContentSizes);
-
-    const std::string& containerJustifyItems = styleVal(node, Prop::JustifyItems);
-    const std::string& containerAlignItems = styleVal(node, Prop::AlignItems);
-    auto resolveAlign = [](const std::string& self, const std::string& items) {
-        if (!self.empty() && self != "auto" && self != "normal") return self;
-        if (!items.empty() && items != "normal") return items;
-        return std::string("stretch");
+    auto stretchAcross = [&](LayoutNode* n, float areaW) {
+        const float edges = edgesH(n->box);
+        const float cw = clampToMinMax(n, areaW - edges - n->box.margin.left - n->box.margin.right,
+                                       Prop::MinWidth, Prop::MaxWidth, areaW, edges, fontSize);
+        if (cw > 0) n->box.contentRect.width = cw;
     };
 
-    // Re-layout items with resolved column widths
+    // Lay the items out at their columns' widths; the rows take their heights
+    // from this, not from the measuring above at an even share of the width.
     for (auto& item : items) {
         float itemWidth = 0;
         for (int c = item.col; c < item.col + item.colSpan && c < static_cast<int>(numCols); c++) {
@@ -568,11 +639,28 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             if (c > item.col) itemWidth += colGap;
         }
 
-        const std::string& w = styleVal(item.node, Prop::Width);
+        if (item.text) {
+            const float textH = wrapFlexTextItem(node, item.node, std::min(item.textW, itemWidth), item.textW,
+                                                 fontSize, metrics);
+            if (item.row < static_cast<int>(numRows))
+                rowContentSizes[item.row] = std::max(rowContentSizes[item.row], textH);
+            continue;
+        }
+
         const std::string& h = styleVal(item.node, Prop::Height);
-        std::string justifySelf = resolveAlign(styleVal(item.node, Prop::JustifySelf), containerJustifyItems);
-        std::string alignSelf = resolveAlign(styleVal(item.node, Prop::AlignSelf), containerAlignItems);
-        bool stretchesH = (h == "auto" || h.empty()) && alignSelf == "stretch";
+        const bool autoW = isAuto(styleVal(item.node, Prop::Width));
+        const bool stretchesH = isAuto(h) && item.align == "stretch";
+        // An auto width that is not stretched fits the contents. (Replaced
+        // boxes and tables have a width of their own already.) The override
+        // stays up until the items are placed: every layout of the item in
+        // this pass is told the same.
+        {
+            const std::string& d = styleVal(item.node, Prop::Display);
+            float ownW = 0.0f, ownH = 0.0f;
+            if (autoW && item.justify != "stretch" && d != "table" && d != "inline-table" &&
+                !item.node->intrinsicSize(ownW, ownH, itemWidth))
+                item.node->overrideContentWidth = fitItemWidth(item.node, itemWidth, fontSize, metrics);
+        }
         if (!stretchesH || item.node->box.dirty || !(item.node->cachedAvailWidth == itemWidth)) {
             item.node->availableHeight = 0.0f;
         }
@@ -583,6 +671,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             if (!alreadyVisited) {
                 layoutNode(item.node, itemWidth, metrics);
             } else if (!(item.node->cachedAvailWidth == itemWidth) ||
+                       !(item.node->cachedOverrideWidth == item.node->overrideContentWidth) ||
                        !(item.node->cachedAvailHeight == item.node->availableHeight)) {
                 item.node->box.contentRect.width = 0.0f;
                 item.node->box.contentRect.height = 0.0f;
@@ -593,13 +682,9 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (laidNow || std::isnan(item.node->gridNaturalContentW)) {
             item.node->gridNaturalContentW = item.node->box.contentRect.width;
         }
-        if (w == "auto" || w.empty()) {
-            if (justifySelf == "stretch") {
-                float cw = itemWidth -
-                    item.node->box.padding.left - item.node->box.padding.right -
-                    item.node->box.border.left - item.node->box.border.right -
-                    item.node->box.margin.left - item.node->box.margin.right;
-                if (cw > 0) item.node->box.contentRect.width = cw;
+        if (autoW) {
+            if (item.justify == "stretch") {
+                stretchAcross(item.node, itemWidth);
             } else if (!laidNow && !std::isnan(item.node->gridNaturalContentW)) {
                 item.node->box.contentRect.width = item.node->gridNaturalContentW;
             }
@@ -618,7 +703,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
     }
 
-    rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowContentSizes, rowContentSizes,
+    auto rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowContentSizes, rowContentSizes,
                                  rowContentSizes);
 
     if (stretchesTracks(alignContent)) stretchAuto(rowSizes, rowTracks, rowAvailable, rowGap);
@@ -655,14 +740,13 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             if (rr > item.row) areaH += rowGap;
         }
 
-        const std::string& h = styleVal(item.node, Prop::Height);
-        std::string alignSelf = resolveAlign(styleVal(item.node, Prop::AlignSelf), containerAlignItems);
-        std::string justifySelfPos = resolveAlign(styleVal(item.node, Prop::JustifySelf), containerJustifyItems);
-        if ((h == "auto" || h.empty()) && alignSelf == "stretch") {
-            const float padBorderV =
-                item.node->box.padding.top + item.node->box.padding.bottom +
-                item.node->box.border.top + item.node->box.border.bottom;
-            float ch = areaH - item.node->box.margin.top - item.node->box.margin.bottom - padBorderV;
+        const std::string& justifySelfPos = item.justify;
+        const std::string& alignSelf = item.align;
+        if (!item.text && isAuto(styleVal(item.node, Prop::Height)) && alignSelf == "stretch") {
+            const float padBorderV = edgesV(item.node->box);
+            const float ch = clampToMinMax(
+                item.node, areaH - item.node->box.margin.top - item.node->box.margin.bottom - padBorderV,
+                Prop::MinHeight, Prop::MaxHeight, areaH, padBorderV, fontSize);
             float naturalH = item.node->gridNaturalContentH;
             if (std::isnan(naturalH)) naturalH = item.node->box.contentRect.height;
             const bool grew = (ch > 0.0f) && (ch > naturalH + 0.01f);
@@ -676,14 +760,8 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     item.node->box.contentRect.height = grew ? ch : 0.0f;
                     layoutNode(item.node, areaW, metrics);
                 }
-                const std::string& iw = styleVal(item.node, Prop::Width);
-                if ((iw == "auto" || iw.empty()) && justifySelfPos == "stretch") {
-                    float cw = areaW -
-                        item.node->box.padding.left - item.node->box.padding.right -
-                        item.node->box.border.left - item.node->box.border.right -
-                        item.node->box.margin.left - item.node->box.margin.right;
-                    if (cw > 0) item.node->box.contentRect.width = cw;
-                }
+                if (isAuto(styleVal(item.node, Prop::Width)) && justifySelfPos == "stretch")
+                    stretchAcross(item.node, areaW);
                 if (item.node->box.contentRect.width < 0) item.node->box.contentRect.width = 0;
             }
             if (ch > 0.0f) {
@@ -691,6 +769,22 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             } else if (!availHChanged && item.node->lastLayoutPass != currentLayoutPass()) {
                 item.node->box.contentRect.height = naturalH;
             }
+        }
+
+        // Auto margins take the free space of the area (Grid §10.2).
+        if (!item.text) {
+            LayoutBox& b = item.node->box;
+            auto share = [&](Prop first, Prop last, float& before, float& after, float area, float size) {
+                const bool lo = styleVal(item.node, first) == "auto", hi = styleVal(item.node, last) == "auto";
+                if (!lo && !hi) return;
+                if (lo) before = 0.0f;
+                if (hi) after = 0.0f;
+                const float free = std::max(0.0f, area - size - before - after) / (lo && hi ? 2.0f : 1.0f);
+                if (lo) before = free;
+                if (hi) after = free;
+            };
+            share(Prop::MarginLeft, Prop::MarginRight, b.margin.left, b.margin.right, areaW, b.fullWidth());
+            share(Prop::MarginTop, Prop::MarginBottom, b.margin.top, b.margin.bottom, areaH, b.fullHeight());
         }
 
         float alignOffsetX = 0;
@@ -718,6 +812,12 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             item.node->box.margin.left + item.node->box.padding.left + item.node->box.border.left;
         item.node->box.contentRect.y = areaY + alignOffsetY +
             item.node->box.margin.top + item.node->box.padding.top + item.node->box.border.top;
+
+        if (item.text) {
+            offsetFlexTextRuns(item.node);
+            continue;
+        }
+        item.node->overrideContentWidth = -1.0f;
 
         // Apply position: relative offset (not sticky's: block.cpp)
         const std::string& childPos = styleVal(item.node, Prop::Position);

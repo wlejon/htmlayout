@@ -51,6 +51,13 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
 
 std::string collapsedFlexLineText(std::string_view text, const std::string& whiteSpace);
 
+// Measures a text node that is an item of its own in a flex or grid container
+// (an anonymous item, in the container's font): its box becomes one line, and
+// `widestWord`, when asked for, is the least width it can take. False for
+// white space alone, which makes no item.
+bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
+                     TextMetrics& metrics, float* widestWord);
+
 // Lays a row container's text-node item (an anonymous flex item) out at its
 // resolved `width`: when that is narrower than its one line (`natural`, the
 // width collectAndMeasureFlexItems measured) and the

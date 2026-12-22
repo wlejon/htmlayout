@@ -233,6 +233,33 @@ inline std::unique_ptr<OracleNode> buildGridTree() {
     return root;
 }
 
+// Items that fit their contents, by alignment and by auto margins, one held by
+// a percentage max-width, and a text node of the grid's own.
+inline std::unique_ptr<OracleNode> buildGridFittedTree() {
+    auto root = makeElem("gfit_root", "div", "grid");
+    root->style["width"] = "500px";
+    root->style["grid-template-columns"] = "140px 1fr";
+    root->style["justify-items"] = "center";
+    root->style["align-items"] = "center";
+    root->style["row-gap"] = "6px";
+    for (int i = 0; i < 5; ++i) {
+        auto cell = makeElem("gf" + std::to_string(i), "div", i == 2 ? "flex" : "block");
+        cell->style["padding-left"] = "5px";
+        if (i == 1) cell->style["max-width"] = "50%";
+        if (i == 3) cell->style["margin-left"] = "auto";
+        if (i == 4) {
+            for (const char* side : {"margin-left", "margin-right", "margin-top", "margin-bottom"})
+                cell->style[side] = "auto";
+            cell->style["max-height"] = "30px";
+        }
+        cell->addChild(makeTextNode("gft" + std::to_string(i),
+                                    i == 1 ? "a longer text that has to wrap within half its column" : "fitted cell"));
+        root->addChild(std::move(cell));
+    }
+    root->addChild(makeTextNode("gf_bare", "text of the grid's own"));
+    return root;
+}
+
 inline std::unique_ptr<OracleNode> buildGridAdvancedTree() {
     auto root = makeElem("gadv_root", "div", "grid");
     root->style["width"] = "560px";

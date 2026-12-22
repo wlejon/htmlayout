@@ -71,6 +71,35 @@ std::string collapsedFlexLineText(std::string_view text, const std::string& whit
     return out;
 }
 
+bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
+                     TextMetrics& metrics, float* widestWord) {
+    const std::string_view content = text->textContent();
+    if (std::all_of(content.begin(), content.end(),
+                    [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }))
+        return false;
+    const std::string& fontFamily = styleVal(container, Prop::FontFamily);
+    const std::string& fontWeight = styleVal(container, Prop::FontWeight);
+    FontFeatureScope features(metrics, fontFeaturesOf(container));
+    const std::string shaped = applyTextTransform(
+        collapsedFlexLineText(content, styleVal(container, Prop::WhiteSpace)),
+        styleVal(container, Prop::TextTransform));
+    text->box.contentRect.width = metrics.measureWidth(shaped, fontFamily, fontSize, fontWeight);
+    text->box.contentRect.height = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+    if (!widestWord) return true;
+    *widestWord = 0.0f;
+    std::string word;
+    for (size_t i = 0; i <= shaped.size(); i++) {
+        const char c = i < shaped.size() ? shaped[i] : ' ';
+        if (!std::isspace(static_cast<unsigned char>(c))) {
+            word += c;
+        } else if (!word.empty()) {
+            *widestWord = std::max(*widestWord, metrics.measureWidth(word, fontFamily, fontSize, fontWeight));
+            word.clear();
+        }
+    }
+    return true;
+}
+
 float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, float natural,
                        float fontSize, TextMetrics& metrics) {
     auto& box = text->box;
@@ -137,47 +166,15 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 TextMetrics& metrics, std::vector<FlexItem>& items) {
     for (auto* child : getLayoutChildren(node)) {
         if (child->isTextNode()) {
-            std::string_view text = child->textContent();
-            bool allWhitespace = true;
-            for (char c : text) {
-                if (!std::isspace(static_cast<unsigned char>(c))) { allWhitespace = false; break; }
-            }
-            if (allWhitespace) continue;
-
-            const std::string& fontFamily = styleVal(node, Prop::FontFamily);
-            const std::string& fontWeight = styleVal(node, Prop::FontWeight);
-            FontFeatureScope features(metrics, fontFeaturesOf(node));
-            std::string shaped = applyTextTransform(collapsedFlexLineText(text, styleVal(node, Prop::WhiteSpace)),
-                                                    styleVal(node, Prop::TextTransform));
-            float textW = metrics.measureWidth(shaped, fontFamily, fontSize, fontWeight);
-            float textH = metrics.lineHeight(fontFamily, fontSize, fontWeight);
-
-            child->box.contentRect.width = textW;
-            child->box.contentRect.height = textH;
+            float widestWord = 0.0f;
+            if (!measureTextItem(node, child, fontSize, metrics, isRow ? &widestWord : nullptr)) continue;
 
             FlexItem item;
             item.node = child;
             item.flexGrow = 0;
             item.flexShrink = 1;
-            item.flexBasis = isRow ? textW : textH;
-            item.minMain = 0;
-            if (isRow) {
-                std::string word;
-                float widestWord = 0.0f;
-                for (size_t ci = 0; ci <= shaped.size(); ci++) {
-                    char c = (ci < shaped.size()) ? shaped[ci] : ' ';
-                    if (std::isspace(static_cast<unsigned char>(c))) {
-                        if (!word.empty()) {
-                            widestWord = std::max(widestWord,
-                                metrics.measureWidth(word, fontFamily, fontSize, fontWeight));
-                            word.clear();
-                        }
-                    } else {
-                        word += c;
-                    }
-                }
-                item.minMain = widestWord;
-            }
+            item.flexBasis = isRow ? child->box.contentRect.width : child->box.contentRect.height;
+            item.minMain = widestWord;
             item.maxMain = -1;
             item.order = 0;
             items.push_back(item);
