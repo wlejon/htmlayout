@@ -79,6 +79,38 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     size_t numCols = ts.numCols;
 
     if (numCols == 0) {
+        // Clear any stale prior-pass boxes on empty/hidden table structure nodes
+        // so incremental re-layout matches a fresh layout when all cells vanish.
+        for (auto& rg : rowGroups) {
+            if (rg.node) {
+                rg.node->box = LayoutBox{};
+                rg.node->lastLayoutPass = currentLayoutPass();
+            }
+        }
+        for (auto& r : rows) {
+            if (r.rowNode) {
+                r.rowNode->box = LayoutBox{};
+                r.rowNode->lastLayoutPass = currentLayoutPass();
+            }
+        }
+        for (auto& ci : colInfos) {
+            if (ci.colNode) {
+                ci.colNode->box = LayoutBox{};
+                ci.colNode->lastLayoutPass = currentLayoutPass();
+            }
+        }
+        for (auto* cg : colGroups) {
+            if (cg) {
+                cg->box = LayoutBox{};
+                cg->lastLayoutPass = currentLayoutPass();
+            }
+        }
+        for (auto* cap : captions) {
+            if (cap) {
+                clearHiddenBox(cap);
+                cap->lastLayoutPass = currentLayoutPass();
+            }
+        }
         node->box.contentRect.width = tableContentWidth;
         // Respect explicit height even for empty tables
         float specH = resolveLength(styleVal(node, Prop::Height), 0, fontSize);
@@ -274,6 +306,13 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                           getCellBorderR(ci.node, ts.fontSize);
             layoutW = cw + (fullB - (hL + hR));
         }
+        // A table stretches cell heights to row height, overwrites cell borders
+        // in collapse mode, and shifts child Y offsets for vertical-align. Force
+        // the cell itself to re-run layoutNode() whenever the table re-lays out
+        // so cached stretched/shifted geometry never ratchets row height or
+        // double-shifts vertical-align children (clean descendant subtrees still
+        // reuse inside layoutNode()).
+        ci.node->box.dirty = true;
         layoutNode(ci.node, layoutW, metrics);
 
         // Per CSS, percentage padding/margin on a table cell resolves against
@@ -406,6 +445,7 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         rg.node->box.contentRect.y = top;
         rg.node->box.contentRect.width = groupInsetW;
         rg.node->box.contentRect.height = std::max(0.0f, bottom - top);
+        rg.node->lastLayoutPass = currentLayoutPass();
     }
 
     // Now set each row's box. Rows that live inside a row group are positioned
@@ -428,6 +468,7 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         rn->box.contentRect.y = ry;
         rn->box.contentRect.width = groupInsetW;
         rn->box.contentRect.height = rowHeights[r];
+        rn->lastLayoutPass = currentLayoutPass();
     }
 
     // Compute column X positions. In collapse mode shift the first column
@@ -477,6 +518,7 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 ci.colNode->box.contentRect.y = bodyTop;
                 ci.colNode->box.contentRect.width = colWidths[colIdx];
                 ci.colNode->box.contentRect.height = bodyH;
+                ci.colNode->lastLayoutPass = currentLayoutPass();
             }
             if (ci.colGroupNode) {
                 if (groupSpans.empty() || groupSpans.back().node != ci.colGroupNode) {
@@ -486,6 +528,20 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 }
             }
             colIdx++;
+        }
+        // Reset any excess <col> elements beyond the active column count (e.g.
+        // after cells are removed or hidden incrementally) so no stale box lingers.
+        for (size_t i = colIdx; i < colInfos.size(); i++) {
+            LayoutNode* cn = colInfos[i].colNode;
+            if (!cn) continue;
+            bool usedEarlier = false;
+            for (size_t j = 0; j < colIdx; j++) {
+                if (colInfos[j].colNode == cn) { usedEarlier = true; break; }
+            }
+            if (!usedEarlier) {
+                cn->box = LayoutBox{};
+                cn->lastLayoutPass = currentLayoutPass();
+            }
         }
         for (auto& gs : groupSpans) {
             if (!gs.node) continue;
@@ -501,11 +557,12 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             gs.node->box.contentRect.y = bodyTop;
             gs.node->box.contentRect.width = gw;
             gs.node->box.contentRect.height = bodyH;
+            gs.node->lastLayoutPass = currentLayoutPass();
         }
         // Now make each col's x relative to its parent colgroup (it lives
         // inside the colgroup, not the table directly). Deduplicate <col span="N">
         // entries sharing the same colNode so we only subtract once.
-        for (size_t i = 0; i < colInfos.size(); i++) {
+        for (size_t i = 0; i < colIdx; i++) {
             auto& ci = colInfos[i];
             if (!ci.colNode || !ci.colGroupNode) continue;
             if (i > 0 && colInfos[i - 1].colNode == ci.colNode) continue;
@@ -517,7 +574,10 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         for (auto* cg : colGroups) {
             bool found = false;
             for (auto& gs : groupSpans) if (gs.node == cg) { found = true; break; }
-            if (!found) cg->box = LayoutBox{};
+            if (!found) {
+                cg->box = LayoutBox{};
+                cg->lastLayoutPass = currentLayoutPass();
+            }
         }
     }
 
@@ -584,6 +644,7 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             if (shiftY > 0.0f) shiftContentY(cell, shiftY);
         }
         cell->box.contentRect.height = cellContentH;
+        cell->lastLayoutPass = currentLayoutPass();
     }
 
     // Layout bottom captions

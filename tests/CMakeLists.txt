@@ -43,6 +43,10 @@ target_link_libraries(htmlayout_test PRIVATE htmlayout gumbo)
 # failure, so a single ctest entry is the whole surface.
 add_test(NAME htmlayout_test COMMAND htmlayout_test)
 
+add_executable(htmlayout_incremental_oracle_test test_incremental_oracle.cpp)
+target_link_libraries(htmlayout_incremental_oracle_test PRIVATE htmlayout)
+add_test(NAME htmlayout_incremental_oracle_test COMMAND htmlayout_incremental_oracle_test)
+
 add_library(htmlayout_c_headers_check STATIC test_c_headers.c)
 target_link_libraries(htmlayout_c_headers_check PRIVATE htmlayout::c)
 set_target_properties(htmlayout_c_headers_check PROPERTIES

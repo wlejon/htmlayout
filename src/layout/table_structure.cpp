@@ -257,7 +257,10 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                     }
                 }
                 if (added) groupNodes.push_back(child);
-                else { child->box = LayoutBox{}; } // empty row group
+                else {
+                    child->box = LayoutBox{};
+                    child->lastLayoutPass = currentLayoutPass();
+                } // empty row group
             } else if (d == "table-column-group") {
                 ts.colGroups.push_back(child);
                 // colgroup width applies to each contained col without an
@@ -292,6 +295,9 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                         if (!colSpanAttr.empty()) span = std::clamp(std::atoi(colSpanAttr.c_str()), 1, kMaxColSpan);
                         for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
                             colInfos.push_back(ci);
+                    } else {
+                        gc->box = LayoutBox{};
+                        gc->lastLayoutPass = currentLayoutPass();
                     }
                 }
                 if (!hasColChildren) {
