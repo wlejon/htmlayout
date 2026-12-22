@@ -370,6 +370,8 @@ public:
         }
         return false;
     }
+    // Can a focus flip reach a sibling via + or ~ (e.g. `.btn:focus + .sib`)?
+    bool focusAffectsSiblings() const { return focusSiblings_; }
     // Does any rule use :focus-within? Then focus moving re-matches the
     // ancestors of the elements it left and reached.
     bool usesFocusWithin() const { return usesFocusWithin_; }
@@ -607,6 +609,7 @@ private:
                 if (!usesStructuralQualifiers_ && i >= 2 && sibling) usesStructuralQualifiers_ = true;
                 if (focusHere) {
                     addKey(entry.compound, focusSrcIds_, focusSrcClasses_, focusSrcTags_, focusSrcUniversal_);
+                    if (sibling) focusSiblings_ = true;
                     SubjectNames req;
                     for (auto& s : subj.simples) {
                         if (s.type == SimpleSelectorType::Id) req.id = s.value;
@@ -866,6 +869,7 @@ private:
     // The keys of the qualifier compounds naming a focus pseudo-class.
     KeySet focusSrcIds_, focusSrcClasses_, focusSrcTags_;  // tags lowercased
     bool focusSrcUniversal_ = false;         // such a compound requires no name
+    bool focusSiblings_ = false;             // a :focus reaches its subject through + or ~
     // What each such rule's subject requires by name (focusCanAffect).
     struct SubjectNames {
         std::string id, tag;                 // tag lowercased; empty: any

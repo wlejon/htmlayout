@@ -701,6 +701,7 @@ void Cascade::clear() {
     focusSrcClasses_.clear();
     focusSrcTags_.clear();
     focusSrcUniversal_ = false;
+    focusSiblings_ = false;
     focusSubjects_.clear();
     ancestorClasses_.clear();
     siblingClasses_.clear();
