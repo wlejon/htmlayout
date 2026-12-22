@@ -1,14 +1,15 @@
 // Formal Incremental-vs-Full Layout Equivalence Oracle for htmlayout:
 // Verifies that incremental re-layout (markDirty(mutatedNode) + layoutTree)
 // produces bit-exact identical LayoutBox geometry (contentRect, margin,
-// padding, border, naturalWidth, naturalHeight) on every node compared to a
-// fresh from-scratch layout of the structurally identical mutated tree across
-// deterministic single-step and multi-step mutation sequences spanning Block,
-// Inline/Text, Flexbox, CSS Grid, Table, Box-Sizing, Display, and Structural
-// DOM mutations.
+// padding, border, naturalWidth, naturalHeight, hitBounds, scrollBounds) on
+// every node compared to a fresh from-scratch layout of the structurally
+// identical mutated tree across deterministic single-step, multi-step,
+// targeted edge regressions, and seeded randomized multi-step DOM/CSS chains
+// spanning Block, Inline/Wrapping/Line-Clamp, Floats/Clear, Flexbox/Wrap/Order,
+// CSS Grid (including minmax & spanning), Table, Abspos/Fixed Containing-Block
+// Shifts, Multicol, Box-Sizing, Display, and Structural DOM mutations.
 
-#include "layout/box.h"
-#include "layout/formatting_context.h"
+#include "incremental_oracle_fixtures.h"
 
 #include <cmath>
 #include <cstdint>
@@ -17,117 +18,17 @@
 #include <iostream>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 using namespace htmlayout::css;
 using namespace htmlayout::layout;
+using namespace htmlayout_oracle;
 
 namespace {
 
-struct OracleNode : public LayoutNode {
-    std::string id;
-    std::string tag = "div";
-    bool isText = false;
-    std::string text;
-    OracleNode* parentNode = nullptr;
-    std::vector<std::unique_ptr<OracleNode>> ownedChildren;
-    std::vector<LayoutNode*> childPtrs;
-    ComputedStyle style;
-
-    std::string_view tagName() const override { return tag; }
-    bool isTextNode() const override { return isText; }
-    std::string_view textContent() const override { return text; }
-    LayoutNode* parent() const override { return parentNode; }
-    std::span<LayoutNode* const> children() const override { return childPtrs; }
-    const ComputedStyle& computedStyle() const override { return style; }
-
-    OracleNode* addChild(std::unique_ptr<OracleNode> c) {
-        c->parentNode = this;
-        OracleNode* raw = c.get();
-        ownedChildren.push_back(std::move(c));
-        childPtrs.push_back(raw);
-        return raw;
-    }
-
-    bool removeChildAt(size_t idx) {
-        if (idx >= ownedChildren.size()) return false;
-        ownedChildren.erase(ownedChildren.begin() + static_cast<ptrdiff_t>(idx));
-        childPtrs.erase(childPtrs.begin() + static_cast<ptrdiff_t>(idx));
-        return true;
-    }
-
-    std::unique_ptr<OracleNode> cloneFresh() const {
-        auto c = std::make_unique<OracleNode>();
-        c->id = id;
-        c->tag = tag;
-        c->isText = isText;
-        c->text = text;
-        c->style = style;
-        // Leave `c->box` fresh (dirty = true, zeroed rects) for from-scratch layout.
-        for (const auto& ch : ownedChildren) {
-            c->addChild(ch->cloneFresh());
-        }
-        return c;
-    }
-};
-
-struct DeterministicMetrics : public TextMetrics {
-    float measureWidth(std::string_view text, std::string_view, float fontSize,
-                       std::string_view) override {
-        return static_cast<float>(text.size()) * fontSize * 0.55f;
-    }
-    float lineHeight(std::string_view, float fontSize, std::string_view) override {
-        return fontSize * 1.25f;
-    }
-};
-
-std::unique_ptr<OracleNode> makeElem(std::string id, std::string tag, std::string display) {
-    auto n = std::make_unique<OracleNode>();
-    n->id = std::move(id);
-    n->tag = std::move(tag);
-    n->style["display"] = std::move(display);
-    n->style["position"] = "static";
-    n->style["width"] = "auto";
-    n->style["height"] = "auto";
-    n->style["min-width"] = "0";
-    n->style["min-height"] = "0";
-    n->style["max-width"] = "none";
-    n->style["max-height"] = "none";
-    n->style["margin-top"] = "0";
-    n->style["margin-right"] = "0";
-    n->style["margin-bottom"] = "0";
-    n->style["margin-left"] = "0";
-    n->style["padding-top"] = "0";
-    n->style["padding-right"] = "0";
-    n->style["padding-bottom"] = "0";
-    n->style["padding-left"] = "0";
-    n->style["border-top-width"] = "0";
-    n->style["border-right-width"] = "0";
-    n->style["border-bottom-width"] = "0";
-    n->style["border-left-width"] = "0";
-    n->style["border-top-style"] = "none";
-    n->style["border-right-style"] = "none";
-    n->style["border-bottom-style"] = "none";
-    n->style["border-left-style"] = "none";
-    n->style["box-sizing"] = "content-box";
-    n->style["font-size"] = "16px";
-    n->style["overflow"] = "visible";
-    return n;
-}
-
-std::unique_ptr<OracleNode> makeTextNode(std::string id, std::string text) {
-    auto n = std::make_unique<OracleNode>();
-    n->id = std::move(id);
-    n->isText = true;
-    n->text = std::move(text);
-    n->style["font-size"] = "16px";
-    return n;
-}
-
 bool floatExactEq(float a, float b) {
     if (!std::isfinite(a) || !std::isfinite(b)) return false;
-    return a == b; // exact finite IEEE-754 numeric equality
+    return a == b;
 }
 
 bool compareTreesExact(const OracleNode& inc, const OracleNode& fresh, std::string& diffOut) {
@@ -172,7 +73,19 @@ bool compareTreesExact(const OracleNode& inc, const OracleNode& fresh, std::stri
         !chk("scrollBounds.x", a.scrollBounds.x, b.scrollBounds.x) ||
         !chk("scrollBounds.y", a.scrollBounds.y, b.scrollBounds.y) ||
         !chk("scrollBounds.w", a.scrollBounds.width, b.scrollBounds.width) ||
-        !chk("scrollBounds.h", a.scrollBounds.height, b.scrollBounds.height)) {
+        !chk("scrollBounds.h", a.scrollBounds.height, b.scrollBounds.height) ||
+        !chk("flowHeight", a.flowHeight, b.flowHeight) ||
+        !chk("baselineOffset", a.baselineOffset, b.baselineOffset) ||
+        !chk("firstBaselineOffset", a.firstBaselineOffset, b.firstBaselineOffset)) {
+        return false;
+    }
+    if (a.clampHidden != b.clampHidden || a.textTruncated != b.textTruncated ||
+        a.textRuns.size() != b.textRuns.size() || a.lineBoxes.size() != b.lineBoxes.size()) {
+        diffOut = "node '" + inc.id + "' text/clamp metadata mismatch (clampHidden=" +
+                  std::to_string(a.clampHidden) + "/" + std::to_string(b.clampHidden) +
+                  ", textTruncated=" + std::to_string(a.textTruncated) + "/" + std::to_string(b.textTruncated) +
+                  ", runs=" + std::to_string(a.textRuns.size()) + "/" + std::to_string(b.textRuns.size()) +
+                  ", lines=" + std::to_string(a.lineBoxes.size()) + "/" + std::to_string(b.lineBoxes.size()) + ")";
         return false;
     }
     for (size_t i = 0; i < inc.ownedChildren.size(); ++i) {
@@ -186,187 +99,6 @@ bool compareTreesExact(const OracleNode& inc, const OracleNode& fresh, std::stri
 void collectNodes(OracleNode* n, std::vector<OracleNode*>& out) {
     out.push_back(n);
     for (auto& ch : n->ownedChildren) collectNodes(ch.get(), out);
-}
-
-// -----------------------------------------------------------------------------
-// Rich fixture trees covering every layout mode in htmlayout
-// -----------------------------------------------------------------------------
-
-std::unique_ptr<OracleNode> buildBlockInlineTree() {
-    auto root = makeElem("root", "div", "block");
-    root->style["width"] = "600px";
-    root->style["padding-left"] = "10px";
-    root->style["padding-top"] = "8px";
-
-    auto b1 = makeElem("b1", "div", "block");
-    b1->style["margin-bottom"] = "20px";
-    b1->style["padding-top"] = "4px";
-    auto b1a = makeElem("b1a", "div", "block");
-    b1a->style["width"] = "200px";
-    b1a->style["height"] = "30px";
-    b1a->addChild(makeTextNode("t1", "alpha beta gamma"));
-    b1->addChild(std::move(b1a));
-
-    auto b2 = makeElem("b2", "div", "block");
-    b2->style["margin-top"] = "12px";
-    b2->style["padding-left"] = "6px";
-    auto span = makeElem("sp1", "span", "inline");
-    span->addChild(makeTextNode("t2", "inline text wrapping check"));
-    b2->addChild(std::move(span));
-
-    auto b3 = makeElem("b3", "div", "block");
-    b3->style["width"] = "50%";
-    b3->style["height"] = "40px";
-    b3->style["border-left-width"] = "3px";
-    b3->style["border-left-style"] = "solid";
-
-    root->addChild(std::move(b1));
-    root->addChild(std::move(b2));
-    root->addChild(std::move(b3));
-    return root;
-}
-
-std::unique_ptr<OracleNode> buildFlexTree() {
-    auto root = makeElem("flex_root", "div", "flex");
-    root->style["width"] = "640px";
-    root->style["flex-direction"] = "row";
-    root->style["gap"] = "12px";
-    root->style["align-items"] = "stretch";
-
-    auto f1 = makeElem("f1", "div", "block");
-    f1->style["flex-grow"] = "1";
-    f1->style["flex-shrink"] = "1";
-    f1->style["flex-basis"] = "100px";
-    f1->style["height"] = "50px";
-    f1->addChild(makeTextNode("ft1", "item one"));
-
-    auto f2 = makeElem("f2", "div", "flex");
-    f2->style["flex-grow"] = "2";
-    f2->style["flex-direction"] = "column";
-    f2->style["gap"] = "6px";
-    auto f2a = makeElem("f2a", "div", "block");
-    f2a->style["height"] = "25px";
-    auto f2b = makeElem("f2b", "div", "block");
-    f2b->style["height"] = "35px";
-    f2b->addChild(makeTextNode("ft2", "nested flex child"));
-    f2->addChild(std::move(f2a));
-    f2->addChild(std::move(f2b));
-
-    auto f3 = makeElem("f3", "div", "block");
-    f3->style["width"] = "120px";
-    f3->style["padding-right"] = "8px";
-    f3->style["box-sizing"] = "border-box";
-
-    root->addChild(std::move(f1));
-    root->addChild(std::move(f2));
-    root->addChild(std::move(f3));
-    return root;
-}
-
-std::unique_ptr<OracleNode> buildGridTree() {
-    auto root = makeElem("grid_root", "div", "grid");
-    root->style["width"] = "600px";
-    root->style["grid-template-columns"] = "120px 1fr 2fr";
-    root->style["gap"] = "10px";
-
-    for (int i = 0; i < 6; ++i) {
-        auto cell = makeElem("g" + std::to_string(i), "div", "block");
-        cell->style["padding-top"] = "4px";
-        cell->style["padding-bottom"] = "4px";
-        if (i == 0) cell->style["height"] = "44px";
-        cell->addChild(makeTextNode("gt" + std::to_string(i), "grid cell " + std::to_string(i)));
-        root->addChild(std::move(cell));
-    }
-    return root;
-}
-
-std::unique_ptr<OracleNode> buildTableTree() {
-    auto root = makeElem("tbl_root", "div", "block");
-    root->style["width"] = "700px";
-    auto table = makeElem("tbl", "table", "table");
-    auto cap = makeElem("cap", "caption", "table-caption");
-    cap->addChild(makeTextNode("cap_txt", "Table Title"));
-    table->addChild(std::move(cap));
-
-    auto cg = makeElem("cg", "colgroup", "table-column-group");
-    for (int c = 0; c < 3; ++c) {
-        auto col = makeElem("col" + std::to_string(c), "col", "table-column");
-        if (c == 0) col->style["width"] = "90px";
-        cg->addChild(std::move(col));
-    }
-    table->addChild(std::move(cg));
-
-    auto tbody = makeElem("tbody", "tbody", "table-row-group");
-    for (int r = 0; r < 2; ++r) {
-        auto tr = makeElem("tr" + std::to_string(r), "tr", "table-row");
-        for (int c = 0; c < 3; ++c) {
-            auto td = makeElem("td" + std::to_string(r) + "_" + std::to_string(c), "td", "table-cell");
-            td->style["padding-left"] = "6px";
-            td->style["padding-right"] = "6px";
-            if (r == 0 && c == 0) {
-                td->style["vertical-align"] = "middle";
-                auto inner = makeElem("td00_box", "div", "block");
-                inner->style["height"] = "20px";
-                inner->addChild(makeTextNode("tt0_0", "mid"));
-                td->addChild(std::move(inner));
-            } else if (r == 0 && c == 1) {
-                td->style["height"] = "100px"; // tall sibling forcing row stretch on td0_0 and td0_2!
-                td->addChild(makeTextNode("tt0_1", "wide tall header"));
-            } else if (r == 0 && c == 2) {
-                td->style["vertical-align"] = "bottom";
-                auto inner = makeElem("td02_box", "div", "block");
-                inner->style["height"] = "18px";
-                inner->addChild(makeTextNode("tt0_2", "bot"));
-                td->addChild(std::move(inner));
-            } else {
-                td->addChild(makeTextNode("tt" + std::to_string(r) + "_" + std::to_string(c), "v"));
-            }
-            tr->addChild(std::move(td));
-        }
-        tbody->addChild(std::move(tr));
-    }
-    table->addChild(std::move(tbody));
-    root->addChild(std::move(table));
-    return root;
-}
-
-std::unique_ptr<OracleNode> buildMixedAbsTree() {
-    auto root = makeElem("mix_root", "div", "block");
-    root->style["width"] = "500px";
-    root->style["position"] = "relative";
-    root->style["padding-top"] = "10px";
-
-    auto hdr = makeElem("hdr", "div", "flex");
-    hdr->style["gap"] = "8px";
-    auto h1 = makeElem("h1", "div", "block");
-    h1->style["width"] = "80px";
-    h1->style["height"] = "24px";
-    auto h2 = makeElem("h2", "div", "block");
-    h2->style["flex-grow"] = "1";
-    h2->addChild(makeTextNode("ht", "title bar"));
-    hdr->addChild(std::move(h1));
-    hdr->addChild(std::move(h2));
-
-    auto badge = makeElem("abs_badge", "div", "block");
-    badge->style["position"] = "absolute";
-    badge->style["top"] = "12px";
-    badge->style["right"] = "16px";
-    badge->style["width"] = "64px";
-    badge->style["height"] = "20px";
-
-    auto body = makeElem("body", "div", "grid");
-    body->style["grid-template-columns"] = "1fr 1fr";
-    auto c0 = makeElem("c0", "div", "block");
-    c0->style["height"] = "40px";
-    auto c1 = makeElem("c1", "div", "block");
-    c1->addChild(makeTextNode("ct1", "body copy text"));
-    body->addChild(std::move(c0));
-    body->addChild(std::move(c1));
-
-    root->addChild(std::move(hdr));
-    root->addChild(std::move(badge));
-    root->addChild(std::move(body));
-    return root;
 }
 
 struct StyleMutation {
@@ -390,8 +122,27 @@ constexpr StyleMutation kStyleMutations[] = {
     {"display=none", "display", "none"},
     {"display=block", "display", "block"},
     {"flex-grow=3", "flex-grow", "3"},
+    {"order=3", "order", "3"},
     {"font-size=22px", "font-size", "22px"},
 };
+
+struct XorShift64 {
+    uint64_t s;
+    uint64_t next() {
+        uint64_t x = s;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        s = x;
+        return x;
+    }
+    size_t idx(size_t n) { return static_cast<size_t>(next() % n); }
+};
+
+bool isTableInternal(const OracleNode* n) {
+    return n->tag == "table" || n->tag == "tbody" || n->tag == "tr" || n->tag == "td" ||
+           n->tag == "colgroup" || n->tag == "col" || n->tag == "caption";
+}
 
 } // namespace
 
@@ -408,7 +159,9 @@ int main() {
         std::string diff;
         ++totalChecks;
         if (!compareTreesExact(root, *fresh, diff)) {
-            std::cerr << "FAIL [" << scenario << "]: " << diff << "\n";
+            if (failures < 30) {
+                std::cerr << "FAIL [" << scenario << "]: " << diff << "\n";
+            }
             ++failures;
         }
     };
@@ -420,7 +173,13 @@ int main() {
     const Fixture fixtures[] = {
         {"block_inline", buildBlockInlineTree},
         {"flex", buildFlexTree},
+        {"flex_wrap_order", buildFlexWrapOrderTree},
         {"grid", buildGridTree},
+        {"grid_advanced", buildGridAdvancedTree},
+        {"float_clear", buildFloatClearTree},
+        {"inline_clamp", buildInlineClampTree},
+        {"abs_containing", buildAbsContainingBlockTree},
+        {"multicol", buildMulticolTree},
         {"table", buildTableTree},
         {"mixed_abs", buildMixedAbsTree},
     };
@@ -434,7 +193,6 @@ int main() {
 
         for (size_t ni = 0; ni < nodeCount; ++ni) {
             if (baseNodes[ni]->isText) {
-                // Text mutations (shorten, lengthen to trigger wrapping, empty)
                 const char* texts[] = {"x", "a much longer string that forces line wrapping across containers", ""};
                 for (const char* txt : texts) {
                     auto tree = fx.build();
@@ -450,11 +208,7 @@ int main() {
                 continue;
             }
             for (const auto& mut : kStyleMutations) {
-                // Skip display mutations on table structural internals (tbody/tr/td keep valid table structure
-                // or test display=none safely).
-                if (std::strcmp(mut.prop, "display") == 0 &&
-                    (baseNodes[ni]->tag == "table" || baseNodes[ni]->tag == "tbody" ||
-                     baseNodes[ni]->tag == "tr" || baseNodes[ni]->tag == "td")) {
+                if (std::strcmp(mut.prop, "display") == 0 && isTableInternal(baseNodes[ni])) {
                     continue;
                 }
                 auto tree = fx.build();
@@ -473,20 +227,18 @@ int main() {
         }
     }
 
-    // 2. Multi-step chained mutations + structural child insert/remove + viewport resize!
+    // 2. Multi-step chained mutations + structural child insert/remove + viewport resize.
     for (const auto& fx : fixtures) {
         auto tree = fx.build();
         layoutTree(tree.get(), vp, metrics);
         std::vector<OracleNode*> nodes;
         collectNodes(tree.get(), nodes);
 
-        // Step A: mutate leaf style
         OracleNode* leaf = nodes.back()->isText && nodes.back()->parentNode ? nodes.back()->parentNode : nodes.back();
         leaf->style["padding-left"] = "20px";
         markDirty(leaf);
         verifyIncrementalMatchesFresh((std::string(fx.name) + "/chain_step1_pad").c_str(), *tree, vp);
 
-        // Step B: append a brand-new child under root (or tbody/tr for table)
         OracleNode* container = tree.get();
         auto extra = makeElem("dyn_child", "div", "block");
         extra->style["width"] = "110px";
@@ -496,25 +248,21 @@ int main() {
         markDirty(container);
         verifyIncrementalMatchesFresh((std::string(fx.name) + "/chain_step2_append").c_str(), *tree, vp);
 
-        // Step C: resize viewport (no markDirty needed — root caches viewport size)
         Viewport vpSmall{420.0f, 360.0f};
         verifyIncrementalMatchesFresh((std::string(fx.name) + "/chain_step3_vp_resize").c_str(), *tree, vpSmall);
 
-        // Step D: remove the inserted child
         container->removeChildAt(container->ownedChildren.size() - 1);
         markDirty(container);
         verifyIncrementalMatchesFresh((std::string(fx.name) + "/chain_step4_remove").c_str(), *tree, vpSmall);
 
-        // Step E: restore viewport & mutate container width
         tree->style["width"] = "520px";
         markDirty(tree.get());
         verifyIncrementalMatchesFresh((std::string(fx.name) + "/chain_step5_restore").c_str(), *tree, vp);
     }
 
-    // 2B. Table-specific incremental edge regressions (vertical-align double-shift,
-    //     row-height ratchet when tall sibling shrinks, excess <col> when columns shrink,
-    //     and numCols == 0 when all cells become display:none).
+    // 2B. Targeted incremental regressions: table, floats, flex-wrap, grid, abspos, inline-clamp, multicol.
     {
+        // Table regressions
         auto tree = buildTableTree();
         layoutTree(tree.get(), vp, metrics);
         std::vector<OracleNode*> nodes;
@@ -524,18 +272,15 @@ int main() {
             return nullptr;
         };
 
-        // (a) Repeat incremental update on td0_1 (still tall -> must NOT double-shift td0_0 / td0_2!)
         OracleNode* td01 = byId("td0_1");
         td01->style["padding-left"] = "14px";
         markDirty(td01);
         verifyIncrementalMatchesFresh("table_regress/valign_no_double_shift", *tree, vp);
 
-        // (b) Shrink tall sibling td0_1 from 100px -> 20px -> row MUST shrink back (no ratchet!)
         td01->style["height"] = "20px";
         markDirty(td01);
         verifyIncrementalMatchesFresh("table_regress/row_shrink_no_ratchet", *tree, vp);
 
-        // (c) Hide 3rd column cells so numCols drops 3 -> 2 -> excess <col2> MUST clear stale box!
         OracleNode* td02 = byId("td0_2");
         OracleNode* td12 = byId("td1_2");
         td02->style["display"] = "none";
@@ -544,7 +289,6 @@ int main() {
         markDirty(td12);
         verifyIncrementalMatchesFresh("table_regress/excess_col_cleared", *tree, vp);
 
-        // (d) Hide ALL remaining cells so numCols == 0 -> tbody/tr/col/colgroup/caption MUST clear stale boxes!
         for (const char* cid : {"td0_0", "td0_1", "td1_0", "td1_1"}) {
             OracleNode* c = byId(cid);
             c->style["display"] = "none";
@@ -552,8 +296,6 @@ int main() {
         }
         verifyIncrementalMatchesFresh("table_regress/all_cells_hidden_numCols0", *tree, vp);
 
-        // (e) Two-<colgroup> table shrinking from 2 columns -> 1 column: excess <col> in unused
-        //     second <colgroup> MUST stay at (0, 0), not (-old_cg2_x, -old_cg2_y)!
         auto cg2Root = makeElem("cg2_root", "div", "block");
         cg2Root->style["width"] = "400px";
         auto t2 = makeElem("t2", "table", "table");
@@ -584,6 +326,262 @@ int main() {
         d1Ptr->style["display"] = "none";
         markDirty(d1Ptr);
         verifyIncrementalMatchesFresh("table_regress/two_colgroup_shrink", *cg2Root, vp);
+    }
+
+    // Float/Clear targeted multi-step transitions
+    {
+        auto tree = buildFloatClearTree();
+        layoutTree(tree.get(), vp, metrics);
+        std::vector<OracleNode*> nodes;
+        collectNodes(tree.get(), nodes);
+        auto byId = [&](const char* id) -> OracleNode* {
+            for (OracleNode* n : nodes) if (n->id == id) return n;
+            return nullptr;
+        };
+        byId("fl_left1")->style["float"] = "right";
+        markDirty(byId("fl_left1"));
+        verifyIncrementalMatchesFresh("float_regress/flip_left_to_right", *tree, vp);
+
+        byId("fl_left1")->style["float"] = "none";
+        byId("fl_clear_l")->style["clear"] = "right";
+        markDirty(byId("fl_left1"));
+        markDirty(byId("fl_clear_l"));
+        verifyIncrementalMatchesFresh("float_regress/unfloat_and_clear_right", *tree, vp);
+
+        byId("fl_right1")->style["height"] = "180px";
+        markDirty(byId("fl_right1"));
+        verifyIncrementalMatchesFresh("float_regress/grow_right_float", *tree, vp);
+
+        byId("fl_right1")->style["display"] = "none";
+        markDirty(byId("fl_right1"));
+        verifyIncrementalMatchesFresh("float_regress/hide_right_float", *tree, vp);
+    }
+
+    // Abspos containing-block height & position transitions
+    {
+        auto tree = buildAbsContainingBlockTree();
+        layoutTree(tree.get(), vp, metrics);
+        std::vector<OracleNode*> nodes;
+        collectNodes(tree.get(), nodes);
+        auto byId = [&](const char* id) -> OracleNode* {
+            for (OracleNode* n : nodes) if (n->id == id) return n;
+            return nullptr;
+        };
+        byId("abs_flow1")->style["height"] = "190px";
+        markDirty(byId("abs_flow1"));
+        verifyIncrementalMatchesFresh("abs_regress/inflow_grows_shifts_bottom_abs", *tree, vp);
+
+        byId("abs_flow1")->style["height"] = "25px";
+        markDirty(byId("abs_flow1"));
+        verifyIncrementalMatchesFresh("abs_regress/inflow_shrinks_restores_bottom_abs", *tree, vp);
+
+        tree->style["position"] = "static";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("abs_regress/cb_relative_to_static", *tree, vp);
+
+        tree->style["position"] = "relative";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("abs_regress/cb_static_to_relative", *tree, vp);
+
+        verifyIncrementalMatchesFresh("abs_regress/fixed_viewport_resize", *tree, Viewport{512.0f, 384.0f});
+    }
+
+    // Flex-wrap direction/justify/line-break transitions
+    {
+        auto tree = buildFlexWrapOrderTree();
+        layoutTree(tree.get(), vp, metrics);
+        tree->style["flex-direction"] = "row-reverse";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("flex_regress/row_reverse", *tree, vp);
+
+        tree->style["flex-wrap"] = "wrap-reverse";
+        tree->style["justify-content"] = "center";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("flex_regress/wrap_reverse_center", *tree, vp);
+
+        tree->style["width"] = "260px";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("flex_regress/narrow_reflow_more_lines", *tree, vp);
+
+        tree->style["width"] = "740px";
+        markDirty(tree.get());
+        verifyIncrementalMatchesFresh("flex_regress/widen_collapse_to_one_line", *tree, vp);
+    }
+
+    // Targeted regressions for the 3 bugs discovered by the expanded oracle:
+    // (a) Grid stretched auto-width item with float:left (reuse & shrink consistency)
+    // (b) Text node / padded element inside newly display:none ancestor (boxIsCleared)
+    // (c) Translation-invariant hitBounds width on shifted flex items
+    {
+        // (a) Grid stretched item with float:left + sibling height change
+        auto gtree = buildGridTree();
+        layoutTree(gtree.get(), vp, metrics);
+        std::vector<OracleNode*> gnodes;
+        collectNodes(gtree.get(), gnodes);
+        OracleNode* g0 = nullptr;
+        OracleNode* g2 = nullptr;
+        for (OracleNode* n : gnodes) {
+            if (n->id == "g0") g0 = n;
+            if (n->id == "g2") g2 = n;
+        }
+        g2->style["float"] = "left";
+        markDirty(g2);
+        verifyIncrementalMatchesFresh("grid_regress/stretch_float_first_pass", *gtree, vp);
+        g0->style["height"] = "96px";
+        markDirty(g0);
+        verifyIncrementalMatchesFresh("grid_regress/stretch_float_sibling_grows", *gtree, vp);
+        g0->style["height"] = "20px";
+        markDirty(g0);
+        verifyIncrementalMatchesFresh("grid_regress/stretch_float_sibling_shrinks", *gtree, vp);
+
+        // (a2) MAJOR-1 regression: shrinking a previously stretched grid item with a %-height child
+        //      must enter layoutNode with indefinite height (0), not stale ch!
+        auto pctGrid = makeElem("pg_root", "div", "grid");
+        pctGrid->style["width"] = "200px";
+        pctGrid->style["grid-template-columns"] = "100px 100px";
+        auto pg0 = makeElem("pg0", "div", "block");
+        pg0->style["height"] = "100px";
+        OracleNode* pg0Ptr = pg0.get();
+        auto pg1 = makeElem("pg1", "div", "block");
+        auto cFixed = makeElem("pg_fixed", "div", "block");
+        cFixed->style["height"] = "40px";
+        auto cPct = makeElem("pg_pct", "div", "block");
+        cPct->style["height"] = "50%";
+        pg1->addChild(std::move(cFixed));
+        pg1->addChild(std::move(cPct));
+        pctGrid->addChild(std::move(pg0));
+        pctGrid->addChild(std::move(pg1));
+        layoutTree(pctGrid.get(), vp, metrics);
+        pg0Ptr->style["height"] = "40px";
+        markDirty(pg0Ptr);
+        verifyIncrementalMatchesFresh("grid_regress/stretch_shrink_pct_child_indefinite", *pctGrid, vp);
+
+        // (a3) MAJOR-2 regression: shrinking a previously stretched empty padded grid item to ch == 0
+        //      must NOT stay stuck at old stretched height!
+        auto padGrid = makeElem("pdg_root", "div", "grid");
+        padGrid->style["width"] = "200px";
+        padGrid->style["grid-template-columns"] = "100px 100px";
+        auto pdg0 = makeElem("pdg0", "div", "block");
+        pdg0->style["height"] = "80px";
+        OracleNode* pdg0Ptr = pdg0.get();
+        auto pdg1 = makeElem("pdg1", "div", "block");
+        pdg1->style["padding-top"] = "10px";
+        pdg1->style["padding-bottom"] = "10px";
+        padGrid->addChild(std::move(pdg0));
+        padGrid->addChild(std::move(pdg1));
+        layoutTree(padGrid.get(), vp, metrics);
+        pdg0Ptr->style["height"] = "20px";
+        markDirty(pdg0Ptr);
+        verifyIncrementalMatchesFresh("grid_regress/stretch_shrink_empty_padded_ch0", *padGrid, vp);
+
+        // (b) Empty text node + padded child under ancestor toggled to display:none
+        auto mtree = buildMixedAbsTree();
+        layoutTree(mtree.get(), vp, metrics);
+        std::vector<OracleNode*> mnodes;
+        collectNodes(mtree.get(), mnodes);
+        OracleNode* c1 = nullptr;
+        OracleNode* ct1 = nullptr;
+        for (OracleNode* n : mnodes) {
+            if (n->id == "c1") c1 = n;
+            if (n->id == "ct1") ct1 = n;
+        }
+        ct1->text = "";
+        markDirty(c1);
+        verifyIncrementalMatchesFresh("hidden_regress/empty_text_visible", *mtree, vp);
+        c1->style["display"] = "none";
+        markDirty(c1);
+        verifyIncrementalMatchesFresh("hidden_regress/clear_hitbounds_on_hide", *mtree, vp);
+
+        // (c) Flex item with fractional width shifted horizontally keeps bit-exact hitBounds.w
+        auto ftree = makeElem("hb_root", "div", "flex");
+        ftree->style["width"] = "500px";
+        auto a = makeElem("hb_a", "div", "block");
+        a->style["flex-grow"] = "1";
+        a->style["height"] = "30px";
+        auto b = makeElem("hb_b", "div", "block");
+        b->style["flex-grow"] = "2";
+        b->style["height"] = "30px";
+        auto c = makeElem("hb_c", "div", "block");
+        c->style["flex-grow"] = "10";
+        c->style["height"] = "30px";
+        OracleNode* aPtr = a.get();
+        ftree->addChild(std::move(a));
+        ftree->addChild(std::move(b));
+        ftree->addChild(std::move(c));
+        layoutTree(ftree.get(), vp, metrics);
+        aPtr->style["margin-left"] = "73px";
+        markDirty(aPtr);
+        verifyIncrementalMatchesFresh("hitbounds_regress/translation_invariant_width", *ftree, vp);
+    }
+
+    // 2C. Seeded deterministic multi-step randomized fuzzer across all 11 fixtures!
+    {
+        XorShift64 rng{0x5EED2025A5A51234ULL};
+        const size_t numFixtures = sizeof(fixtures) / sizeof(fixtures[0]);
+        const char* widths[] = {"80px", "160px", "260px", "40%", "auto"};
+        const char* heights[] = {"20px", "64px", "120px", "auto"};
+        const char* pads[] = {"0", "8px", "18px"};
+        const char* floats[] = {"none", "left", "right"};
+        const char* clears[] = {"none", "left", "right", "both"};
+        const char* orders[] = {"-2", "0", "1", "3"};
+        const char* texts[] = {"s", "medium text", "very long text string forcing multiple wrapped lines in narrow containers", ""};
+
+        for (size_t trial = 0; trial < 110; ++trial) {
+            const auto& fx = fixtures[trial % numFixtures];
+            auto tree = fx.build();
+            Viewport curVp = vp;
+            layoutTree(tree.get(), curVp, metrics);
+
+            for (int step = 0; step < 5; ++step) {
+                std::vector<OracleNode*> nodes;
+                collectNodes(tree.get(), nodes);
+                OracleNode* target = nodes[rng.idx(nodes.size())];
+                const uint64_t act = rng.next() % 10;
+                if (target->isText) {
+                    target->text = texts[rng.idx(4)];
+                    markDirty(target->parentNode ? target->parentNode : target);
+                } else if (act == 0) {
+                    target->style["width"] = widths[rng.idx(5)];
+                    markDirty(target);
+                } else if (act == 1) {
+                    target->style["height"] = heights[rng.idx(4)];
+                    markDirty(target);
+                } else if (act == 2) {
+                    target->style["padding-left"] = pads[rng.idx(3)];
+                    target->style["margin-top"] = pads[rng.idx(3)];
+                    markDirty(target);
+                } else if (act == 3 && !isTableInternal(target) && target != tree.get()) {
+                    target->style["display"] = (target->style["display"] == "none") ? "block" : "none";
+                    markDirty(target);
+                } else if (act == 4 && !isTableInternal(target) && target != tree.get()) {
+                    target->style["float"] = floats[rng.idx(3)];
+                    markDirty(target);
+                } else if (act == 5 && !isTableInternal(target)) {
+                    target->style["clear"] = clears[rng.idx(4)];
+                    markDirty(target);
+                } else if (act == 6) {
+                    target->style["order"] = orders[rng.idx(4)];
+                    markDirty(target);
+                } else if (act == 7) {
+                    curVp = Viewport{320.0f + static_cast<float>((rng.next() % 6) * 100),
+                                     280.0f + static_cast<float>((rng.next() % 5) * 90)};
+                } else if (act == 8 && !isTableInternal(target)) {
+                    auto extra = makeElem("fz_" + std::to_string(trial) + "_" + std::to_string(step), "div", "block");
+                    extra->style["width"] = widths[rng.idx(5)];
+                    extra->style["height"] = heights[rng.idx(4)];
+                    extra->addChild(makeTextNode("fzt_" + std::to_string(trial) + "_" + std::to_string(step),
+                                                 texts[rng.idx(4)]));
+                    target->addChild(std::move(extra));
+                    markDirty(target);
+                } else {
+                    target->style["font-size"] = (rng.next() & 1) ? "12px" : "24px";
+                    markDirty(target);
+                }
+                const std::string tag = "fuzz/" + std::string(fx.name) + "/t" +
+                                        std::to_string(trial) + "_s" + std::to_string(step);
+                verifyIncrementalMatchesFresh(tag.c_str(), *tree, curVp);
+            }
+        }
     }
 
     // 3. Negative oracle sanity test: mutate a leaf's width WITHOUT calling markDirty() ->

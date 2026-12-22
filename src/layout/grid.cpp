@@ -659,33 +659,37 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         std::string alignSelf = resolveAlign(styleVal(item.node, Prop::AlignSelf), containerAlignItems);
         std::string justifySelfPos = resolveAlign(styleVal(item.node, Prop::JustifySelf), containerJustifyItems);
         if ((h == "auto" || h.empty()) && alignSelf == "stretch") {
-            float ch = areaH -
-                item.node->box.margin.top - item.node->box.margin.bottom -
-                item.node->box.padding.top - item.node->box.padding.bottom -
-                item.node->box.border.top - item.node->box.border.bottom;
-            if (ch > 0) {
-                float naturalH = item.node->gridNaturalContentH;
-                if (std::isnan(naturalH)) naturalH = item.node->box.contentRect.height;
-                bool grew = (ch > naturalH + 0.01f);
-                const bool reused = item.node->lastLayoutPass != currentLayoutPass();
-                item.node->box.contentRect.height = ch;
-                if (grew || reused) {
-                    // Available width includes the margins, as in the first layout:
-                    // layoutNode takes them back off.
-                    float itemWidth = item.node->box.contentRect.width +
-                        item.node->box.padding.left + item.node->box.padding.right +
-                        item.node->box.border.left + item.node->box.border.right +
-                        item.node->box.margin.left + item.node->box.margin.right;
-                    item.node->availableHeight = ch +
-                        item.node->box.padding.top + item.node->box.padding.bottom +
-                        item.node->box.border.top + item.node->box.border.bottom;
-                    if (beginLayoutNode(item.node, itemWidth)) {
-                        item.node->box.contentRect.height = ch;
-                        layoutNode(item.node, itemWidth, metrics);
-                    }
-                    item.node->box.contentRect.height = ch;
-                    if (item.node->box.contentRect.width < 0) item.node->box.contentRect.width = 0;
+            const float padBorderV =
+                item.node->box.padding.top + item.node->box.padding.bottom +
+                item.node->box.border.top + item.node->box.border.bottom;
+            float ch = areaH - item.node->box.margin.top - item.node->box.margin.bottom - padBorderV;
+            float naturalH = item.node->gridNaturalContentH;
+            if (std::isnan(naturalH)) naturalH = item.node->box.contentRect.height;
+            const bool grew = (ch > 0.0f) && (ch > naturalH + 0.01f);
+            const float targetAvailH = grew ? (ch + padBorderV) : 0.0f;
+            const bool availHChanged = !(item.node->cachedAvailHeight == targetAvailH);
+            if (grew || availHChanged) {
+                item.node->availableHeight = targetAvailH;
+                if (beginLayoutNode(item.node, areaW)) {
+                    // Only preset a definite content height when actually stretching (grew);
+                    // shrinking back to natural height must enter with 0 (indefinite) just like fresh layout.
+                    item.node->box.contentRect.height = grew ? ch : 0.0f;
+                    layoutNode(item.node, areaW, metrics);
                 }
+                const std::string& iw = styleVal(item.node, Prop::Width);
+                if ((iw == "auto" || iw.empty()) && justifySelfPos == "stretch") {
+                    float cw = areaW -
+                        item.node->box.padding.left - item.node->box.padding.right -
+                        item.node->box.border.left - item.node->box.border.right -
+                        item.node->box.margin.left - item.node->box.margin.right;
+                    if (cw > 0) item.node->box.contentRect.width = cw;
+                }
+                if (item.node->box.contentRect.width < 0) item.node->box.contentRect.width = 0;
+            }
+            if (ch > 0.0f) {
+                item.node->box.contentRect.height = ch;
+            } else if (!availHChanged && item.node->lastLayoutPass != currentLayoutPass()) {
+                item.node->box.contentRect.height = naturalH;
             }
         }
 

@@ -337,14 +337,19 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
         return {0, 0, 0, 0};
     }
 
-    // This node's own border box, in parent-content space (same as contentRect).
-    float bx = node->box.contentRect.x - node->box.padding.left - node->box.border.left;
-    float by = node->box.contentRect.y - node->box.padding.top - node->box.border.top;
-    float bw = node->box.fullWidth();
-    float bh = node->box.fullHeight();
-    float minX = bx, minY = by, maxX = bx + bw, maxY = by + bh;
+    // This node's own border box in its own content space (origin at contentRect.x/y),
+    // so union widths/heights are translation-invariant across incremental shifts.
+    const float offX = node->box.contentRect.x;
+    const float offY = node->box.contentRect.y;
+    const float lbx = -(node->box.padding.left + node->box.border.left);
+    const float lby = -(node->box.padding.top + node->box.border.top);
+    const float bx = offX + lbx;
+    const float by = offY + lby;
+    const float bw = node->box.fullWidth();
+    const float bh = node->box.fullHeight();
+    float lMinX = lbx, lMinY = lby, lMaxX = lbx + bw, lMaxY = lby + bh;
     // The same union for scrollBounds, less the unabsorbed fixed boxes.
-    float sMinX = minX, sMinY = minY, sMaxX = maxX, sMaxY = maxY;
+    float sMinX = lMinX, sMinY = lMinY, sMaxX = lMaxX, sMaxY = lMaxY;
 
     bool clips = clipsHitTesting(node);
     // Which escaping descendants stop here: this node is the containing block
@@ -428,26 +433,29 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
     node->box.naturalWidth = std::max(node->box.contentRect.width, contentRight);
 
     // Children live in this node's content space, shifted by its scroll offset —
-    // the exact mapping hitTestRecursive uses (childOffset = absX - scroll).
-    const float childOffX = node->box.contentRect.x - node->scrollLeftPx();
-    const float childOffY = node->box.contentRect.y - node->scrollTopPx();
-    auto lift = [&](const Rect& r) { return shifted(r, childOffX, childOffY); };
+    // union in local content space first (translation-invariant width/height),
+    // then lift into parent content space by (offX, offY).
+    const float scrX = -node->scrollLeftPx();
+    const float scrY = -node->scrollTopPx();
     if (growAcc.width >= 0.0f) {
-        const Rect g = lift(growAcc);
-        minX = std::min(minX, g.x);           minY = std::min(minY, g.y);
-        maxX = std::max(maxX, g.x + g.width); maxY = std::max(maxY, g.y + g.height);
+        const Rect g = shifted(growAcc, scrX, scrY);
+        lMinX = std::min(lMinX, g.x);           lMinY = std::min(lMinY, g.y);
+        lMaxX = std::max(lMaxX, g.x + g.width); lMaxY = std::max(lMaxY, g.y + g.height);
     }
     if (scrollAcc.width >= 0.0f) {
-        const Rect s = lift(scrollAcc);
+        const Rect s = shifted(scrollAcc, scrX, scrY);
         sMinX = std::min(sMinX, s.x);           sMinY = std::min(sMinY, s.y);
         sMaxX = std::max(sMaxX, s.x + s.width); sMaxY = std::max(sMaxY, s.y + s.height);
     }
 
+    const float childOffX = offX + scrX;
+    const float childOffY = offY + scrY;
+    auto lift = [&](const Rect& r) { return shifted(r, childOffX, childOffY); };
     node->escapeAbsBounds = lift(escAbs);
     node->escapeFixedBounds = lift(escFixed);
 
-    Rect bounds{minX, minY, maxX - minX, maxY - minY};
-    Rect scrollBounds{sMinX, sMinY, sMaxX - sMinX, sMaxY - sMinY};
+    Rect bounds{offX + lMinX, offY + lMinY, lMaxX - lMinX, lMaxY - lMinY};
+    Rect scrollBounds{offX + sMinX, offY + sMinY, sMaxX - sMinX, sMaxY - sMinY};
 
     // Fold in this node's own transform — its whole box + subtree move together,
     // mirroring hitTestRecursive's forward transform about transform-origin.
@@ -915,7 +923,19 @@ namespace {
 bool boxIsCleared(const LayoutBox& b) {
     return b.dirty && b.contentRect.x == 0.0f && b.contentRect.y == 0.0f &&
            b.contentRect.width == 0.0f && b.contentRect.height == 0.0f &&
-           b.textRuns.empty();
+           b.margin.top == 0.0f && b.margin.right == 0.0f &&
+           b.margin.bottom == 0.0f && b.margin.left == 0.0f &&
+           b.padding.top == 0.0f && b.padding.right == 0.0f &&
+           b.padding.bottom == 0.0f && b.padding.left == 0.0f &&
+           b.border.top == 0.0f && b.border.right == 0.0f &&
+           b.border.bottom == 0.0f && b.border.left == 0.0f &&
+           b.naturalWidth == 0.0f && b.naturalHeight == 0.0f &&
+           b.flowHeight < 0.0f && !b.textTruncated && !b.clampHidden &&
+           b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f &&
+           b.inlineExtentAbove < 0.0f && b.inlineExtentBelow < 0.0f &&
+           b.hitBounds.width < 0.0f && b.hitBounds.height < 0.0f &&
+           b.scrollBounds.width < 0.0f && b.scrollBounds.height < 0.0f &&
+           b.textRuns.empty() && b.lineBoxes.empty() && b.escapedFloats.empty();
 }
 
 void clearDescendants(LayoutNode* node) {
