@@ -26,6 +26,22 @@ using namespace htmlayout_oracle;
 
 namespace {
 
+// A failure in words, and as the line of JSON bro's scripts/verify-formal.sh
+// --json gathers (brass/verify/counterexample_line.hpp, which is not here).
+void tellFailure(const std::string& scenario, const std::string& what) {
+    std::cerr << "FAIL [" << scenario << "]: " << what << "\n";
+    auto quoted = [](const std::string& s) {
+        std::string out = "\"";
+        for (char c : s) {
+            if (c == '"' || c == '\\') out += '\\';
+            out += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+        }
+        return out + "\"";
+    };
+    std::cerr << "FORMAL_COUNTEREXAMPLE_JSON: {\"kind\":\"oracle-failure\",\"summary\":" << quoted(what)
+              << ",\"name\":" << quoted(scenario) << "}\n";
+}
+
 bool floatExactEq(float a, float b) {
     if (!std::isfinite(a) || !std::isfinite(b)) return false;
     return a == b;
@@ -160,7 +176,7 @@ int main() {
         ++totalChecks;
         if (!compareTreesExact(root, *fresh, diff)) {
             if (failures < 30) {
-                std::cerr << "FAIL [" << scenario << "]: " << diff << "\n";
+                tellFailure(scenario, diff);
             }
             ++failures;
         }
@@ -597,7 +613,7 @@ int main() {
             if (n->id == "b1a") { b1a = n; break; }
         }
         if (!b1a) {
-            std::cerr << "FAIL: missing b1a in negative oracle test\n";
+            tellFailure("negative", "missing b1a in negative oracle test");
             ++failures;
         } else {
             b1a->style["width"] = "333px"; // deliberately omit markDirty(b1a)!
@@ -606,7 +622,7 @@ int main() {
             layoutTree(fresh.get(), vp, metrics);
             std::string diff;
             if (compareTreesExact(*tree, *fresh, diff)) {
-                std::cerr << "FAIL: negative oracle did NOT detect stale dirty bit!\n";
+                tellFailure("negative", "negative oracle did NOT detect stale dirty bit!");
                 ++failures;
             }
         }
