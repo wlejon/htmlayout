@@ -499,6 +499,8 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
     ts.colMin.assign(numCols, 0.0f);
     ts.colMax.assign(numCols, 0.0f);
     ts.colPctFrac.assign(numCols, -1.0f);
+    ts.colFixed.assign(numCols, false);
+    std::vector<float> colGiven(numCols, 0.0f);
     ts.totalSpacing = ts.borderSpacingH * (numCols + 1);
 
     for (auto& ci : ts.cellInfos) {
@@ -516,6 +518,10 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
             // and as a floor for min-content.
             cellMax = std::max(cellMax, specCellW);
             cellMin = std::max(cellMin, specCellW);
+            if (ci.colspan == 1 && specCellW > 0) {
+                ts.colFixed[ci.gridCol] = true;
+                colGiven[ci.gridCol] = std::max(colGiven[ci.gridCol], specCellW);
+            }
         }
         if (ci.colspan == 1) {
             ts.colMin[ci.gridCol] = std::max(ts.colMin[ci.gridCol], cellMin);
@@ -529,6 +535,10 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
             }
         }
     }
+
+    // Longer text in a column of a given width wraps to it.
+    for (size_t c = 0; c < numCols; c++)
+        if (ts.colFixed[c] && ts.colPctFrac[c] < 0) ts.colMax[c] = std::max(ts.colMin[c], colGiven[c]);
 
     // Distribute spanning cell intrinsic widths over spanned columns.
     // Per CSS2 §17.5.2.2 a spanning cell increases the spanned columns only
@@ -568,6 +578,7 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
             float pinned = std::max(w, floor);
             ts.colMin[c] = pinned;
             ts.colMax[c] = pinned;
+            ts.colFixed[c] = true;
         }
     }
 

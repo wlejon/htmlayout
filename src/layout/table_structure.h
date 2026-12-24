@@ -62,6 +62,9 @@ struct TableStructure {
     // Per-column percentage width target (fraction of the table content
     // width) for cells with `width: N%`. Negative means "no percent set".
     std::vector<float> colPctFrac;
+    // Given a length by a cell or its <col>: it keeps it while there are
+    // columns without one to take up the rest of the table.
+    std::vector<bool> colFixed;
 
     float totalSpacing = 0; // borderSpacingH * (numCols + 1)
     float sumMin = 0, sumMax = 0;

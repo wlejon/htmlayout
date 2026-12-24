@@ -659,10 +659,13 @@ float gridMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (fontSize <= 0) fontSize = 16.0f;
 
     float itemMax = 0.0f;
+    std::vector<float> contributions;
     for (auto* child : getLayoutChildren(node)) {
         if (child->isTextNode()) {
-            if (measureTextItem(node, child, fontSize, metrics, nullptr))
+            if (measureTextItem(node, child, fontSize, metrics, nullptr)) {
                 itemMax = std::max(itemMax, child->box.contentRect.width);
+                contributions.push_back(child->box.contentRect.width);
+            }
             continue;
         }
         if (styleVal(child, Prop::Display) == "none") continue;
@@ -689,9 +692,25 @@ float gridMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
             contribution = computeMaxContentWidth(child, metrics) + ph + bh + mh;
         }
         itemMax = std::max(itemMax, contribution);
+        contributions.push_back(contribution);
     }
 
     auto tracks = parseTrackList(styleVal(node, Prop::GridTemplateColumns), 0.0f, fontSize);
+    const float columnGap = std::max(0.0f, resolveLength(styleVal(node, Prop::ColumnGap), 0, fontSize));
+    if (tracks.empty() && styleVal(node, Prop::GridAutoFlow).find("column") != std::string::npos) {
+        // Items fill the rows there are and then go on to a new column, each
+        // column as wide as what is in it.
+        const size_t rows = std::max<size_t>(
+            1, parseTrackList(styleVal(node, Prop::GridTemplateRows), 0.0f, fontSize).size());
+        float sum = 0.0f;
+        for (size_t i = 0; i < contributions.size(); i += rows) {
+            float widest = 0.0f;
+            for (size_t k = i; k < std::min(i + rows, contributions.size()); ++k)
+                widest = std::max(widest, contributions[k]);
+            sum += widest + (i ? columnGap : 0.0f);
+        }
+        return sum;
+    }
     if (tracks.empty()) return itemMax;
 
     float sum = 0.0f;

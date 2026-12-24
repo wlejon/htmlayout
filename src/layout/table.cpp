@@ -134,7 +134,6 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     auto& colPctFrac = ts.colPctFrac;
     float totalSpacing = ts.totalSpacing;
     float sumMin = ts.sumMin;
-    float sumMax = ts.sumMax;
     float insetExtra = collapseInset.left + collapseInset.right;
     float prefTable = ts.maxContent;
     float minTable  = ts.minContent;
@@ -194,7 +193,6 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     float pctConsumed = 0.0f;
     float autoMinSum = 0.0f;
     float autoSlackSum = 0.0f;
-    float autoMaxSum = 0.0f;
     // Percent targets resolve against the cell-track area (not the table's
     // outer border-box), which excludes the collapse-mode outer half-borders.
     float pctBasis = tableContentWidth - collapseInset.left - collapseInset.right;
@@ -208,7 +206,6 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             } else {
                 autoMinSum += colMin[c];
                 autoSlackSum += (colMax[c] - colMin[c]);
-                autoMaxSum += colMax[c];
             }
         }
     }
@@ -236,14 +233,24 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 extra -= take;
             }
         }
+        // What a column was given a width for it does not grow past while
+        // there are others to take the rest.
+        const auto takes = [&, anyFree = [&] {
+            for (size_t c = 0; c < numCols; c++)
+                if (colPctFrac[c] < 0 && !ts.colFixed[c]) return true;
+            return false;
+        }()](size_t c) { return colPctFrac[c] < 0 && !(anyFree && ts.colFixed[c]); };
+        size_t takers = 0;
+        float takersMax = 0.0f;
+        for (size_t c = 0; c < numCols; c++)
+            if (takes(c)) { ++takers; takersMax += colMax[c]; }
         if (extra > 0) {
             // Remaining: spread across auto columns by max-content (or
             // across all columns if no auto columns / no maxes).
             if (anyPct) {
-                if (autoMaxSum > 0) {
+                if (takersMax > 0) {
                     for (size_t c = 0; c < numCols; c++) {
-                        if (colPctFrac[c] >= 0) continue;
-                        colWidths[c] += extra * (colMax[c] / autoMaxSum);
+                        if (takes(c)) colWidths[c] += extra * (colMax[c] / takersMax);
                     }
                 } else {
                     // No non-percent cols (or all zero-max): give to percent
@@ -260,13 +267,10 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     }
                 }
             } else {
-                if (sumMax > 0) {
-                    for (size_t c = 0; c < numCols; c++) {
-                        colWidths[c] += extra * (colMax[c] / sumMax);
-                    }
-                } else {
-                    float per = extra / numCols;
-                    for (size_t c = 0; c < numCols; c++) colWidths[c] += per;
+                for (size_t c = 0; c < numCols; c++) {
+                    if (!takes(c)) continue;
+                    colWidths[c] += takersMax > 0 ? extra * (colMax[c] / takersMax)
+                                                  : extra / static_cast<float>(takers);
                 }
             }
         }
