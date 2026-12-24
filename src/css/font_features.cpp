@@ -40,6 +40,8 @@ std::string lower(std::string_view s) {
     return out;
 }
 
+bool noKerning(std::string_view v) { return lower(trim(v)) == "none"; }
+
 // font-variant-numeric. Each keyword belongs to a group that may appear once.
 bool parseVariantNumeric(std::string_view value, FeatureMap& out) {
     struct Kw { const char* name; const char* tag; int group; };
@@ -127,8 +129,10 @@ bool parseFeatureSettings(std::string_view value, FeatureMap& out) {
 } // namespace
 
 std::string resolveFontFeatures(std::string_view variantNumeric,
-                                std::string_view featureSettings) {
+                                std::string_view featureSettings,
+                                std::string_view kerning) {
     FeatureMap features;
+    if (noKerning(kerning)) features["kern"] = 0;
     if (!isNormal(variantNumeric)) parseVariantNumeric(trim(variantNumeric), features);
     if (!isNormal(featureSettings)) parseFeatureSettings(trim(featureSettings), features);
     std::string out;
@@ -142,8 +146,10 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
 }
 
 std::string_view internFontFeatures(std::string_view variantNumeric,
-                                    std::string_view featureSettings) {
-    if (isNormal(variantNumeric) && isNormal(featureSettings)) return {};
+                                    std::string_view featureSettings,
+                                    std::string_view kerning) {
+    const bool unkerned = noKerning(kerning);
+    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned) return {};
 
     // Inputs -> interned result, so a repeat costs one lookup and no parse.
     // Both containers are node-based, so a stored string never moves. The set
@@ -154,14 +160,15 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     static std::unordered_set<std::string> interned;
 
     std::string key;
-    key.reserve(variantNumeric.size() + featureSettings.size() + 1);
+    key.reserve(variantNumeric.size() + featureSettings.size() + 3);
     key.append(variantNumeric);
     key += '\x1f';
     key.append(featureSettings);
+    if (unkerned) key += "\x1fk";
 
     std::lock_guard<std::mutex> lock(mu);
     if (auto it = byInput.find(key); it != byInput.end()) return it->second;
-    std::string resolved = resolveFontFeatures(variantNumeric, featureSettings);
+    std::string resolved = resolveFontFeatures(variantNumeric, featureSettings, kerning);
     std::string_view view;
     if (!resolved.empty()) view = *interned.insert(std::move(resolved)).first;
     byInput.emplace(std::move(key), view);

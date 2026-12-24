@@ -80,10 +80,11 @@ const std::vector<PropertyDef>& knownProperties() {
         {"font-style",        "normal",    true},
         {"font-stretch",      "normal",    true},
         {"font-variant-caps", "normal",    true},
-        // OpenType feature selection (css/font_features.h resolves both into
+        // OpenType feature selection (css/font_features.h resolves them into
         // one feature list); measurement and paint shape with it.
         {"font-variant-numeric",  "normal", true},
         {"font-feature-settings", "normal", true},
+        {"font-kerning",          "auto",   true},
         {"line-height",       "normal",    true},
         {"text-align",        "start",     true},
         {"text-indent",       "0",         true},

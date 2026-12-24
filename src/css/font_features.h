@@ -4,9 +4,9 @@
 
 namespace htmlayout::css {
 
-// OpenType features from `font-variant-numeric` and `font-feature-settings`.
+// OpenType features from `font-variant-numeric`, `font-feature-settings` and `font-kerning`.
 //
-// Both properties resolve to one list of (tag, value) features, written in a
+// The properties resolve to one list of (tag, value) features, written in a
 // canonical text form: `tag=value` pairs joined by commas, sorted by tag, one
 // entry per tag ("tnum=1,zero=1"). Equal feature sets give equal strings, so
 // the string is usable as-is in a measurement or shaping cache key, and the
@@ -17,21 +17,24 @@ namespace htmlayout::css {
 //   [ proportional-nums | tabular-nums ] || [ diagonal-fractions |
 //   stacked-fractions ] || ordinal || slashed-zero
 //   → lnum / onum, pnum / tnum, frac / afrc, ordn, zero (all = 1).
+// font-kerning: auto | normal | none → kern = 0 for none; a shaper kerns by itself.
 // font-feature-settings: normal | [ <string> [ <integer> | on | off ]? ]#
 //   → the tag with 1 (no value / on), 0 (off) or the integer.
 //
-// font-feature-settings is applied after font-variant-numeric, so it wins for
+// font-feature-settings is applied after the others, so it wins for
 // a tag both set (CSS Fonts 4 §7.2). A value that does not parse (an unknown
 // keyword, two values from one group, a tag that is not four printable ASCII
 // characters) makes that property contribute nothing, as an invalid
 // declaration would.
 std::string resolveFontFeatures(std::string_view variantNumeric,
-                                std::string_view featureSettings);
+                                std::string_view featureSettings,
+                                std::string_view kerning = {});
 
 // resolveFontFeatures(), interned: the returned view stays valid for the life
-// of the process. Both properties at `normal` (or empty) return an empty view
+// of the process. All at `normal` (or empty) return an empty view
 // without taking the intern lock. Safe to call from any thread.
 std::string_view internFontFeatures(std::string_view variantNumeric,
-                                    std::string_view featureSettings);
+                                    std::string_view featureSettings,
+                                    std::string_view kerning = {});
 
 } // namespace htmlayout::css

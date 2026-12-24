@@ -511,7 +511,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                 kw == "revert-layer") {
                 for (const char* p : {"font-style", "font-weight", "font-size", "line-height",
                                       "font-family", "font-stretch", "font-variant-caps",
-                                      "font-variant-numeric"})
+                                      "font-variant-numeric", "font-kerning"})
                     out.push_back({p, kw});
                 return out;
             }
@@ -570,10 +570,11 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         out.push_back({"line-height", lineHeight});
         out.push_back({"font-family", fontFamily});
         out.push_back({"font-stretch", fontStretch});
-        // The shorthand resets every font-variant-* longhand (CSS Fonts 4
-        // §2.8); font-feature-settings is not one of its subproperties.
+        // The shorthand resets font-kerning and every font-variant-* longhand
+        // (CSS Fonts 4 §2.8); font-feature-settings is not one of its subproperties.
         out.push_back({"font-variant-caps", fontVariant});
         out.push_back({"font-variant-numeric", "normal"});
+        out.push_back({"font-kerning", "auto"});
         return out;
     }
 

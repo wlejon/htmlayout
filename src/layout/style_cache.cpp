@@ -133,7 +133,8 @@ void buildStyleCache(const LayoutNode* node) {
 std::string_view fontFeaturesOf(const LayoutNode* node) {
     if (!node) return {};
     return css::internFontFeatures(styleVal(node, Prop::FontVariantNumeric),
-                                   styleVal(node, Prop::FontFeatureSettings));
+                                   styleVal(node, Prop::FontFeatureSettings),
+                                   styleVal(node, Prop::FontKerning));
 }
 
 } // namespace htmlayout::layout

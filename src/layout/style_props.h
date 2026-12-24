@@ -62,6 +62,7 @@ namespace htmlayout::layout {
     X(Float,               "float")                 \
     X(FontFamily,          "font-family")           \
     X(FontFeatureSettings, "font-feature-settings") \
+    X(FontKerning,         "font-kerning")          \
     X(FontSize,            "font-size")             \
     X(FontVariantNumeric,  "font-variant-numeric")  \
     X(FontWeight,          "font-weight")           \

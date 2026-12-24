@@ -37,7 +37,8 @@ FontKey resolveFont(LayoutNode* textNode) {
     // Text nodes inherit their parent's computed style through the adapter.
     const auto& style = textNode->computedStyle();
     fk.features = css::internFontFeatures(styleProp(style, "font-variant-numeric"),
-                                          styleProp(style, "font-feature-settings"));
+                                          styleProp(style, "font-feature-settings"),
+                                          styleProp(style, "font-kerning"));
     const std::string& fam = styleProp(style, "font-family");
     if (!fam.empty()) fk.family = fam;
     const std::string& sz = styleProp(style, "font-size");

@@ -193,7 +193,7 @@ static void testGap() {
 static void testFont() {
     printf("--- Shorthand: font ---\n");
     auto r = expandShorthand("font", "italic bold 16px/1.5 Arial, sans-serif");
-    check(r.size() == 8, "font -> 8 longhands");
+    check(r.size() == 9, "font -> 9 longhands");
     check(r[0].property == "font-style" && r[0].value == "italic", "font: style=italic");
     check(r[1].property == "font-weight" && r[1].value == "bold", "font: weight=bold");
     check(r[2].property == "font-size" && r[2].value == "16px", "font: size=16px");
@@ -203,6 +203,7 @@ static void testFont() {
     check(r[6].property == "font-variant-caps" && r[6].value == "normal", "font: resets font-variant-caps");
     check(r[7].property == "font-variant-numeric" && r[7].value == "normal",
           "font: resets font-variant-numeric");
+    check(r[8].property == "font-kerning" && r[8].value == "auto", "font: resets font-kerning");
 
     // The leading keywords come in any order, `normal` in any slot, and the
     // line-height slash may stand apart.
@@ -231,7 +232,7 @@ static void testFont() {
         auto rk = expandShorthand("font", kw);
         std::string lower = kw;
         for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        bool all = rk.size() == 8;
+        bool all = rk.size() == 9;
         for (auto& d : rk) all = all && d.value == lower;
         check(all, (std::string("font: ") + kw + " sets every longhand to the keyword").c_str());
         bool hasFamily = false;
@@ -264,6 +265,10 @@ static void testFontFeatures() {
     check(resolveFontFeatures("normal", "tnum").empty(), "settings: unquoted tag is invalid");
     check(resolveFontFeatures("normal", "\"tnum\" -1").empty(), "settings: negative is invalid");
     check(resolveFontFeatures("normal", "\"tnum\",").empty(), "settings: trailing comma is invalid");
+    check(resolveFontFeatures("normal", "normal", "none") == "kern=0", "kerning: none");
+    check(resolveFontFeatures("", "", "auto").empty() && resolveFontFeatures("", "", "normal").empty(), "kerning: auto and normal are the shaper's own");
+    check(resolveFontFeatures("", "\"kern\" on", "none") == "kern=1", "settings override font-kerning");
+    check(internFontFeatures("", "", "none") == "kern=0" && internFontFeatures("", "").empty(), "kerning: interned apart");
     std::string_view a = internFontFeatures("tabular-nums", "normal");
     std::string_view b = internFontFeatures("tabular-nums", "normal");
     check(a == "tnum=1" && a.data() == b.data(), "features: interned view is stable");

@@ -797,8 +797,8 @@ private:
     std::string_view prev_;
 };
 
-// The resolved OpenType features of a box's text (font-variant-numeric +
-// font-feature-settings, css::internFontFeatures): empty for none, and the
+// The resolved OpenType features of a box's text (font-variant-numeric,
+// font-feature-settings and font-kerning, css::internFontFeatures): empty for none, and the
 // view lives for the process.
 std::string_view fontFeaturesOf(const LayoutNode* node);
 
