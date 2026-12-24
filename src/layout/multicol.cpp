@@ -108,6 +108,87 @@ AtomicInlineGeom atomicInlineGeometry(LayoutNode* child, float height,
 
 } // anonymous namespace
 
+namespace {
+
+// Lines [first, last) of one block (or of the container's own text), which a
+// column takes whole.
+struct LineGroup {
+    float top = 0, bottom = 0;   // where the lines were laid out
+    float dx = 0, dy = 0;        // where the column puts them, from there
+};
+
+// Moves `parent`'s inline content with the lines it is in. (ox, oy) is the
+// origin its children's positions are relative to, before anything moved;
+// (px, py) how far that origin itself was moved.
+void moveLines(LayoutNode* const* kids, size_t count, const std::vector<LineGroup>& groups,
+               float ox, float oy, float px, float py) {
+    const auto groupAt = [&](float y) -> const LineGroup& {
+        for (const auto& g : groups)
+            if (y < g.bottom) return g;
+        return groups.back();
+    };
+    for (size_t i = 0; i < count; ++i) {
+        LayoutNode* c = kids[i];
+        LayoutBox& box = c->box;
+        if (c->isTextNode()) {
+            float l = 0, t = 0, r = 0, b = 0;
+            bool any = false;
+            for (auto& run : box.textRuns) {
+                const LineGroup& g = groupAt(oy + run.y + run.height * 0.5f);
+                run.x += g.dx - px;
+                run.y += g.dy - py;
+                l = any ? std::min(l, run.x) : run.x;
+                t = any ? std::min(t, run.y) : run.y;
+                r = any ? std::max(r, run.x + run.width) : run.x + run.width;
+                b = any ? std::max(b, run.y + run.height) : run.y + run.height;
+                any = true;
+            }
+            if (any) box.contentRect = {l, t, r - l, b - t};
+            continue;
+        }
+        const std::string& display = styleVal(c, Prop::Display);
+        const std::string& position = styleVal(c, Prop::Position);
+        if (display == "none" || position == "absolute" || position == "fixed") continue;
+        const bool flows = display == "inline" || display == "contents";
+        const float x = ox + box.contentRect.x, y = oy + box.contentRect.y;
+        // An inline element goes with its first line, its content with theirs.
+        const float probe = flows ? std::min(box.contentRect.height, 1.0f) : box.contentRect.height;
+        const LineGroup& g = groupAt(y + probe * 0.5f);
+        box.contentRect.x += g.dx - px;
+        box.contentRect.y += g.dy - py;
+        if (!flows) continue;
+        const auto inner = getLayoutChildren(c);
+        moveLines(inner.data(), inner.size(), groups, x, y, g.dx, g.dy);
+    }
+}
+
+// Whether a block may be divided between columns: nothing but lines in it, and
+// no decoration of its own that would have to be divided too.
+bool dividesByLine(LayoutNode* n) {
+    const std::string& display = styleVal(n, Prop::Display);
+    if (display != "block" && display != "list-item") return false;
+    const std::string& inside = styleVal(n, Prop::BreakInside);
+    if (inside == "avoid" || inside == "avoid-column") return false;
+    const LayoutBox& b = n->box;
+    if (b.lineBoxes.size() < 4 || !b.escapedFloats.empty()) return false;
+    if (b.padding.top + b.padding.bottom + b.border.top + b.border.bottom > 0) return false;
+    const std::string& height = styleVal(n, Prop::Height);
+    if (!height.empty() && height != "auto") return false;
+    const std::string& overflow = styleVal(n, Prop::Overflow);
+    if (!overflow.empty() && overflow != "visible") return false;
+    const auto& style = n->computedStyle();
+    const auto painted = [&](const char* prop, const char* none) {
+        const auto it = style.find(prop);
+        return it != style.end() && !it->second.empty() && it->second != none;
+    };
+    if (painted("background-color", "transparent") || painted("background-image", "none")) return false;
+    float lines = 0;
+    for (const auto& l : b.lineBoxes) lines += l.height;
+    return std::abs(lines - b.contentRect.height) < 0.5f;   // no blocks among them
+}
+
+}  // namespace
+
 bool isMulticolContainer(const LayoutNode* node) {
     const std::string& colCount = styleVal(node, Prop::ColumnCount);
     const std::string& colWidth = styleVal(node, Prop::ColumnWidth);
@@ -143,7 +224,10 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
     // Collect in-flow children (not absolute, not display:none)
     std::vector<LayoutNode*> inFlowChildren;
     for (auto* child : getLayoutChildren(node)) {
-        if (child->isTextNode()) continue;
+        if (child->isTextNode()) {
+            inFlowChildren.push_back(child);
+            continue;
+        }
         auto& cs = child->computedStyle();
         if (styleVal(child, Prop::Display) == "none") continue;
         const std::string& cp = styleVal(child, Prop::Position);
@@ -161,8 +245,7 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
     Segment current;
 
     for (auto* child : inFlowChildren) {
-        auto& cs = child->computedStyle();
-        if (styleVal(child, Prop::ColumnSpan) == "all") {
+        if (!child->isTextNode() && styleVal(child, Prop::ColumnSpan) == "all") {
             if (!current.children.empty()) {
                 segments.push_back(std::move(current));
                 current = Segment{};
@@ -194,25 +277,27 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 child->box.margin.bottom;
             totalY += childFullH;
         } else {
-            // Lay the segment out as a sequence of fragmentation-atomic
-            // items — block children stay whole (htmlayout never splits
-            // a box across columns, which also satisfies break-inside:
-            // avoid), and runs of atomic inline-level children are
-            // packed into line boxes at the column width so inline
-            // content fragments by lines like Chromium.
+            // Lay the segment out as a sequence of items no column divides: a
+            // block, or some lines of one that may be divided (its first two
+            // and last two stay together: orphans and widows), or a line of
+            // the container's own inline content.
             struct FragItem {
-                std::vector<LayoutNode*> nodes; // 1 for blocks, n per line
-                std::vector<float> nodeX;       // line: margin-box x in column
-                std::vector<float> nodeY;       // line: margin-box y in item
-                float height = 0;               // border-box / line height
+                LayoutNode* node = nullptr;            // the block; null for the container's lines
+                size_t source = 0;                     // which entry of `divided` its lines are of
+                bool lines = false;
+                float lineTop = 0;
+                float height = 0;                      // border-box / line height
                 float marginTop = 0, marginBottom = 0; // blocks only
-                bool isLine = false;
                 bool breakBefore = false, breakAfter = false;
             };
+            struct Divided { LayoutNode* node; std::vector<LayoutNode*> children; };
             std::vector<FragItem> frag;
-            StrutMetrics colStrut = computeStrut(node, fontSize, metrics);
+            std::vector<Divided> divided;
 
             auto isInlineLevel = [](LayoutNode* c) {
+                if (c->isTextNode()) return true;
+                const std::string& f = styleVal(c, Prop::Float);
+                if (!f.empty() && f != "none") return false;
                 const std::string& d = styleVal(c, Prop::Display);
                 return d == "inline" || d == "inline-block" ||
                        d == "inline-flex" || d == "inline-grid";
@@ -225,78 +310,58 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     size_t cj = ci;
                     while (cj < seg.children.size() &&
                            isInlineLevel(seg.children[cj])) ++cj;
-                    struct LItem { LayoutNode* n; float w, h; AtomicInlineGeom g; };
-                    std::vector<LItem> li;
-                    for (size_t k = ci; k < cj; ++k) {
-                        LayoutNode* c = seg.children[k];
-                        layoutNode(c, actualColWidth, metrics);
-                        float cw = c->box.fullWidth() + c->box.margin.left + c->box.margin.right;
-                        float ch = c->box.fullHeight() + c->box.margin.top + c->box.margin.bottom;
-                        li.push_back({c, cw, ch,
-                            atomicInlineGeometry(c, ch, colStrut.below, actualColWidth, metrics)});
-                    }
-                    size_t ls = 0;
-                    while (ls < li.size()) {
-                        float cx = 0;
-                        size_t le = ls;
-                        while (le < li.size()) {
-                            if (le > ls && cx + li[le].w > actualColWidth) break;
-                            cx += li[le].w;
-                            ++le;
-                        }
-                        // Line vertical geometry: union of the strut and
-                        // the items' baseline-aligned extents (same model
-                        // as the IFC path).
-                        float a = colStrut.above, b = colStrut.below;
-                        for (size_t k = ls; k < le; ++k) {
-                            if (li[k].g.valign == 0) {
-                                a = std::max(a, li[k].g.baseline);
-                                b = std::max(b, li[k].h - li[k].g.baseline);
-                            } else if (li[k].g.valign == 2) {
-                                float ia = li[k].h * 0.5f + colStrut.xHeight * 0.5f;
-                                a = std::max(a, ia);
-                                b = std::max(b, li[k].h - ia);
-                            }
-                        }
-                        for (size_t k = ls; k < le; ++k) {
-                            if ((li[k].g.valign == 1 || li[k].g.valign == 3) &&
-                                li[k].h > a + b) b = li[k].h - a;
-                        }
+                    Divided own{nullptr, {seg.children.begin() + static_cast<std::ptrdiff_t>(ci),
+                                          seg.children.begin() + static_cast<std::ptrdiff_t>(cj)}};
+                    InlineRunEnv env;
+                    env.children = &own.children;
+                    env.anonymous = true;
+                    env.firstFormattedLine = ci == 0;
+                    node->box.lineBoxes.clear();
+                    float below = 0;
+                    layoutInlineRun(node, actualColWidth, fontSize, metrics, below, env);
+                    for (const auto& line : node->box.lineBoxes) {
+                        if (line.height <= 0) continue;
                         FragItem fi;
-                        fi.isLine = true;
-                        fi.height = a + b;
-                        float x = 0;
-                        for (size_t k = ls; k < le; ++k) {
-                            float yTop;
-                            switch (li[k].g.valign) {
-                                case 1: yTop = 0; break;
-                                case 2: yTop = a - (li[k].h * 0.5f +
-                                    colStrut.xHeight * 0.5f); break;
-                                case 3: yTop = (a + b) - li[k].h; break;
-                                default: yTop = a - li[k].g.baseline; break;
-                            }
-                            fi.nodes.push_back(li[k].n);
-                            fi.nodeX.push_back(x);
-                            fi.nodeY.push_back(yTop);
-                            x += li[k].w;
-                        }
-                        frag.push_back(std::move(fi));
-                        ls = le;
+                        fi.source = divided.size();
+                        fi.lines = true;
+                        fi.lineTop = line.top;
+                        fi.height = line.height;
+                        frag.push_back(fi);
                     }
+                    node->box.lineBoxes.clear();
+                    divided.push_back(std::move(own));
                     ci = cj;
                 } else {
                     layoutNode(child, actualColWidth, metrics);
-                    auto& cs = child->computedStyle();
-                    FragItem fi;
-                    fi.nodes.push_back(child);
-                    fi.height = child->box.fullHeight();
-                    fi.marginTop = child->box.margin.top;
-                    fi.marginBottom = child->box.margin.bottom;
                     const std::string& bb = styleVal(child, Prop::BreakBefore);
                     const std::string& ba = styleVal(child, Prop::BreakAfter);
-                    fi.breakBefore = (bb == "column" || bb == "always");
-                    fi.breakAfter = (ba == "column" || ba == "always");
-                    frag.push_back(std::move(fi));
+                    FragItem whole;
+                    whole.node = child;
+                    whole.height = child->box.fullHeight();
+                    whole.marginTop = child->box.margin.top;
+                    whole.marginBottom = child->box.margin.bottom;
+                    whole.breakBefore = (bb == "column" || bb == "always");
+                    whole.breakAfter = (ba == "column" || ba == "always");
+                    if (columnCount > 1 && dividesByLine(child)) {
+                        const auto& lines = child->box.lineBoxes;
+                        const size_t n = lines.size();
+                        for (size_t k = 0; k < n;) {
+                            const size_t take = k == 0 || k + 2 == n ? 2 : 1;
+                            FragItem fi;
+                            fi.node = child;
+                            fi.source = divided.size();
+                            fi.lines = true;
+                            fi.lineTop = lines[k].top;
+                            for (size_t m = k; m < k + take; ++m) fi.height += lines[m].height;
+                            if (k == 0) { fi.marginTop = whole.marginTop; fi.breakBefore = whole.breakBefore; }
+                            k += take;
+                            if (k == n) { fi.marginBottom = whole.marginBottom; fi.breakAfter = whole.breakAfter; }
+                            frag.push_back(fi);
+                        }
+                        divided.push_back({child, getLayoutChildren(child)});
+                    } else {
+                        frag.push_back(whole);
+                    }
                     ++ci;
                 }
             }
@@ -381,29 +446,58 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
             }
             float maxBottom = fill(H, true).second;
 
-            for (size_t k = 0; k < frag.size(); ++k) {
-                auto& it = frag[k];
-                float colX = itemCol[k] * (actualColWidth + columnGap);
-                if (it.isLine) {
-                    for (size_t m = 0; m < it.nodes.size(); ++m) {
-                        LayoutNode* c = it.nodes[m];
-                        c->box.contentRect.x = colX + it.nodeX[m] +
-                            c->box.margin.left + c->box.padding.left +
-                            c->box.border.left;
-                        c->box.contentRect.y = totalY + itemY[k] + it.nodeY[m] +
-                            c->box.margin.top + c->box.padding.top +
-                            c->box.border.top;
-                    }
-                } else {
-                    LayoutNode* c = it.nodes[0];
+            const float step = actualColWidth + columnGap;
+            for (size_t k = 0; k < frag.size();) {
+                const FragItem& it = frag[k];
+                LayoutNode* c = it.node;
+                const float colX = itemCol[k] * step;
+                if (!it.lines) {
                     c->box.contentRect.x = colX + c->box.margin.left +
                         c->box.padding.left + c->box.border.left;
                     c->box.contentRect.y = totalY + itemY[k] +
                         c->box.padding.top + c->box.border.top;
-                    if (c->box.contentRect.width > actualColWidth) {
+                    if (c->box.contentRect.width > actualColWidth)
                         c->box.contentRect.width = actualColWidth;
-                    }
+                    ++k;
+                    continue;
                 }
+                // All of one block's lines: its box is what holds them all.
+                size_t end = k;
+                float top = itemY[k], bottom = 0;
+                while (end < frag.size() && frag[end].lines && frag[end].source == it.source) {
+                    top = std::min(top, itemY[end]);
+                    bottom = std::max(bottom, itemY[end] + frag[end].height);
+                    ++end;
+                }
+                std::vector<LineGroup> groups;
+                for (size_t m = k; m < end; ++m) {
+                    LineGroup g;
+                    g.top = frag[m].lineTop;
+                    g.bottom = g.top + frag[m].height;
+                    g.dx = (itemCol[m] - (c ? itemCol[k] : 0)) * step;
+                    g.dy = itemY[m] - g.top + (c ? -top : totalY);
+                    groups.push_back(g);
+                }
+                const auto& kids = divided[it.source].children;
+                moveLines(kids.data(), kids.size(), groups, 0, 0, 0, 0);
+                if (c) {
+                    c->box.contentRect.x = colX + c->box.margin.left +
+                        c->box.padding.left + c->box.border.left;
+                    c->box.contentRect.y = totalY + top;
+                    c->box.contentRect.height = bottom - top;
+                    c->box.contentRect.width += (itemCol[end - 1] - itemCol[k]) * step;
+                    for (auto& line : c->box.lineBoxes) {
+                        const LineGroup* at = &groups.back();
+                        for (const auto& g : groups)
+                            if (line.top < g.bottom - 0.01f) { at = &g; break; }
+                        line.top += at->dy;
+                        line.left += at->dx;
+                    }
+                    // Its box is no longer what laying it out alone gives, so
+                    // the next pass must not hand it back.
+                    c->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+                }
+                k = end;
             }
             totalY += maxBottom;
         }

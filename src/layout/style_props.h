@@ -46,6 +46,7 @@ namespace htmlayout::layout {
     X(ColumnFill,          "column-fill")           \
     X(ColumnGap,           "column-gap")            \
     X(ColumnSpan,          "column-span")           \
+    X(BreakInside,         "break-inside")          \
     X(ColumnWidth,         "column-width")          \
     X(Contain,             "contain")               \
     X(ContainerType,       "container-type")        \
