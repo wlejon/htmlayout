@@ -15,8 +15,15 @@ public:
 
     std::vector<Token> run() {
         std::vector<Token> tokens;
+        tokens.reserve(m_input.size() / 3 + 2);
+        uint32_t line = 1;
+        size_t counted = 0;
         while (m_pos < m_input.size()) {
+            // (A comment before the token is consumed with it.)
+            while (tryConsumeComment()) {}
+            for (; counted < m_pos; ++counted) line += m_input[counted] == '\n';
             Token tok = consumeToken();
+            tok.line = line;
             tokens.push_back(std::move(tok));
         }
         tokens.push_back(Token{TokenType::EndOfFile, "", 0.0, ""});

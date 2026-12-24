@@ -815,6 +815,7 @@ private:
             skipToRecovery();
             return decl;
         }
+        decl.line = peek().line;
         decl.property = advance().value;
 
         skipWhitespace();
@@ -844,6 +845,7 @@ private:
         // Check for !important
         decl.important = checkAndStripImportant(value);
         decl.value = value;
+        decl.problem = checkDeclaration(decl.property, decl.value);
 
         return decl;
     }

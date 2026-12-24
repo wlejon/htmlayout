@@ -1,4 +1,5 @@
 #pragma once
+#include "css/check.h"
 #include "css/tokenizer.h"
 #include <string>
 #include <vector>
@@ -13,6 +14,10 @@ struct Declaration {
     std::string property;   // e.g. "color", "margin-left"
     std::string value;      // e.g. "red", "10px"
     bool important = false;
+    // What is wrong with it. One with a BadValue takes no part in the cascade
+    // (CSS Syntax 3 §9: it is ignored); it is kept to be told of.
+    DeclarationProblem problem = DeclarationProblem::None;
+    uint32_t line = 0;      // in the text it was parsed from, from 1; 0: not parsed
 };
 
 // A CSS selector + its declarations
@@ -132,6 +137,11 @@ struct Stylesheet {
     // src) resolve against this. parse() leaves it empty — the consumer sets
     // it (a linked sheet's own URL or directory); empty means the document.
     std::string baseUrl;
+    // What to call the sheet, and the line of that file its text starts on (a
+    // <style>'s is in its page): for telling where a declaration is. The
+    // consumer sets them; an @import's are filled in when it is added.
+    std::string file;
+    uint32_t firstLine = 1;
 };
 
 // Media query evaluation context — consumers set this to describe the viewport

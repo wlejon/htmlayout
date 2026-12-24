@@ -29,6 +29,8 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **`@container`**: container queries with named containers and size containment.
 - **`@media`**: media query evaluation (`min/max-width`, `min/max-height`, `orientation`, `resolution`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, range syntax, logical `or`), each against the consumer's `MediaContext`.
 - **`@supports`**: feature queries.
+- **Checked declarations** (`css/check.h`): the parser marks a declaration whose property is unknown, or whose value the property cannot take (keywords, colours and lengths are checked; the rest passes). One with such a value takes no part in the cascade. `Cascade::setProblemSink` is told of each, with its sheet (`Stylesheet::file`) and line.
+- **Where a value comes from**: `Cascade::explain` gives every declaration bearing on an element's property, the winner first, each with its file, line, selector, specificity, layer and what it lost by.
 - **`@import`**: resolution via consumer-provided callback, including media and layer qualifiers.
 - **CSS nesting**:
   - Nested style rules with `&` anywhere (including `&.x` and `.a &`), relative nested selectors (`> .c`, `.c`), and selector lists at every level.
@@ -69,7 +71,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 ### Sizing, Positioning & Interaction
 
-- **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vmin`, `vmax`, `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `in`, `pc`.
+- **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` and their `s`, `l` and `d` forms (`dvh`: the one viewport there is), `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `Q`, `in`, `pc`.
 - **`calc()`**: basic math (`+`, `-`, `*`, `/`) with nested parentheses.
 - **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`.
 - **Display & positioning**: `display: contents` (children promoted into parent formatting context), `position: relative`, `absolute`, `fixed`, `sticky` (in flow; the host clamps it as it scrolls), and stacking contexts from `z-index`, `position`, `opacity`, `transform`, `filter`, and `isolation`.

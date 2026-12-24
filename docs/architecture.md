@@ -68,6 +68,8 @@ src/
     container_query.h/cpp  @container query parsing and evaluation
     media_query.cpp        @media query parsing and evaluation
     supports.cpp           @supports condition evaluation
+    check.h/cpp            Unknown properties and values a property cannot take
+    explain.cpp            Cascade::explain: where an element's value comes from
     properties.h/cpp       CSS property registry (defaults, inheritance)
     shorthand.cpp          Shorthand property expansion
     length.h/cpp           CSS length unit parsing and resolution helpers

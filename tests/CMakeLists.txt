@@ -5,6 +5,7 @@ add_executable(htmlayout_test
     test_parser.cpp
     test_selector.cpp
     test_cascade.cpp
+    test_explain.cpp
     test_shorthand.cpp
     test_layout.cpp
     test_inline.cpp

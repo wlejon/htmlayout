@@ -1,10 +1,8 @@
 #include "css/parser.h"
-#include "css/properties.h"
-#include "css/color.h"
+#include "css/check.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <unordered_set>
 
 namespace htmlayout::css {
 
@@ -18,10 +16,7 @@ std::string trim(const std::string& s) {
 }
 
 // @supports declaration probe: does this engine support `property: value`?
-// Mirrors browser behavior of "does the declaration parse" as closely as
-// the engine's string-valued style store allows: the property must be
-// known, and for the commonly probed enumerated/color properties the
-// value must be valid. Everything else is permissive.
+// The property must be one it reads, and the value one check.h lets pass.
 bool isDeclarationSupported(std::string prop, std::string value) {
     auto toLower = [](std::string& s) {
         std::transform(s.begin(), s.end(), s.begin(),
@@ -33,53 +28,12 @@ bool isDeclarationSupported(std::string prop, std::string value) {
     if (prop.empty() || value.empty()) return false;
     if (prop.rfind("--", 0) == 0) return true; // custom property declaration
 
-    static const std::unordered_set<std::string> knownSet = [] {
-        std::unordered_set<std::string> s;
-        for (const auto& def : knownProperties()) s.insert(def.name);
-        return s;
-    }();
-    // Shorthands expand to known longhands; accept a property when either
-    // it's known directly or its shorthand expansion produced longhands
-    // with different names.
-    if (!knownSet.count(prop)) {
-        auto expanded = expandShorthand(prop, value);
-        bool isShorthand = false;
-        for (const auto& d : expanded)
-            if (d.property != prop) { isShorthand = true; break; }
-        if (!isShorthand) return false;
-    }
-
-    std::string lowerVal = value;
-    toLower(lowerVal);
-    // Can't validate substituted or global values — treat as supported.
-    if (lowerVal.find("var(") != std::string::npos) return true;
-    if (lowerVal == "inherit" || lowerVal == "initial" ||
-        lowerVal == "unset" || lowerVal == "revert" ||
-        lowerVal == "revert-layer") return true;
-
-    static const std::unordered_set<std::string> displayValues = {
-        "none", "block", "inline", "inline-block", "flex", "inline-flex",
-        "grid", "inline-grid", "contents", "list-item", "flow-root",
-        "table", "inline-table", "table-row", "table-cell", "table-caption",
-        "table-row-group", "table-header-group", "table-footer-group",
-        "table-column", "table-column-group", "-webkit-box", "-webkit-inline-box",
-    };
-    static const std::unordered_set<std::string> positionValues = {
-        "static", "relative", "absolute", "fixed", "sticky",
-    };
-    static const std::unordered_set<std::string> floatValues = {
-        "none", "left", "right", "inline-start", "inline-end",
-    };
-    if (prop == "display") return displayValues.count(lowerVal) > 0;
-    if (prop == "position") return positionValues.count(lowerVal) > 0;
-    if (prop == "float") return floatValues.count(lowerVal) > 0;
-    if (prop == "color" || (prop.size() > 6 &&
-            prop.compare(prop.size() - 6, 6, "-color") == 0)) {
-        if (lowerVal == "transparent" || lowerVal == "currentcolor" ||
-            lowerVal == "inherit") return true;
-        Color parsed;
-        return tryParseColor(value, parsed);
-    }
+    if (!isReadProperty(prop)) return false;
+    if (checkDeclaration(prop, value) != DeclarationProblem::None) return false;
+    // Displays a page may write and that are laid out as something else.
+    toLower(value);
+    if (prop == "display")
+        return value.rfind("ruby", 0) != 0 && value != "math" && value != "run-in" && value != "subgrid";
     return true;
 }
 

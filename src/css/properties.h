@@ -56,5 +56,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 // cascade does for the great majority of declarations rather than paying for
 // the expander's vector and string copies to be handed its own input back.
 bool isShorthandProperty(std::string_view property);
+// All of them.
+const std::unordered_set<std::string_view>& shorthandProperties();
 
 } // namespace htmlayout::css

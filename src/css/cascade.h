@@ -106,6 +106,25 @@ private:
 // page's !important ones.
 enum class Origin { UserAgent, User, Author };
 
+// A declaration that bears on one property of an element (Cascade::explain).
+struct ExplainedDeclaration {
+    std::string property, value;  // as it was written
+    std::string gives;            // what it says of the property asked of (a shorthand's part)
+    enum class From : uint8_t { Rule, Inline, Attribute } from = From::Rule;  // Attribute: SVG's fill="red"
+    std::string selector;         // a rule's
+    std::string file;             // its sheet's (Stylesheet::file), and the line there; 0: none
+    uint32_t line = 0;
+    uint32_t specificity = 0;     // ids << 16 | classes << 8 | types
+    std::string layer;            // the cascade layer's name
+    bool important = false;
+    Origin origin = Origin::Author;
+    // By what it lost to the first: "importance", "origin", "layer", "inline"
+    // (to the style attribute), "specificity", "order", "logical" (to a logical
+    // property, which is set over the physical one), or "invalid", its value
+    // being none the property takes. "" is the winner.
+    std::string lost;
+};
+
 // Callback to resolve @import URLs. Returns the CSS text for the given URL.
 // The consumer is responsible for file I/O, URL resolution, etc.
 using ImportResolver = std::function<std::string(const std::string& url)>;
@@ -223,6 +242,21 @@ public:
     // a non-inherited property (usesForcedInherit()); then any parent property
     // may be read.
     static bool parentPropertyIsRead(std::string_view name);
+
+    // Every declaration that bears on a longhand property of `elem`, the winner
+    // first and then those it beat, the strongest first. `computed` is the
+    // element's own computed style. Empty when nothing names the property: it is
+    // inherited, or initial. For a tool: it matches the element anew.
+    std::vector<ExplainedDeclaration> explain(const ElementRef& elem, const std::string& property,
+                                              const std::string& inlineStyle, const ComputedStyle& computed,
+                                              const ComputedStyle* parentStyle) const;
+
+    // Told of each declaration with a problem (check.h) in a sheet being added,
+    // its @imports' too, whether or not its @media applies. One that a good
+    // declaration of the same property stands beside, in the same rule, is
+    // there as a fallback and not told of.
+    using ProblemSink = std::function<void(const Stylesheet&, const std::string& selector, const Declaration&)>;
+    void setProblemSink(ProblemSink sink) { problemSink_ = std::move(sink); }
 
     // Bumped by every addStylesheet() and clear(): a style cached under one
     // generation (or a rule list from matchRules()) is stale under another.
@@ -433,6 +467,7 @@ private:
         std::vector<Declaration> declarations;
         void* scope = nullptr;  // which shadow root, or nullptr for global
         size_t order = 0;       // insertion order for stable sort
+        uint32_t sheet = 0;     // where it came from, in sheets_
         int layerOrder = -1;    // -1 = unlayered (highest priority), >=0 = layer index
         Origin origin = Origin::Author;
         // Container queries: the rule applies only while every one holds,
@@ -916,6 +951,13 @@ private:
     BasedImportResolver importResolver_;
     UserStyle userStyle_;
     UrlRebaser urlRebaser_;
+    void tellProblems(const Stylesheet& sheet) const;
+    struct SheetSource {
+        std::string file;
+        uint32_t firstLine;
+    };
+    std::vector<SheetSource> sheets_;
+    ProblemSink problemSink_;
     void addRebasedStylesheet(const Stylesheet& sheet, void* scope, const MediaContext* media, Origin origin);
     std::unordered_set<std::string> loadedImports_;
 

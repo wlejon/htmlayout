@@ -51,6 +51,7 @@ constexpr Suite kSuites[] = {
     {"parser", testParser, true},
     {"selector", testSelector, true},
     {"cascade", testCascade, true},
+    {"explain", testExplainAndCheck, true},
     {"shorthand", testShorthand, true},
     {"layout", testLayout, true},
     {"inline", testInlineLayout, true},

@@ -1,4 +1,5 @@
 #include "css/cascade.h"
+#include "css/cascade_internal.h"
 #include "css/properties.h"
 #include <algorithm>
 #include <cctype>
@@ -235,44 +236,13 @@ void resolveInlineLogical(ComputedStyle& style) {
     move("border-inline-end-color",   "border-", endSide,   "-color");
 }
 
-// Cascade precedence for a matched declaration (anything with important,
-// origin, layerOrder, specificity and order): true when `a` applies before
-// `b`, so `b` wins.
-template <typename M>
-bool cascadesBefore(const M& a, const M& b) {
-    // Important declarations come after normal ones (applied last = wins)
-    if (a.important != b.important) return !a.important;
-
-    // Origin ordering (CSS Cascade L5):
-    //   Normal:    UA < User < Author  (author wins)
-    //   Important: Author < User < UA  (UA wins)
-    if (a.origin != b.origin) {
-        const int ra = static_cast<int>(a.origin), rb = static_cast<int>(b.origin);
-        return a.important ? ra > rb : ra < rb;
-    }
-
-    // Layer ordering
-    if (a.layerOrder != b.layerOrder) {
-        if (a.important) {
-            // For !important: layered beats unlayered, earlier layers beat later
-            if (a.layerOrder == -1) return true;   // unlayered !important loses
-            if (b.layerOrder == -1) return false;   // unlayered !important loses
-            return a.layerOrder > b.layerOrder;     // earlier layer wins (comes later in sort)
-        } else {
-            // For normal: unlayered beats layered, later layers beat earlier
-            if (a.layerOrder == -1) return false;   // unlayered wins (comes later)
-            if (b.layerOrder == -1) return true;    // unlayered wins (comes later)
-            return a.layerOrder < b.layerOrder;     // later layer wins (comes later)
-        }
-    }
-
-    // Higher specificity wins (comes later)
-    if (a.specificity != b.specificity) return a.specificity < b.specificity;
-    // Later source order wins (comes later)
-    return a.order < b.order;
-}
-
 } // anonymous namespace
+
+std::string substituteVars(const std::string& value, const ComputedStyle& style, const ComputedStyle* parentStyle) {
+    bool invalid = false;
+    const std::string out = resolveVarReferences(value, style, parentStyle, invalid);
+    return invalid ? "unset" : out;
+}
 
 ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<uint32_t>& rules,
                                       const std::string& inlineStyle,
@@ -334,6 +304,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     for (uint32_t ruleIdx : rules) {
         const auto& rule = rules_[ruleIdx];
         for (auto& decl : rule.declarations) {
+            if (decl.problem == DeclarationProblem::BadValue) continue;
             matched.push_back({
                 &decl.property, &decl.value, decl.important,
                 rule.selector.specificity, rule.order, false,
@@ -349,6 +320,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     if (!inlineStyle.empty()) {
         inlineDecls = parseInlineStyle(inlineStyle);
         for (auto& decl : inlineDecls) {
+            if (decl.problem == DeclarationProblem::BadValue) continue;
             matched.push_back({
                 &decl.property, &decl.value, decl.important,
                 0xFFFFFFFF, // inline style beats all selector specificities
@@ -759,6 +731,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         const auto& rule = rules_[ruleIdx];
         if (!applies(rule)) continue;
         for (auto& decl : rule.declarations) {
+            if (decl.problem == DeclarationProblem::BadValue) continue;
             matched.push_back({
                 &decl.property, &decl.value, decl.important,
                 rule.selector.specificity, rule.order,

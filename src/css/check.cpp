@@ -1,0 +1,323 @@
+#include "css/check.h"
+
+#include "../from_chars_compat.h"
+#include "css/color.h"
+#include "css/properties.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace htmlayout::css {
+
+namespace {
+
+using Words = std::vector<std::string_view>;
+
+// What painting and the engine read that knownProperties() has no default for.
+constexpr std::string_view kAlsoRead[] = {
+    "backdrop-filter", "caret-color", "scrollbar-color", "scrollbar-width", "background-attachment", "font-variant",
+    "list-style-image", "color-interpolation-filters", "flood-color", "flood-opacity", "lighting-color",
+};
+// Properties of CSS whose absence nobody sees: hints, printing, and what
+// asks for the look or the behaviour there is anyway.
+constexpr std::string_view kMissedByNobody[] = {
+    "all", "appearance", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
+    "font-smooth", "font-synthesis", "font-optical-sizing", "page", "page-break-before", "page-break-after",
+    "page-break-inside", "break-before", "break-after", "break-inside", "orphans", "widows", "zoom", "speak",
+    "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
+    "vector-effect", "color-rendering", "scrollbar-gutter", "interpolate-size",
+};
+
+Words split(std::string_view s) {
+    Words out;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && s[i] == ' ') ++i;
+        const size_t from = i;
+        while (i < s.size() && s[i] != ' ') ++i;
+        if (i > from) out.push_back(s.substr(from, i - from));
+    }
+    return out;
+}
+
+// The properties whose value is one of a few words, and the words.
+const std::unordered_map<std::string_view, Words>& keywordProperties() {
+    static const std::unordered_map<std::string_view, Words> table = [] {
+        std::unordered_map<std::string_view, Words> t;
+        const auto put = [&](std::string_view names, std::string_view words) {
+            for (std::string_view n : split(names)) t[n] = split(words);
+        };
+        put("display",
+            "none block inline inline-block flex inline-flex grid inline-grid contents list-item flow-root run-in "
+            "table inline-table table-row table-cell table-caption table-row-group table-header-group "
+            "table-footer-group table-column table-column-group ruby ruby-base ruby-text ruby-base-container "
+            "ruby-text-container math flow subgrid");
+        put("position", "static relative absolute fixed sticky");
+        put("float", "none left right inline-start inline-end");
+        put("clear", "none left right both inline-start inline-end");
+        put("visibility", "visible hidden collapse");
+        put("overflow-x overflow-y", "visible hidden clip scroll auto overlay");
+        put("box-sizing", "content-box border-box");
+        put("flex-direction", "row row-reverse column column-reverse");
+        put("flex-wrap", "nowrap wrap wrap-reverse balance");
+        put("text-align", "start end left right center justify match-parent justify-all");
+        put("text-transform", "none capitalize uppercase lowercase full-width full-size-kana math-auto");
+        put("border-top-style border-right-style border-bottom-style border-left-style column-rule-style",
+            "none hidden dotted dashed solid double groove ridge inset outset");
+        put("outline-style", "auto none dotted dashed solid double groove ridge inset outset");
+        put("text-decoration-style", "solid double dotted dashed wavy");
+        put("word-break", "normal break-all keep-all break-word auto-phrase manual");
+        put("overflow-wrap word-wrap", "normal break-word anywhere");
+        put("object-fit", "fill contain cover none scale-down");
+        put("pointer-events",
+            "auto none visiblepainted visiblefill visiblestroke visible painted fill stroke all bounding-box");
+        put("user-select", "auto none text all contain element");
+        put("border-collapse", "collapse separate");
+        put("table-layout", "auto fixed");
+        put("caption-side", "top bottom block-start block-end inline-start inline-end");
+        put("empty-cells", "show hide");
+        put("direction", "ltr rtl");
+        put("writing-mode", "horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr lr rl tb lr-tb rl-tb tb-rl");
+        put("isolation", "auto isolate");
+        put("backface-visibility", "visible hidden");
+        put("transform-style", "flat preserve-3d");
+        put("list-style-position", "inside outside");
+        put("resize", "none both horizontal vertical block inline");
+        put("font-kerning", "auto normal none");
+        put("column-fill", "auto balance balance-all");
+        put("column-span", "none all auto");
+        put("image-rendering", "auto smooth high-quality crisp-edges pixelated optimizespeed optimizequality");
+        put("content-visibility", "visible auto hidden");
+        put("container-type", "normal size inline-size scroll-state");
+        put("mask-type", "luminance alpha");
+        put("text-anchor", "start middle end");
+        put("fill-rule clip-rule", "nonzero evenodd");
+        put("stroke-linecap", "butt round square");
+        put("stroke-linejoin", "miter miter-clip round bevel arcs");
+        return t;
+    }();
+    return table;
+}
+
+// A colour by CSS's rules. The system's names and what depends on the element
+// are resolved later than a parse; and a mix of colours is checked by its parts then.
+bool isColor(std::string_view v) {
+    if (v.starts_with("#"))
+        return (v.size() == 4 || v.size() == 5 || v.size() == 7 || v.size() == 9) &&
+               std::all_of(v.begin() + 1, v.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    static const std::unordered_set<std::string_view> later = {
+        "currentcolor", "transparent", "accentcolor", "accentcolortext", "activetext", "buttonborder", "buttonface",
+        "buttontext", "canvas", "canvastext", "field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext",
+        "mark", "marktext", "selecteditem", "selecteditemtext", "visitedtext"};
+    if (later.count(v)) return true;
+    if (v.starts_with("color-mix(") || v.starts_with("light-dark(") || v.starts_with("contrast-color(")) return true;
+    if (v.find("from ") != std::string_view::npos || v.find("calc(") != std::string_view::npos) return true;
+    Color c;
+    return tryParseColor(std::string(v), c);
+}
+
+const std::unordered_set<std::string_view>& colorProperties() {
+    static const std::unordered_set<std::string_view> set = {
+        "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
+        "border-left-color", "column-rule-color", "text-decoration-color", "stop-color",
+    };
+    return set;
+}
+
+// Lengths, and the words each takes besides.
+const std::unordered_map<std::string_view, Words>& lengthProperties() {
+    static const std::unordered_map<std::string_view, Words> table = [] {
+        std::unordered_map<std::string_view, Words> t;
+        const auto put = [&](std::string_view names, std::string_view words) {
+            for (std::string_view n : split(names)) t[n] = split(words);
+        };
+        const std::string_view size =
+            "auto none min-content max-content fit-content stretch contain intrinsic min-intrinsic content";
+        put("width height min-width min-height max-width max-height flex-basis", size);
+        put("top right bottom left margin-top margin-right margin-bottom margin-left", "auto");
+        put("padding-top padding-right padding-bottom padding-left text-indent outline-offset", "");
+        put("border-top-width border-right-width border-bottom-width border-left-width outline-width column-rule-width",
+            "thin medium thick");
+        put("row-gap column-gap letter-spacing word-spacing", "normal");
+        put("column-width", "auto");
+        put("font-size",
+            "xx-small x-small small medium large x-large xx-large xxx-large smaller larger math");
+        return t;
+    }();
+    return table;
+}
+
+// The shorthands each word of which is a value of one longhand.
+const std::unordered_map<std::string_view, std::string_view>& eachWordOf() {
+    static const std::unordered_map<std::string_view, std::string_view> table = {
+        {"margin", "margin-top"}, {"padding", "padding-top"}, {"inset", "top"}, {"gap", "row-gap"},
+        {"border-width", "border-top-width"}, {"border-style", "border-top-style"},
+        {"border-color", "border-top-color"}, {"overflow", "overflow-x"},
+    };
+    return table;
+}
+
+bool isUnit(std::string_view unit) {
+    static const std::unordered_set<std::string_view> units = {
+        // Those css/length.cpp resolves.
+        "%", "px", "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin",
+        "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cm", "mm",
+        "q", "in", "pc", "pt"};
+    return units.count(unit) != 0;
+}
+
+bool has(const Words& words, std::string_view w) { return std::find(words.begin(), words.end(), w) != words.end(); }
+
+// What is known of a property, found once for each declaration parsed.
+struct Property {
+    enum class Takes : uint8_t { Anything, Words, Color, ColorOrAuto, Length } takes = Takes::Anything;
+    const Words* words = nullptr;  // the words of Words, and those Length takes besides
+    bool shorthand = false;
+    const Property* each = nullptr;  // a shorthand's each word is a value of this longhand
+};
+
+const Property* find(std::string_view p) {
+    static const std::unordered_map<std::string_view, Property> table = [] {
+        std::unordered_map<std::string_view, Property> t;
+        for (const PropertyDef& def : knownProperties()) t[def.name];
+        for (std::string_view n : kAlsoRead) t[n];
+        for (std::string_view n : kMissedByNobody) t[n];
+        for (const auto& [name, words] : keywordProperties()) t[name] = {Property::Takes::Words, &words};
+        for (const auto& [name, words] : lengthProperties()) t[name] = {Property::Takes::Length, &words};
+        for (std::string_view n : colorProperties()) t[n].takes = Property::Takes::Color;
+        for (std::string_view n : {"outline-color", "caret-color", "accent-color"}) t[n].takes = Property::Takes::ColorOrAuto;
+        for (std::string_view n : shorthandProperties()) {
+            t[n].shorthand = true;
+            if (const auto e = eachWordOf().find(n); e != eachWordOf().end()) t[n].each = &t[e->second];
+        }
+        return t;
+    }();
+    const auto it = table.find(p);
+    return it == table.end() ? nullptr : &it->second;
+}
+
+bool isLength(std::string_view v) {
+    double n = 0;
+    if (!v.empty() && v.front() == '+') v.remove_prefix(1);
+    const auto [end, ec] = htmlayout::from_chars_fp(v.data(), v.data() + v.size(), n);
+    if (ec != std::errc()) return false;
+    const std::string_view unit(end, static_cast<size_t>(v.data() + v.size() - end));
+    return unit.empty() ? n == 0.0 : unit == "px" || unit == "%" || isUnit(unit);
+}
+
+bool longhandTakes(const Property& p, std::string_view v) {
+    if (p.takes == Property::Takes::Anything || v.empty()) return true;
+    if (v.front() == '-' && v.size() > 1 && std::isalpha(static_cast<unsigned char>(v[1]))) return true;  // prefixed
+    switch (p.takes) {
+        case Property::Takes::Words:
+            // Two words are another syntax (`display: block flow`).
+            return has(*p.words, v) || v.find(' ') != std::string_view::npos;
+        case Property::Takes::ColorOrAuto:
+            if (v == "auto" || v == "invert") return true;
+            [[fallthrough]];
+        case Property::Takes::Color:
+            return isColor(v);
+        case Property::Takes::Length:
+            return isLength(v) || has(*p.words, v) || v.find_first_of("( ") != std::string_view::npos;
+        case Property::Takes::Anything: break;
+    }
+    return true;
+}
+
+std::string lower(std::string_view s) {
+    const size_t from = s.find_first_not_of(" \t\n\r\f");
+    if (from == std::string_view::npos) return {};
+    std::string out(s.substr(from, s.find_last_not_of(" \t\n\r\f") - from + 1));
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// How many letters apart, a swap of two neighbours counting as one; more than
+// `most` is told as `most` + 1.
+int apart(std::string_view a, std::string_view b, int most) {
+    if (std::abs(static_cast<int>(a.size()) - static_cast<int>(b.size())) > most) return most + 1;
+    std::vector<int> two(b.size() + 1), one(b.size() + 1), now(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j) one[j] = static_cast<int>(j);
+    for (size_t i = 1; i <= a.size(); ++i) {
+        now[0] = static_cast<int>(i);
+        for (size_t j = 1; j <= b.size(); ++j) {
+            now[j] = std::min({one[j] + 1, now[j - 1] + 1, one[j - 1] + (a[i - 1] != b[j - 1])});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) now[j] = std::min(now[j], two[j - 2] + 1);
+        }
+        std::swap(two, one);
+        std::swap(one, now);
+    }
+    return std::min(one[b.size()], most + 1);
+}
+
+template <class Range, class Name>
+std::string nearestOf(std::string_view to, const Range& range, Name name) {
+    int best = to.size() < 5 ? 2 : 3;  // one letter off in a short word, two in a longer
+    std::string found;
+    for (const auto& r : range) {
+        const std::string_view n = name(r);
+        const int d = apart(to, n, best - 1);
+        if (d > 0 && d < best) {
+            best = d;
+            found = std::string(n);
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+bool isReadProperty(std::string_view p) {
+    return find(p) && std::find(std::begin(kMissedByNobody), std::end(kMissedByNobody), p) == std::end(kMissedByNobody);
+}
+
+DeclarationProblem checkDeclaration(std::string_view property, std::string_view value) {
+    if (property.starts_with("--")) return DeclarationProblem::None;
+    const std::string p = lower(property);
+    const Property* known = find(p);
+    if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
+    if (known->takes == Property::Takes::Anything && !known->shorthand) return DeclarationProblem::None;
+    if (value.find("var(") != std::string_view::npos || value.find("env(") != std::string_view::npos ||
+        value.find("attr(") != std::string_view::npos)
+        return DeclarationProblem::None;
+    const std::string v = lower(value);
+    if (v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
+        return DeclarationProblem::None;
+    if (known->shorthand) {
+        if (known->each && v.find('(') == std::string::npos) {
+            for (size_t i = 0; i < v.size();) {
+                const size_t end = std::min(v.find(' ', i), v.size());
+                if (!longhandTakes(*known->each, std::string_view(v).substr(i, end - i))) return DeclarationProblem::BadValue;
+                i = end + 1;
+            }
+        }
+        if (p == "line-clamp" && !v.empty() && expandShorthand(p, v).empty()) return DeclarationProblem::BadValue;
+        return DeclarationProblem::None;
+    }
+    return longhandTakes(*known, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+}
+
+std::string nearestDeclaration(std::string_view property, std::string_view value) {
+    const std::string p = lower(property), v = lower(value);
+    if (!find(p)) {
+        static const std::vector<std::string> names = [] {
+            std::vector<std::string> out;
+            for (const PropertyDef& def : knownProperties()) out.push_back(def.name);
+            for (std::string_view n : {"margin", "padding", "inset", "border", "border-top", "border-right", "border-bottom",
+                                       "border-left", "border-width", "border-style", "border-color", "flex", "flex-flow",
+                                       "background", "font", "list-style", "columns", "column-rule", "container", "grid-template"})
+                out.emplace_back(n);
+            return out;
+        }();
+        return nearestOf(p, names, [](const std::string& s) { return std::string_view(s); });
+    }
+    const auto k = keywordProperties().find(p);
+    if (k == keywordProperties().end()) return {};
+    return nearestOf(v, k->second, [](std::string_view s) { return s; });
+}
+
+}  // namespace htmlayout::css

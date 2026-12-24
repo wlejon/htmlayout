@@ -2,6 +2,8 @@ add_library(htmlayout_css STATIC
     tokenizer.cpp
     parser.cpp
     supports.cpp
+    check.cpp
+    explain.cpp
     media_query.cpp
     selector.cpp
     selector_match.cpp

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <variant>
@@ -37,6 +38,7 @@ struct Token {
     std::string value;      // the text content
     double numeric = 0.0;   // for Number/Percentage/Dimension
     std::string unit;       // for Dimension (px, em, etc.)
+    uint32_t line = 1;      // where it starts, from 1
 };
 
 // Tokenize a CSS string into a vector of tokens

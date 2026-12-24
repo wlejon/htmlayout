@@ -71,6 +71,9 @@ float resolveSingleLength(const std::string& value, float referenceSize, float f
     // Dispatched on length first, so `px` — far and away the common case — is
     // reached in one compare instead of walking past thirteen others.
     std::string_view unit(ptr, static_cast<size_t>(end - ptr));
+    // The small, large and dynamic viewports are the one there is: no bar of
+    // the browser's own comes and goes over it.
+    if (unit.size() >= 3 && unit[1] == 'v' && (unit[0] == 'd' || unit[0] == 's' || unit[0] == 'l')) unit.remove_prefix(1);
     // Viewport units resolve against the real viewport (set by layoutTree). When a
     // viewport dimension is unknown (0), fall back to the percentage reference.
     const auto vwRef = [&] { return g_viewportWidth  > 0.0f ? g_viewportWidth  : referenceSize; };
@@ -81,12 +84,15 @@ float resolveSingleLength(const std::string& value, float referenceSize, float f
         return num;
     case 1:
         if (unit[0] == '%') return num * referenceSize / 100.0f;
+        if (unit[0] == 'Q' || unit[0] == 'q') return num * 96.0f / 101.6f;
         break;
     case 2:
         if (unit == "px") return num;
         if (unit == "em") return num * fontSize;
         if (unit == "vw") return num * vwRef() / 100.0f;
         if (unit == "vh") return num * vhRef() / 100.0f;
+        if (unit == "vi") return num * vwRef() / 100.0f;
+        if (unit == "vb") return num * vhRef() / 100.0f;
         if (unit == "pt") return num * 96.0f / 72.0f;
         if (unit == "ch") return num * (g_chPx > 0.0f ? g_chPx : fontSize * 0.5f);
         if (unit == "ex") return num * (g_exPx > 0.0f ? g_exPx : fontSize * 0.5f);

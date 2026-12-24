@@ -227,6 +227,31 @@ void Cascade::addStylesheet(const Stylesheet& sheet, void* scope,
     addRebasedStylesheet(changed ? rebased : sheet, scope, media, origin);
 }
 
+void Cascade::tellProblems(const Stylesheet& sheet) const {
+    if (!problemSink_) return;
+    const auto list = [&](const std::string& selector, const std::vector<Declaration>& declarations) {
+        for (const Declaration& d : declarations) {
+            if (d.problem == DeclarationProblem::None) continue;
+            const bool fallback = d.problem == DeclarationProblem::BadValue &&
+                                  std::any_of(declarations.begin(), declarations.end(), [&](const Declaration& o) {
+                                      return o.property == d.property && o.problem == DeclarationProblem::None;
+                                  });
+            if (!fallback) problemSink_(sheet, selector, d);
+        }
+    };
+    const auto rules = [&](const std::vector<Rule>& rs) { for (const Rule& r : rs) list(r.selector, r.declarations); };
+    const auto media = [&](const std::vector<MediaBlock>& ms) { for (const MediaBlock& m : ms) rules(m.rules); };
+    rules(sheet.rules);
+    media(sheet.mediaBlocks);
+    for (const LayerBlock& l : sheet.layerBlocks) {
+        rules(l.rules);
+        media(l.mediaBlocks);
+    }
+    for (const ContainerBlock& c : sheet.containerBlocks) rules(c.rules);
+    for (const KeyframeBlock& k : sheet.keyframes)
+        for (const KeyframeStop& s : k.stops) list("@keyframes " + k.name, s.declarations);
+}
+
 void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
                                    const MediaContext* media, Origin origin) {
     ++generation_;
@@ -251,6 +276,7 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
 
             Stylesheet imported = parse(css);
             imported.baseUrl = std::move(importedBase);
+            imported.file = urlRebaser_ ? urlRebaser_(imp.url, sheet.baseUrl) : imp.url;
 
             // If import specifies a layer, wrap all imported rules in that
             // layer; a bare `layer` is an anonymous one, which the parser
@@ -284,6 +310,10 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
             addStylesheet(imported, scope, media, origin);
         }
     }
+
+    tellProblems(sheet);
+    const uint32_t source = static_cast<uint32_t>(sheets_.size());
+    sheets_.push_back({sheet.file, sheet.firstLine});
 
     // Store @font-face rules
     for (auto& ff : sheet.fontFaces) {
@@ -385,7 +415,7 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
         if (p.container) queries = queriesOf(p.container);
         auto selectors = parseSelectorList(p.rule->selector);
         for (auto& sel : selectors) {
-            rules_.push_back({std::move(sel), p.rule->declarations, scope, nextOrder_++,
+            rules_.push_back({std::move(sel), p.rule->declarations, scope, nextOrder_++, source,
                               p.layerIdx, origin, queries});
             if (p.rule->startingStyle) {
                 rules_.back().startingStyle = true;
@@ -673,6 +703,7 @@ void Cascade::clear() {
     rules_.clear();
     keyframes_.clear();
     fontFaces_.clear();
+    sheets_.clear();
     pseudoRules_.clear();
     idRules_.clear();
     classRules_.clear();

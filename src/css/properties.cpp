@@ -403,7 +403,7 @@ const std::string& initialValueRef(std::string_view property) {
     return def ? def->initialValue : empty;
 }
 
-bool isShorthandProperty(std::string_view property) {
+const std::unordered_set<std::string_view>& shorthandProperties() {
     // The overwhelming majority of declarations name a longhand that has no
     // branch in expandShorthand() and falls straight through to the identity
     // return — but only after splitValue() has tokenised the value and the
@@ -446,8 +446,10 @@ bool isShorthandProperty(std::string_view property) {
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
         "mask", "-webkit-mask", "scroll-padding", "scroll-margin",
     };
-    return kExpandable.find(property) != kExpandable.end();
+    return kExpandable;
 }
+
+bool isShorthandProperty(std::string_view property) { return shorthandProperties().count(property) != 0; }
 
 // `animation` (CSS Animations 1 §3.1): comma-separated layers, each
 //   <time> || <easing-function> || <time> || <iteration-count> ||
