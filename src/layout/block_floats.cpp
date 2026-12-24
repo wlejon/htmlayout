@@ -191,19 +191,21 @@ void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float f
 // positioned at the fieldset's border-box top — and the fieldset content
 // is pushed down below it (the legend's margin box replaces the block-
 // start border in the flow). Laid out here, then skipped in the loop.
+LayoutNode* fieldsetLegendOf(LayoutNode* node) {
+    const std::string_view ntag = node->tagName();
+    if (ntag != "fieldset" && ntag != "FIELDSET") return nullptr;
+    for (auto* c : getLayoutChildren(node)) {
+        if (c->isTextNode()) continue;
+        if (styleVal(c, Prop::Display) == "none") continue;
+        const std::string_view ctag = c->tagName();
+        return ctag == "legend" || ctag == "LEGEND" ? c : nullptr;  // only the first in-flow child can be it
+    }
+    return nullptr;
+}
+
 LayoutNode* layoutFieldsetLegend(LayoutNode* node, float childAvailable,
                                  TextMetrics& metrics, float& cursorY) {
-    LayoutNode* fieldsetLegend = nullptr;
-    std::string_view ntag = node->tagName();
-    if (ntag == "fieldset" || ntag == "FIELDSET") {
-        for (auto* c : getLayoutChildren(node)) {
-            if (c->isTextNode()) continue;
-            if (styleVal(c, Prop::Display) == "none") continue;
-            std::string_view ctag = c->tagName();
-            if (ctag == "legend" || ctag == "LEGEND") fieldsetLegend = c;
-            break; // only the first in-flow child can be the legend
-        }
-    }
+    LayoutNode* fieldsetLegend = fieldsetLegendOf(node);
     if (fieldsetLegend) {
         layoutNode(fieldsetLegend, childAvailable, metrics);
         auto& lb = fieldsetLegend->box;

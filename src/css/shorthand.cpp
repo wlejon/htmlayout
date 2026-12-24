@@ -748,8 +748,45 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     }
 
     // grid-template shorthand — just store sub-properties
+    // grid-template: none | <rows> / <columns> | [ <names>? "areas" <size>?
+    // <names>? ]+ [ / <columns> ]? — a row with no size is auto.
     if (property == "grid-template") {
-        return {{property, value}};
+        std::string rows, areas, columns;
+        std::string* into = &rows;
+        bool sized = true;
+        const auto add = [](std::string& to, std::string_view s) {
+            if (!to.empty()) to += ' ';
+            to += s;
+        };
+        for (size_t i = 0; i < value.size();) {
+            const char c = value[i];
+            if (std::isspace(static_cast<unsigned char>(c))) { ++i; continue; }
+            if (c == '/') { into = &columns; ++i; continue; }
+            size_t end = i + 1;
+            if (c == '"' || c == '\'') {
+                end = value.find(c, i + 1);
+                end = end == std::string::npos ? value.size() : end + 1;
+                if (!sized) add(rows, "auto");
+                sized = false;
+                add(areas, std::string_view(value).substr(i, end - i));
+            } else {
+                int depth = c == '(' || c == '[';
+                while (end < value.size() && (depth > 0 || (!std::isspace(static_cast<unsigned char>(value[end])) && value[end] != '/' && value[end] != '"' && value[end] != '\''))) {
+                    if (value[end] == '(' || value[end] == '[') ++depth;
+                    if (value[end] == ')' || value[end] == ']') --depth;
+                    ++end;
+                }
+                if (into == &rows && c != '[') sized = true;
+                // Names after an unsized row stand past it.
+                if (into == &rows && c == '[' && !sized && !areas.empty()) { add(rows, "auto"); sized = true; }
+                add(*into, std::string_view(value).substr(i, end - i));
+            }
+            i = end;
+        }
+        if (!sized) add(rows, "auto");
+        return {{"grid-template-rows", rows.empty() ? "none" : rows},
+                {"grid-template-columns", columns.empty() ? "none" : columns},
+                {"grid-template-areas", areas.empty() ? "none" : areas}};
     }
 
     // place-items shorthand: align-items justify-items

@@ -122,6 +122,9 @@ namespace htmlayout::layout {
     X(TextTransform,       "text-transform")        \
     X(Top,                 "top")                   \
     X(Transform,           "transform")             \
+    X(Translate,           "translate")             \
+    X(Rotate,              "rotate")                \
+    X(Scale,               "scale")                 \
     X(TransformOrigin,     "transform-origin")      \
     X(VerticalAlign,       "vertical-align")        \
     X(Visibility,          "visibility")            \

@@ -2,6 +2,7 @@
 #include "layout/flex_items.h"
 #include "layout/grid_tracks.h"
 #include "layout/formatting_context.h"
+#include "layout/block_internal.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -38,6 +39,11 @@ float clampToMinMax(const LayoutNode* n, float v, Prop minP, Prop maxP, float ar
     if (hi >= 0 && v > hi) v = hi;
     if (lo >= 0 && v < lo) v = lo;
     return v;
+}
+
+bool scrollsVertically(const LayoutNode* n) {
+    const auto scrolls = [](const std::string& v) { return v == "auto" || v == "scroll" || v == "hidden"; };
+    return scrolls(styleVal(n, Prop::OverflowY)) || scrolls(styleVal(n, Prop::Overflow));
 }
 
 float edgesH(const LayoutBox& b) { return b.padding.left + b.padding.right + b.border.left + b.border.right; }
@@ -165,6 +171,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         int rowSpan, colSpan;
         std::string justify, align;   // used self-alignment; "start" beside an auto margin
         bool text = false;            // an anonymous item: a text node of the container's own
+        bool fresh = false;          // laid out by this visit of the container
         float textW = 0.0f, textMin = 0.0f;   // its one line, and its widest word
     };
     std::vector<GridItem> items;
@@ -179,7 +186,9 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         return std::string(media ? "start" : "stretch");
     };
 
+    const LayoutNode* legend = fieldsetLegendOf(node);
     for (auto* child : getLayoutChildren(node)) {
+        if (child == legend) continue;
         if (child->isTextNode()) {
             GridItem item{};
             if (!measureTextItem(node, child, fontSize, metrics, &item.textMin)) continue;
@@ -492,6 +501,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Layout items to determine content sizes for auto tracks
     std::vector<float> colContentSizes(numCols, 0);
     std::vector<float> rowContentSizes(numRows, 0);
+    std::vector<float> rowMinSizes(numRows, 0);   // rowContentSizes, what scrolls counted as nothing
 
     for (auto& item : items) {
         if (item.text) continue;
@@ -500,6 +510,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (item.node->box.dirty || !(item.node->gridMeasuredAtW == itemAvail)) {
             item.node->availableHeight = 0.0f;
             layoutNode(item.node, itemAvail, metrics);
+            item.fresh = true;
             item.node->gridMeasuredAtW = itemAvail;
             item.node->gridMeasuredOuterW = item.node->box.fullWidth() +
                 item.node->box.margin.left + item.node->box.margin.right;
@@ -643,6 +654,7 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             const float textH = wrapFlexTextItem(node, item.node, std::min(item.textW, itemWidth), item.textW,
                                                  fontSize, metrics);
             if (item.row < static_cast<int>(numRows))
+                rowMinSizes[item.row] = std::max(rowMinSizes[item.row], textH),
                 rowContentSizes[item.row] = std::max(rowContentSizes[item.row], textH);
             continue;
         }
@@ -669,28 +681,34 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         bool laidNow = beginLayoutNode(item.node, itemWidth);
         if (laidNow) {
             if (!alreadyVisited) {
+                item.fresh = true;
                 layoutNode(item.node, itemWidth, metrics);
             } else if (!(item.node->cachedAvailWidth == itemWidth) ||
                        !(item.node->cachedOverrideWidth == item.node->overrideContentWidth) ||
                        !(item.node->cachedAvailHeight == item.node->availableHeight)) {
                 item.node->box.contentRect.width = 0.0f;
                 item.node->box.contentRect.height = 0.0f;
+                item.fresh = true;
                 layoutNode(item.node, itemWidth, metrics);
             }
         }
 
-        if (laidNow || std::isnan(item.node->gridNaturalContentW)) {
+        // Its natural size is what this visit laid out. One laid out by an
+        // earlier visit of the same pass holds the size it was stretched to
+        // then, and its natural size is the one kept from there.
+        const bool fresh = item.fresh;
+        if (fresh || std::isnan(item.node->gridNaturalContentW)) {
             item.node->gridNaturalContentW = item.node->box.contentRect.width;
         }
         if (autoW) {
             if (item.justify == "stretch") {
                 stretchAcross(item.node, itemWidth);
-            } else if (!laidNow && !std::isnan(item.node->gridNaturalContentW)) {
+            } else if (!fresh && !std::isnan(item.node->gridNaturalContentW)) {
                 item.node->box.contentRect.width = item.node->gridNaturalContentW;
             }
         }
 
-        if (laidNow || std::isnan(item.node->gridNaturalOuterH)) {
+        if (fresh || std::isnan(item.node->gridNaturalOuterH)) {
             item.node->gridNaturalOuterH = item.node->box.fullHeight() +
                 item.node->box.margin.top + item.node->box.margin.bottom;
             item.node->gridNaturalContentH = item.node->box.contentRect.height;
@@ -700,11 +718,29 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         float itemH = item.node->gridNaturalOuterH;
         if (item.rowSpan == 1 && item.row < static_cast<int>(numRows)) {
             rowContentSizes[item.row] = std::max(rowContentSizes[item.row], itemH);
+            // The least it can be (Grid §6.6): its min-height, and nothing for
+            // one that scrolls and sets none. In a grid of a set height its
+            // row takes the room there is, not the whole content.
+            float least = itemH;
+            const LayoutBox& b = item.node->box;
+            const std::string& minH = styleVal(item.node, Prop::MinHeight);
+            if (isAuto(h) && (scrollsVertically(item.node) || (!isAuto(minH) && minH.back() != '%' && !isIntrinsicSizingKeyword(minH)))) {
+                const float margins = b.margin.top + b.margin.bottom;
+                const float set = isAuto(minH) || minH.back() == '%' ? 0.0f : std::max(0.0f, resolveLength(minH, 0, fontSize));
+                least = margins + (styleVal(item.node, Prop::BoxSizing) == "border-box" ? std::max(set, edgesV(b)) : set + edgesV(b));
+                least = std::min(least, itemH);
+            }
+            rowMinSizes[item.row] = std::max(rowMinSizes[item.row], least);
         }
     }
 
-    auto rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowContentSizes, rowContentSizes,
-                                 rowContentSizes);
+    // The automatic minimum is an auto row's (a bare fr's too); min-content
+    // and max-content rows are as tall as the content all the same.
+    for (size_t r = 0; r < numRows; r++) {
+        const TrackSize& t = rowTracks[r];
+        if (rowAvailable <= 0 || t.kind == TrackSize::MinContent || t.kind == TrackSize::MaxContent) rowMinSizes[r] = rowContentSizes[r];
+    }
+    auto rowSizes = resolveTrackSizes(rowTracks, rowAvailable, rowGap, rowMinSizes, rowContentSizes, rowMinSizes);
 
     if (stretchesTracks(alignContent)) stretchAuto(rowSizes, rowTracks, rowAvailable, rowGap);
     const Distribution rowDist = distribute(alignContent, rowSizes, rowAvailable, rowGap);
@@ -749,15 +785,17 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 Prop::MinHeight, Prop::MaxHeight, areaH, padBorderV, fontSize);
             float naturalH = item.node->gridNaturalContentH;
             if (std::isnan(naturalH)) naturalH = item.node->box.contentRect.height;
-            const bool grew = (ch > 0.0f) && (ch > naturalH + 0.01f);
-            const float targetAvailH = grew ? (ch + padBorderV) : 0.0f;
+            // A stretched height is definite (Grid §6.2), shorter than the
+            // content too: a pane inside scrolls because its height is this.
+            const bool resized = ch > 0.0f && std::abs(ch - naturalH) > 0.01f;
+            const float targetAvailH = resized ? (ch + padBorderV) : 0.0f;
             const bool availHChanged = !(item.node->cachedAvailHeight == targetAvailH);
-            if (grew || availHChanged) {
+            if (resized || availHChanged) {
                 item.node->availableHeight = targetAvailH;
                 if (beginLayoutNode(item.node, areaW)) {
-                    // Only preset a definite content height when actually stretching (grew);
-                    // shrinking back to natural height must enter with 0 (indefinite) just like fresh layout.
-                    item.node->box.contentRect.height = grew ? ch : 0.0f;
+                    // Back at its natural height it must enter with 0
+                    // (indefinite), just like fresh layout.
+                    item.node->box.contentRect.height = resized ? ch : 0.0f;
                     layoutNode(item.node, areaW, metrics);
                 }
                 if (isAuto(styleVal(item.node, Prop::Width)) && justifySelfPos == "stretch")

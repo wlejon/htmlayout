@@ -454,7 +454,12 @@ static void testGridShorthandExpansion() {
     check(r.size() == 1 && r[0].property == "grid-area", "grid-area stored as-is");
 
     r = expandShorthand("grid-template", "100px 1fr / auto 200px");
-    check(r.size() == 1 && r[0].property == "grid-template", "grid-template stored as-is");
+    check(r.size() == 3 && r[0].value == "100px 1fr" && r[1].value == "auto 200px" && r[2].value == "none",
+          "grid-template: rows / columns");
+    r = expandShorthand("grid-template", "[a] \"t n o\" 20px [b] \"t b a\" / 64px minmax(0, 1fr) auto");
+    check(r.size() == 3 && r[0].value == "[a] 20px [b] auto" && r[1].value == "64px minmax(0, 1fr) auto" &&
+              r[2].value == "\"t n o\" \"t b a\"",
+          "grid-template: areas with their rows");
 }
 
 void testCoverageExtra() {

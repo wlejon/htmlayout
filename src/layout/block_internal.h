@@ -79,6 +79,8 @@ std::pair<float, float> blockAvailableAtY(const std::vector<BlockFloatRect>& flo
 void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float fontSize,
                      TextMetrics& metrics, std::vector<BlockFloatRect>& floats);
 
+// A fieldset's legend, which is no item of its flex or grid.
+LayoutNode* fieldsetLegendOf(LayoutNode* node);
 LayoutNode* layoutFieldsetLegend(LayoutNode* node, float childAvailable,
                                  TextMetrics& metrics, float& cursorY);
 

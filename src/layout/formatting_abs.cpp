@@ -32,8 +32,10 @@ bool isContainingBlock(LayoutNode* node) {
     if (pos == "relative" || pos == "absolute" || pos == "fixed" || pos == "sticky")
         return true;
     // transform, filter, and perspective also create containing blocks
-    const std::string& transform = styleVal(node, Prop::Transform);
-    if (!transform.empty() && transform != "none") return true;
+    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale}) {
+        const std::string& t = styleVal(node, p);
+        if (!t.empty() && t != "none") return true;
+    }
     const std::string& filter = styleVal(node, Prop::Filter);
     if (!filter.empty() && filter != "none") return true;
     // CSS Containment L2: contain: layout or contain: paint creates a containing block

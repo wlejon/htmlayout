@@ -1,4 +1,5 @@
 #include "layout/formatting_context.h"
+#include "layout/block_internal.h"
 #include "css/length.h"
 #include "layout/text.h"
 #include "../from_chars_compat.h"
@@ -336,6 +337,19 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
     } else {
         // block, list-item, or anything else defaults to block layout
         layoutBlock(node, availableWidth, metrics);
+    }
+
+    // The legend of a fieldset laid out as flex or grid stands in its border,
+    // above the items.
+    if (display == "flex" || display == "grid" || display == "inline-flex" || display == "inline-grid") {
+        float push = 0.0f;
+        if (LayoutNode* legend = layoutFieldsetLegend(node, node->box.contentRect.width, metrics, push); legend && push > 0.0f) {
+            for (auto* child : getLayoutChildren(node))
+                if (child != legend) child->box.contentRect.y += push;
+            const std::string& h = styleVal(node, Prop::Height);
+            if (h.empty() || h == "auto") node->box.contentRect.height += push;
+            node->box.naturalHeight += push;
+        }
     }
 
     // CSS Containment L2: contain: size — override content-based sizing

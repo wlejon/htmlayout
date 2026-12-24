@@ -13,7 +13,7 @@ namespace htmlayout::layout {
 using layout::styleVal;
 
 float resolveDim(const std::string& value, float available, float fontSize) {
-    if (value.empty() || value == "auto" || value == "none") return -1.0f;
+    if (value.empty() || value == "auto" || value == "none" || isIntrinsicSizingKeyword(value)) return -1.0f;
     return resolveLength(value, available, fontSize);
 }
 

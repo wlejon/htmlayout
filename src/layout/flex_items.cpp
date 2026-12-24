@@ -1,5 +1,6 @@
 #include "layout/flex_items.h"
 #include "layout/formatting_context.h"
+#include "layout/block_internal.h"
 #include "layout/text.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -15,7 +16,7 @@ using layout::styleVal;
 namespace {
 
 float resolveFlexDim(const std::string& value, float available, float fontSize) {
-    if (value.empty() || value == "auto" || value == "none") return -1.0f;
+    if (value.empty() || value == "auto" || value == "none" || isIntrinsicSizingKeyword(value)) return -1.0f;
     return resolveLength(value, available, fontSize);
 }
 
@@ -164,7 +165,9 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,
                                 TextMetrics& metrics, std::vector<FlexItem>& items) {
+    const LayoutNode* legend = fieldsetLegendOf(node);
     for (auto* child : getLayoutChildren(node)) {
+        if (child == legend) continue;
         if (child->isTextNode()) {
             float widestWord = 0.0f;
             if (!measureTextItem(node, child, fontSize, metrics, isRow ? &widestWord : nullptr)) continue;

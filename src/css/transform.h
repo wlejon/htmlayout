@@ -99,4 +99,8 @@ float parsePerspective(std::string_view val);
 // Build a CSS perspective matrix for distance d. Returns identity if d<=0.
 Matrix3D makePerspectiveMatrix(float d);
 
+/// The translate, rotate, scale and transform properties as one transform list,
+/// in the order they apply (CSS Transforms 2 §5); empty for none.
+std::string combineTransform(std::string_view translate, std::string_view rotate, std::string_view scale, std::string_view transform);
+
 } // namespace htmlayout::css

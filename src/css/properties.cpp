@@ -159,6 +159,9 @@ const std::vector<PropertyDef>& knownProperties() {
 
         // Transforms
         {"transform",         "none",       false},
+        {"translate",         "none",       false},
+        {"rotate",            "none",       false},
+        {"scale",             "none",       false},
         {"transform-origin",  "50% 50%",    false},
         {"transform-style",   "flat",       false},
         {"perspective",       "none",       false},

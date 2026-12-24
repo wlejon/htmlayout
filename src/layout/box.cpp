@@ -198,8 +198,10 @@ bool createsStackingContext(const LayoutNode* node) {
         } catch (...) {}
     }
     // transform other than none
-    const std::string& tr = styleVal(node, Prop::Transform);
-    if (!tr.empty() && tr != "none") return true;
+    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale}) {
+        const std::string& tr = styleVal(node, p);
+        if (!tr.empty() && tr != "none") return true;
+    }
     // filter other than none
     const std::string& ft = styleVal(node, Prop::Filter);
     if (!ft.empty() && ft != "none") return true;
@@ -262,7 +264,7 @@ bool establishesFixedContainingBlock(const LayoutNode* node) {
         const std::string& v = styleVal(node, p);
         return !v.empty() && v != "none";
     };
-    if (set(Prop::Transform) || set(Prop::Filter)) return true;
+    if (set(Prop::Transform) || set(Prop::Translate) || set(Prop::Rotate) || set(Prop::Scale) || set(Prop::Filter)) return true;
     const std::string& c = styleVal(node, Prop::Contain);
     return c.find("paint") != std::string::npos ||
            c.find("layout") != std::string::npos ||
@@ -459,7 +461,8 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
 
     // Fold in this node's own transform — its whole box + subtree move together,
     // mirroring hitTestRecursive's forward transform about transform-origin.
-    const std::string& transform = styleVal(node, Prop::Transform);
+    const std::string transform = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
+                                                       styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
     if (!transform.empty() && transform != "none") {
         css::Matrix2D mat = css::parseTransform(transform, bw, bh);
         if (!mat.isIdentity()) {
@@ -601,7 +604,8 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // around transform-origin. Must be computed after bw/bh are known so
     // percentage translates/origins resolve against the element's border box.
     float testX = x, testY = y;
-    const std::string& transform = styleVal(node, Prop::Transform);
+    const std::string transform = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
+                                                       styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
     if (!transform.empty() && transform != "none") {
         css::Matrix2D mat = css::parseTransform(transform, bw, bh);
         if (!mat.isIdentity()) {

@@ -15,7 +15,7 @@ using layout::styleVal;
 namespace {
 
 float resolveDim(const std::string& value, float available, float fontSize) {
-    if (value.empty() || value == "auto" || value == "none") return -1.0f;
+    if (value.empty() || value == "auto" || value == "none" || isIntrinsicSizingKeyword(value)) return -1.0f;
     return resolveLength(value, available, fontSize);
 }
 
@@ -218,7 +218,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     const bool isWrapReverse = (flexWrap == "wrap-reverse");
     if (isWrapReverse) std::reverse(lines.begin(), lines.end());
     auto flipCrossAlign = [&](const std::string& a) -> std::string {
-        if (!isWrapReverse) return a;
+        if (!isWrapReverse) return a == "end" || a == "self-end" ? "flex-end" : a == "start" || a == "self-start" ? "flex-start" : a;
         if (a == "flex-start" || a == "start") return "flex-end";
         if (a == "flex-end" || a == "end") return "flex-start";
         // wrap-reverse packs lines at the cross-end edge when alignment
@@ -657,11 +657,16 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
         float mainCursor = 0;
         float gap = gapMain;
+        // start and end are the writing direction's, left and right the
+        // screen's; only the flex- values turn with flex-direction.
+        const bool turned = flexDir == "row-reverse" || flexDir == "column-reverse";
+        const bool packsAtEnd = justifyContent == "flex-end" || justifyContent == (turned ? "start" : "end") ||
+                                (isRow && justifyContent == (isReverse ? "left" : "right"));
         if (autoMainMargins == 0) {
             // Only apply justify-content when there are no auto margins
             if (justifyContent == "center") {
                 mainCursor = freeMain / 2.0f;
-            } else if (justifyContent == "flex-end") {
+            } else if (packsAtEnd) {
                 mainCursor = freeMain;
             } else if (justifyContent == "space-between" && line.items.size() > 1) {
                 gap = gapMain + freeMain / (line.items.size() - 1);
