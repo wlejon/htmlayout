@@ -322,6 +322,7 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
             if (name == "indeterminate") return elem.isIndeterminate();
             if (name == "target") return elem.isTarget();
             if (name == "modal") return elem.isModal();
+            if (name == "popover-open") return elem.isPopoverOpen();
             if (name == "not") {
                 for (auto& compound : ss.selectorListArg) {
                     if (matchCompound(compound, elem)) return false;

@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -222,6 +223,64 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                      insideMarkerInlineSize(node, fontSize, metrics);
 
     const bool canWrap = whiteSpace != "nowrap" && whiteSpace != "pre";
+
+    // text-wrap: balance | pretty (CSS Text 4 §6.3). Lines are built to a
+    // narrower measure than the box when that leaves as many of them: the
+    // narrowest there is, or the widest whose last line is no scrap. A run
+    // floats narrow, or one cut inside a word, breaks as usual.
+    float measure = std::numeric_limits<float>::infinity();
+    const std::string& wrapStyle = styleVal(node, Prop::TextWrapStyle);
+    if (canWrap && (wrapStyle == "balance" || wrapStyle == "pretty") &&
+        std::none_of(items.begin(), items.end(), [](const IFCItem& it) { return it.isFloat; }) &&
+        (!env.band || env.band(cursorY, strut.lineHeight).second - env.band(cursorY, strut.lineHeight).first >= childAvailable)) {
+        constexpr int kMostLines = 10;
+        // How many lines a measure makes, and how wide the last is; 0 when
+        // something does not fit it.
+        auto linesAt = [&](float width, float& last) {
+            int count = 1;
+            float x = textIndent;
+            size_t start = 0;
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (items[i].forceBreak) {
+                    if (i + 1 < items.size()) { ++count; x = 0; start = i + 1; }
+                    continue;
+                }
+                const bool space = isSpaceItem(items[i]) || items[i].dropped;
+                if (!space && x + items[i].width - items[i].hangW > width + kFitSlack) {
+                    size_t at = i;
+                    while (at > start && !canBreakBetween(at - 1, at)) --at;
+                    if (at == start) return 0;
+                    ++count;
+                    x = 0;
+                    start = at;
+                    for (size_t k = at; k < i; ++k) x += items[k].width;
+                    if (x + items[i].width - items[i].hangW > width + kFitSlack) return 0;
+                }
+                x += items[i].width;
+            }
+            last = x;
+            return count;
+        };
+        float last = 0;
+        const int count = linesAt(childAvailable, last);
+        const bool balance = wrapStyle == "balance";
+        const float scrap = childAvailable * 0.25f;
+        if (count > 1 && count <= kMostLines && (balance || last < scrap)) {
+            float lo = 0, hi = childAvailable;
+            for (int step = 0; step < 16 && hi - lo > 0.5f; ++step) {
+                const float mid = (lo + hi) * 0.5f;
+                if (linesAt(mid, last) != count) {
+                    lo = mid;   // too narrow
+                } else if (balance) {
+                    measure = hi = mid;
+                } else if (last >= scrap) {
+                    measure = lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+        }
+    }
     {
         // Each line is built in the band the floats leave free at its top.
         float lineY = cursorY;
@@ -310,7 +369,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 emitLine(i + 1, true);
                 continue;
             }
-            const float lineAvail = (curR - curL) - (lines.empty() ? textIndent : 0.0f);
+            const float lineAvail = std::min(curR - curL, measure) - (lines.empty() ? textIndent : 0.0f);
             // A collapsible space never forces a wrap: trailing whitespace
             // "hangs" past the line edge (CSS Text white-space processing)
             // rather than moving to the next line. It is still added to

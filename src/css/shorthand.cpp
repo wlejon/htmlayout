@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -357,6 +358,19 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     // -webkit-mask-*: the unprefixed longhand, the value as written.
     if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
+
+    // text-wrap: whether lines wrap, which white-space says here, and how.
+    if (property == "text-wrap") {
+        std::vector<ExpandedDecl> out;
+        std::string style = "auto";
+        std::istringstream words(value);
+        for (std::string w; words >> w;) {
+            if (w == "nowrap") out.push_back({"white-space", "nowrap"});
+            else if (w != "wrap") style = w;
+        }
+        out.push_back({"text-wrap-style", style});
+        return out;
+    }
 
     // mask / -webkit-mask: its layers read as background's are (image,
     // position / size, repeat), set on the mask longhands. `mask` itself is

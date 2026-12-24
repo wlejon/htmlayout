@@ -33,8 +33,13 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
 // resolveFontFeatures(), interned: the returned view stays valid for the life
 // of the process. All at `normal` (or empty) return an empty view
 // without taking the intern lock. Safe to call from any thread.
+//
+// `tabSize` (tab-size) is no OpenType feature, but goes the same way from the
+// style to the shaper, which widens tabs: other than the initial 8 it is the
+// last entry, "tab=4" in spaces or "tabpx=30".
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
-                                    std::string_view kerning = {});
+                                    std::string_view kerning = {},
+                                    std::string_view tabSize = {});
 
 } // namespace htmlayout::css

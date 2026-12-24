@@ -65,6 +65,7 @@ namespace htmlayout::layout {
     X(FontKerning,         "font-kerning")          \
     X(FontSize,            "font-size")             \
     X(FontVariantNumeric,  "font-variant-numeric")  \
+    X(TabSize,             "tab-size")              \
     X(FontWeight,          "font-weight")           \
     X(GridArea,            "grid-area")             \
     X(GridAutoColumns,     "grid-auto-columns")     \
@@ -125,6 +126,7 @@ namespace htmlayout::layout {
     X(VerticalAlign,       "vertical-align")        \
     X(Visibility,          "visibility")            \
     X(WhiteSpace,          "white-space")           \
+    X(TextWrapStyle,       "text-wrap-style")       \
     X(Width,               "width")                 \
     X(WordBreak,           "word-break")            \
     X(WordSpacing,         "word-spacing")          \

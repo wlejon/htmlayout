@@ -51,6 +51,8 @@ struct ElementRef {
     // :modal — the element is in the top layer in a state that makes the rest
     // of the document inert (a dialog opened with showModal(), fullscreen).
     virtual bool isModal() const { return false; }
+    // :popover-open — a popover that is shown.
+    virtual bool isPopoverOpen() const { return false; }
 
     // :scope — is this element the scoping root? In a stylesheet, outside
     // @scope (not implemented), that is the root element, so :scope matches

@@ -84,6 +84,8 @@ const std::vector<PropertyDef>& knownProperties() {
         // one feature list); measurement and paint shape with it.
         {"font-variant-numeric",  "normal", true},
         {"font-feature-settings", "normal", true},
+        // The width of a preserved tab: a number of spaces, or px.
+        {"tab-size",              "8",      true},
         {"font-kerning",          "auto",   true},
         {"line-height",       "normal",    true},
         {"text-align",        "start",     true},
@@ -95,6 +97,8 @@ const std::vector<PropertyDef>& knownProperties() {
         {"text-decoration-thickness", "auto",         false},
         {"text-transform",    "none",      true},
         {"white-space",       "normal",    true},
+        // auto | balance | pretty | stable (text-wrap is its shorthand).
+        {"text-wrap-style",   "auto",      true},
         {"word-spacing",      "normal",    true},
         {"letter-spacing",    "normal",    true},
         {"vertical-align",    "baseline",  false},
@@ -268,6 +272,10 @@ const std::vector<PropertyDef>& knownProperties() {
         // scroller's scroll-padding narrows the view it is shown in, the
         // target's scroll-margin widens what is shown. (The consumer's
         // scrollIntoView reads them.)
+        {"scroll-behavior",       "auto",   false},
+        {"scroll-snap-type",      "none",   false},
+        {"scroll-snap-align",     "none",   false},
+        {"scroll-snap-stop",      "normal", false},
         {"scroll-padding-top",    "auto",   false},
         {"scroll-padding-right",  "auto",   false},
         {"scroll-padding-bottom", "auto",   false},
@@ -444,7 +452,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
-        "mask", "-webkit-mask", "scroll-padding", "scroll-margin",
+        "mask", "-webkit-mask", "text-wrap", "scroll-padding", "scroll-margin",
     };
     return kExpandable;
 }

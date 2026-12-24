@@ -145,11 +145,36 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
     return out;
 }
 
+namespace {
+
+// tab-size as the string's last entry: "tab=4" (spaces) or "tabpx=30"; none
+// for the initial 8 and for what is no tab-size.
+std::string tabEntry(std::string_view tabSize) {
+    std::string_view v = trim(tabSize);
+    if (v.empty() || v == "8") return {};
+    std::string_view name = "tab=";
+    if (v.size() > 2 && lower(v.substr(v.size() - 2)) == "px") {
+        name = "tabpx=";
+        v.remove_suffix(2);
+    }
+    bool digit = false, dot = false;
+    for (char c : v) {
+        if (std::isdigit(static_cast<unsigned char>(c))) digit = true;
+        else if (c == '.' && !dot) dot = true;
+        else return {};
+    }
+    return digit ? std::string(name) + std::string(v) : std::string();
+}
+
+} // namespace
+
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
-                                    std::string_view kerning) {
+                                    std::string_view kerning,
+                                    std::string_view tabSize) {
     const bool unkerned = noKerning(kerning);
-    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned) return {};
+    const std::string tab = tabEntry(tabSize);
+    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty()) return {};
 
     // Inputs -> interned result, so a repeat costs one lookup and no parse.
     // Both containers are node-based, so a stored string never moves. The set
@@ -165,10 +190,12 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     key += '\x1f';
     key.append(featureSettings);
     if (unkerned) key += "\x1fk";
+    if (!tab.empty()) key += "\x1ft" + tab;
 
     std::lock_guard<std::mutex> lock(mu);
     if (auto it = byInput.find(key); it != byInput.end()) return it->second;
     std::string resolved = resolveFontFeatures(variantNumeric, featureSettings, kerning);
+    if (!tab.empty()) resolved += (resolved.empty() ? "" : ",") + tab;
     std::string_view view;
     if (!resolved.empty()) view = *interned.insert(std::move(resolved)).first;
     byInput.emplace(std::move(key), view);

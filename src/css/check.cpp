@@ -56,6 +56,8 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
             "table inline-table table-row table-cell table-caption table-row-group table-header-group "
             "table-footer-group table-column table-column-group ruby ruby-base ruby-text ruby-base-container "
             "ruby-text-container math flow subgrid");
+        put("scroll-behavior", "auto smooth");
+        put("scroll-snap-stop", "normal always");
         put("position", "static relative absolute fixed sticky");
         put("float", "none left right inline-start inline-end");
         put("clear", "none left right both inline-start inline-end");

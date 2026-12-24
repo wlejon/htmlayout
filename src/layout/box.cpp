@@ -879,7 +879,7 @@ static const std::vector<std::string_view>& layoutProperties() {
         "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
         "aspect-ratio", "line-clamp", "-webkit-line-clamp",
         "font-size", "font-family", "font-weight", "line-height",
-        "white-space", "text-align", "vertical-align",
+        "white-space", "text-wrap-style", "text-align", "vertical-align",
         "top", "right", "bottom", "left",
         "column-count", "column-width",
         "table-layout", "border-collapse", "border-spacing",
