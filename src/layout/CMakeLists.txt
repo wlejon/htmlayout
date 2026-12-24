@@ -12,6 +12,7 @@ add_library(htmlayout_layout STATIC
     flex_items.cpp
     grid.cpp
     grid_tracks.cpp
+    counter_style.cpp
     table.cpp
     table_structure.cpp
     text.cpp

@@ -22,6 +22,7 @@ struct Token {
     Tag tag = Tag::Unknown;
     std::vector<Attribute> attrs;
     bool selfClosing = false;
+    uint32_t line = 0;  // start tag: the line it ends on
     bool hasName = false, hasPublicId = false, hasSystemId = false, forceQuirks = false;  // doctype
     std::string publicId, systemId;
 
@@ -66,6 +67,8 @@ private:
     std::string normalized_;  // the input, when it had carriage returns
     std::string_view in_;
     size_t pos_ = 0;
+    size_t counted_ = 0;  // `line_` is the line of this position
+    uint32_t line_ = 1;
     std::string scratch_;
 };
 

@@ -453,7 +453,7 @@ constexpr std::string_view kSvgTextTags[] = {"text", "tspan", "textpath", "tref"
 // HTML meaning (`display`, `visibility`, `overflow`, `filter`, `mask`):
 // seeded only on SVG elements, so a `<div display="none">` stays inert.
 constexpr std::string_view kSvgElementPresAttrs[] = {
-    "display", "visibility", "overflow", "filter", "mask", "mask-type",
+    "display", "visibility", "overflow", "filter", "mask", "mask-type", "pointer-events", "cursor",
 };
 constexpr std::string_view kSvgElementTags[] = {
     "svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path",

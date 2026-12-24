@@ -25,7 +25,7 @@ constexpr std::string_view kAlsoRead[] = {
 // Properties of CSS whose absence nobody sees: hints, printing, and what
 // asks for the look or the behaviour there is anyway.
 constexpr std::string_view kMissedByNobody[] = {
-    "all", "appearance", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
+    "all", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
     "font-smooth", "font-synthesis", "font-optical-sizing", "page", "page-break-before", "page-break-after",
     "page-break-inside", "break-before", "break-after", "break-inside", "orphans", "widows", "zoom", "speak",
     "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
@@ -57,6 +57,8 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
             "table-footer-group table-column table-column-group ruby ruby-base ruby-text ruby-base-container "
             "ruby-text-container math flow subgrid");
         put("scroll-behavior", "auto smooth");
+        put("appearance", "auto none button checkbox listbox menulist menulist-button meter progress-bar push-button radio "
+                          "searchfield slider-horizontal square-button textarea textfield base-select");
         put("scroll-snap-stop", "normal always");
         put("position", "static relative absolute fixed sticky");
         put("float", "none left right inline-start inline-end");
@@ -198,7 +200,8 @@ const Property* find(std::string_view p) {
         }
         return t;
     }();
-    const auto it = table.find(p);
+    auto it = table.find(p);
+    if (it == table.end()) it = table.find(aliasedProperty(p));
     return it == table.end() ? nullptr : &it->second;
 }
 

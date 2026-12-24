@@ -315,6 +315,12 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
             if (name == "disabled") return elem.isDisabled();
             if (name == "enabled") return elem.isEnabled();
             if (name == "required") return elem.isRequired();
+            if (name == "valid") return elem.validity() == 1;
+            if (name == "invalid") return elem.validity() == 2;
+            if (name == "user-valid") return elem.userTouched() && elem.validity() == 1;
+            if (name == "user-invalid") return elem.userTouched() && elem.validity() == 2;
+            if (name == "in-range") return elem.range() == 1;
+            if (name == "out-of-range") return elem.range() == 2;
             if (name == "optional") return elem.isOptional();
             if (name == "read-only") return elem.isReadOnly();
             if (name == "read-write") return elem.isReadWrite();

@@ -34,6 +34,7 @@ struct Node {
     std::string name;              // element: its name (`foreignObject`); doctype: its name; PI: its target
     std::string text;              // text, comment, PI: the data
     std::vector<Attribute> attrs;  // in source order, the first of a name
+    uint32_t line = 0;             // element: the source line its start tag ends on, from 1; 0 for one the markup implies
     std::string publicId, systemId;  // doctype
 
     Node* parent = nullptr;

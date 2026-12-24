@@ -42,6 +42,10 @@ struct ElementRef {
     virtual bool isDisabled() const { return false; }   // :disabled
     virtual bool isEnabled() const { return true; }     // :enabled
     virtual bool isRequired() const { return false; }   // :required
+    // Constraint validation: 0 for what takes none, 1 valid, 2 invalid.
+    virtual int validity() const { return 0; }
+    virtual bool userTouched() const { return false; }  // :user-valid, :user-invalid apply
+    virtual int range() const { return 0; }             // 1 :in-range, 2 :out-of-range
     virtual bool isOptional() const { return true; }    // :optional
     virtual bool isReadOnly() const { return false; }   // :read-only
     virtual bool isReadWrite() const { return true; }   // :read-write

@@ -138,12 +138,16 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Parse implicit track sizing (default to Auto if not specified)
     const std::string& autoColVal = styleVal(node, Prop::GridAutoColumns);
     const std::string& autoRowVal = styleVal(node, Prop::GridAutoRows);
-    TrackSize autoColTrack = (autoColVal.empty() || autoColVal == "auto")
-        ? TrackSize{TrackSize::Auto, 0, 0, -1, false}
-        : parseTrackSize(autoColVal, containerWidth, fontSize);
-    TrackSize autoRowTrack = (autoRowVal.empty() || autoRowVal == "auto")
-        ? TrackSize{TrackSize::Auto, 0, 0, -1, false}
-        : parseTrackSize(autoRowVal, containerWidth, fontSize);
+    // Each may list several sizes, which the implicit tracks take in turn.
+    auto autoTracks = [&](const std::string& value) {
+        auto sizes = parseTrackList(value, containerWidth, fontSize);
+        if (sizes.empty()) sizes.push_back(TrackSize{TrackSize::Auto, 0, 0, -1, false});
+        return sizes;
+    };
+    const std::vector<TrackSize> autoCols = autoTracks(autoColVal), autoRows = autoTracks(autoRowVal);
+    const size_t declaredCols = colTracks.size(), declaredRows = rowTracks.size();
+    auto addCol = [&] { colTracks.push_back(autoCols[(colTracks.size() - declaredCols) % autoCols.size()]); };
+    auto addRow = [&] { rowTracks.push_back(autoRows[(rowTracks.size() - declaredRows) % autoRows.size()]); };
 
     // Parse named grid areas
     auto namedAreas = parseGridTemplateAreas(styleVal(node, Prop::GridTemplateAreas));
@@ -156,10 +160,10 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             areaMaxRow = std::max(areaMaxRow, static_cast<size_t>(area.rowEnd - 1));
         }
         while (colTracks.size() < areaMaxCol) {
-            colTracks.push_back(autoColTrack);
+            addCol();
         }
         while (rowTracks.size() < areaMaxRow) {
-            rowTracks.push_back(autoRowTrack);
+            addRow();
         }
     }
 
@@ -285,14 +289,15 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Check auto-flow direction
     const std::string& autoFlow = styleVal(node, Prop::GridAutoFlow);
-    const bool columnFlow = (autoFlow == "column");
+    const bool columnFlow = autoFlow.find("column") != std::string::npos;
+    const bool dense = autoFlow.find("dense") != std::string::npos;
 
     // Ensure numCols covers explicit column placements and every item's colSpan
     // (even when explicit grid-template-columns was provided), preventing OOB
     // access on occupied[r][item.col] / colPositions[c] and infinite loops in
     // row auto-placement when colSpan > numCols.
     if (numCols == 0) {
-        numCols = columnFlow ? std::max<size_t>(1, items.size()) : 1;
+        numCols = 1;
     }
     for (const auto& item : items) {
         if (item.col >= 0) {
@@ -333,6 +338,15 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
     }
 
+    // Column flow fills as many rows as are declared or placed on, one if none,
+    // and then goes to the next column.
+    size_t flowRows = std::max<size_t>(numRows, 1);
+    if (columnFlow) {
+        for (const auto& item : items)
+            flowRows = std::max(flowRows, static_cast<size_t>(std::max(item.row, 0)) + static_cast<size_t>(item.rowSpan));
+        flowRows = std::min(flowRows, kMaxGridTracks);
+    }
+
     // Auto-place items that don't have explicit positions
     size_t autoRow = 0, autoCol = 0;
     for (auto& item : items) {
@@ -340,11 +354,10 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             continue;
         }
         if (item.col < 0 && item.row < 0) {
+            if (dense) autoRow = autoCol = 0;  // back to the first hole it fits
             ensureRows(autoRow);
             if (columnFlow) {
-                const size_t wrapRows = std::clamp<size_t>(
-                    std::max<size_t>(numRows > 0 ? numRows : items.size(), static_cast<size_t>(item.rowSpan)),
-                    1, kMaxGridTracks);
+                const size_t wrapRows = flowRows;
                 auto fits = [&](size_t r, size_t c) {
                     if (c + static_cast<size_t>(item.colSpan) > kMaxGridTracks) return true;
                     ensureCols(c + static_cast<size_t>(item.colSpan));
@@ -449,10 +462,10 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Ensure we have enough track definitions - use grid-auto-columns/rows for implicit tracks
     while (colTracks.size() < numCols) {
-        colTracks.push_back(autoColTrack);
+        addCol();
     }
     while (rowTracks.size() < numRows) {
-        rowTracks.push_back(autoRowTrack);
+        addRow();
     }
 
     // auto-fit: collapse empty repeated tracks (Grid §7.2.3.2).
@@ -494,8 +507,8 @@ void layoutGrid(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Ensure at least one track exists when items are present (e.g. if all
     // auto-fit tracks collapsed while an item sat beyond fitEnd).
     if (!items.empty()) {
-        if (numCols == 0) { numCols = 1; colTracks.push_back(autoColTrack); }
-        if (numRows == 0) { numRows = 1; rowTracks.push_back(autoRowTrack); }
+        if (numCols == 0) { numCols = 1; addCol(); }
+        if (numRows == 0) { numRows = 1; addRow(); }
     }
 
     // Layout items to determine content sizes for auto tracks

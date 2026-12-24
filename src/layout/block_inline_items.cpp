@@ -10,6 +10,7 @@
 // (pre-wrap), a word with the white space after it.
 
 #include "layout/block_inline_items.h"
+#include "layout/counter_style.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -88,49 +89,7 @@ float insideMarkerInlineSize(LayoutNode* node, float fontSize, TextMetrics& metr
         }
     }
 
-    auto toAlpha = [](int n) {
-        std::string s;
-        while (n > 0) {
-            int rem = (n - 1) % 26;
-            s.insert(s.begin(), static_cast<char>('a' + rem));
-            n = (n - 1) / 26;
-        }
-        return s.empty() ? std::string("a") : s;
-    };
-    auto toRoman = [](int n) {
-        if (n <= 0 || n >= 4000) return std::to_string(n);
-        static const int vals[] = {1000, 900, 500, 400, 100, 90,
-                                   50, 40, 10, 9, 5, 4, 1};
-        static const char* syms[] = {"m", "cm", "d", "cd", "c", "xc",
-                                     "l", "xl", "x", "ix", "v", "iv", "i"};
-        std::string s;
-        for (int i = 0; i < 13; ++i)
-            while (n >= vals[i]) { s += syms[i]; n -= vals[i]; }
-        return s;
-    };
-    auto toUpper = [](std::string s) {
-        for (auto& ch : s)
-            ch = static_cast<char>(
-                std::toupper(static_cast<unsigned char>(ch)));
-        return s;
-    };
-
-    std::string text;
-    if (type == "decimal") {
-        text = std::to_string(idx);
-    } else if (type == "decimal-leading-zero") {
-        text = (idx >= 0 && idx < 10 ? "0" : "") + std::to_string(idx);
-    } else if (type == "lower-alpha" || type == "lower-latin") {
-        text = toAlpha(idx);
-    } else if (type == "upper-alpha" || type == "upper-latin") {
-        text = toUpper(toAlpha(idx));
-    } else if (type == "lower-roman") {
-        text = toRoman(idx);
-    } else if (type == "upper-roman") {
-        text = toUpper(toRoman(idx));
-    } else {
-        text = std::to_string(idx);
-    }
+    std::string text = counterText(idx, type);
     text += ".";
     return metrics.measureWidth(text, fam, fontSize, wt) +
            metrics.measureWidth(" ", fam, fontSize, wt);

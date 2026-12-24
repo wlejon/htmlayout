@@ -361,6 +361,9 @@ bool Tokenizer::tag(Token& t, bool end) {
         state = State::Data;
     } else {
         t.kind = Token::Kind::StartTag;
+        line_ += static_cast<uint32_t>(std::count(in_.begin() + counted_, in_.begin() + pos_, '\n'));
+        counted_ = pos_;
+        t.line = line_;
         lastStartTag = t.name;
     }
     return true;

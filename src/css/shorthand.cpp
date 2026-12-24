@@ -355,6 +355,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                                            const std::string& value) {
     if (!isShorthandProperty(property))
         return {{property, value}};
+    if (const std::string_view now = aliasedProperty(property); !now.empty()) return expandShorthand(std::string(now), value);
 
     // -webkit-mask-*: the unprefixed longhand, the value as written.
     if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
@@ -508,6 +509,12 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         out.push_back({"row-gap", parts[0]});
         out.push_back({"column-gap", parts.size() > 1 ? parts[1] : parts[0]});
         return out;
+    }
+
+    if (property == "-webkit-text-stroke") {
+        std::string width = "0", color = "currentcolor";
+        for (const auto& p : parts) (isBorderWidth(p) ? width : color) = p;
+        return {{"-webkit-text-stroke-width", width}, {"-webkit-text-stroke-color", color}};
     }
 
     if (property == "background") {

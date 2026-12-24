@@ -164,6 +164,26 @@ std::string unsetValue(const std::string& prop, const ComputedStyle* parentStyle
     return initialValue(prop);
 }
 
+// A checkbox or radio drawn as one (appearance: auto) is a mark of its own
+// size: a page's `input { padding; border; background }` is for its text
+// fields, and does not reach it.
+void keepNativeMark(ComputedStyle& style, const ElementRef& elem) {
+    const auto look = style.find("appearance");
+    if (look == style.end() || look->second != "auto") return;
+    const std::string_view type = elem.getAttribute("type");
+    if (type != "checkbox" && type != "radio") return;
+    for (const char* side : {"top", "right", "bottom", "left"}) {
+        style.erase(std::string("padding-") + side);
+        style.erase(std::string("border-") + side + "-style");
+        style.erase(std::string("border-") + side + "-width");
+    }
+    style.erase("background-color");
+    style.erase("background-image");
+    style.erase("box-shadow");
+    for (const char* side : {"width", "height"})
+        if (auto it = style.find(side); it == style.end() || it->second == "auto") style[side] = "13px";
+}
+
 // Blockification (CSS Display §2.7): an inline-level display computes to its
 // block-level equivalent when the box must be block-level: a flex or grid
 // item (parentStyle displays flex/grid), an absolutely positioned box, or a
@@ -618,6 +638,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    do not apply — it collapses to a zero-size box instead of honouring
     //    its inset/size properties.
     blockify(style, parentStyle);
+    if (elem.tagName() == "input" || elem.tagName() == "INPUT") keepNativeMark(style, elem);
 
     // 9c. The viewer's adjustments over the page's style (user_style.h):
     //     text size and spacing, their font, forced colours.

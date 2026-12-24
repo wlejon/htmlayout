@@ -285,6 +285,8 @@ public:
     // Lets the consumer skip all hover-driven restyle work — a hover-target
     // change cannot alter computed style on a page with no :hover rules.
     bool usesHoverPseudo() const { return usesHover_; }
+    // Any rule uses :invalid or one of its kin.
+    bool usesValidity() const { return usesValidity_; }
 
     // When the pointer moves, :hover flips on one chain of elements and the
     // consumer re-resolves them. Which OTHER elements around them can now match
@@ -515,22 +517,22 @@ private:
         return false;
     }
 
-    static bool simpleMentionsHover(const SimpleSelector& s) {
-        if (s.type == SimpleSelectorType::PseudoClass && s.value == "hover")
-            return true;
-        for (auto& n : s.notArg)     if (simpleMentionsHover(n)) return true;
-        for (auto& n : s.hostArg)    if (simpleMentionsHover(n)) return true;
-        for (auto& n : s.slottedArg) if (simpleMentionsHover(n)) return true;
-        for (auto& c : s.selectorListArg)
-            for (auto& sub : c.simples) if (simpleMentionsHover(sub)) return true;
-        for (auto& ch : s.chainListArg)
-            for (auto& entry : ch.entries)
-                for (auto& sub : entry.compound.simples)
-                    if (simpleMentionsHover(sub)) return true;
-        for (auto& rel : s.relativeArgs)
-            for (auto& entry : rel.chain.entries)
-                for (auto& sub : entry.compound.simples)
-                    if (simpleMentionsHover(sub)) return true;
+    // Whether it names a pseudo-class `named` is true of, anywhere inside it.
+    template <class F>
+    static bool mentionsPseudo(const SimpleSelector& s, const F& named) {
+        if (s.type == SimpleSelectorType::PseudoClass && named(s.value)) return true;
+        auto any = [&](const auto& simples) {
+            for (auto& n : simples) if (mentionsPseudo(n, named)) return true;
+            return false;
+        };
+        auto anyChain = [&](const auto& chain) {
+            for (auto& entry : chain.entries) if (any(entry.compound.simples)) return true;
+            return false;
+        };
+        if (any(s.notArg) || any(s.hostArg) || any(s.slottedArg)) return true;
+        for (auto& c : s.selectorListArg) if (any(c.simples)) return true;
+        for (auto& ch : s.chainListArg) if (anyChain(ch)) return true;
+        for (auto& rel : s.relativeArgs) if (anyChain(rel.chain)) return true;
         return false;
     }
 
@@ -638,7 +640,7 @@ private:
                 for (auto& s : entry.compound.simples) {
                     collectClasses(s, ancestorClasses_);
                     if (sibling) collectClasses(s, siblingClasses_);
-                    if (simpleMentionsHover(s)) mentionsHover = true;
+                    if (mentionsPseudo(s, [](const std::string& n) { return n == "hover"; })) mentionsHover = true;
                     if (!usesStructuralQualifiers_ && simpleIsStructural(s)) usesStructuralQualifiers_ = true;
                 }
                 if (!usesStructuralQualifiers_ && i >= 2 && sibling) usesStructuralQualifiers_ = true;
@@ -721,12 +723,12 @@ private:
         // Track whether any rule anywhere uses :hover (across every compound in
         // the chain, not just the subject) so the consumer can skip hover
         // restyle work on pages with no :hover rules.
-        if (!usesHover_) {
-            for (auto& entry : rule.selector.chain.entries) {
-                for (auto& s : entry.compound.simples) {
-                    if (simpleMentionsHover(s)) { usesHover_ = true; break; }
-                }
-                if (usesHover_) break;
+        for (auto& entry : rule.selector.chain.entries) {
+            for (auto& s : entry.compound.simples) {
+                usesHover_ = usesHover_ || mentionsPseudo(s, [](const std::string& n) { return n == "hover"; });
+                usesValidity_ = usesValidity_ || mentionsPseudo(s, [](const std::string& n) {
+                    return n == "valid" || n == "invalid" || n == "user-valid" || n == "user-invalid" || n == "in-range" || n == "out-of-range";
+                });
             }
         }
         if (rule.selector.chain.entries.empty()) return;
@@ -783,7 +785,7 @@ private:
             auto& entry = rule.selector.chain.entries[i];
             bool mentions = false;
             for (auto& s : entry.compound.simples)
-                if (simpleMentionsHover(s)) { mentions = true; break; }
+                if (mentionsPseudo(s, [](const std::string& n) { return n == "hover"; })) { mentions = true; break; }
             if (!mentions) continue;
             addKey(entry.compound, hoverSrcIds_, hoverSrcClasses_, hoverSrcTags_,
                    hoverSrcUniversal_);
@@ -894,6 +896,7 @@ private:
     bool hoverSiblings_ = false;           // a :hover reaches its subject through + or ~
     size_t nextOrder_ = 0;
     uint64_t generation_ = 0;
+    bool usesValidity_ = false;  // see usesValidity()
     bool usesHover_ = false;  // any rule uses :hover (set in classifyLastRule)
     bool usesContainers_ = false; // any @container rule added
     bool usesStartingStyle_ = false; // any @starting-style rule added

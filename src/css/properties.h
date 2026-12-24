@@ -56,6 +56,9 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 // cascade does for the great majority of declarations rather than paying for
 // the expander's vector and string copies to be handed its own input back.
 bool isShorthandProperty(std::string_view property);
+/// The property an older name stands for ("grid-gap": "gap", "-webkit-filter": "filter"), or empty.
+/// expandShorthand answers with that one's declarations.
+std::string_view aliasedProperty(std::string_view name);
 // All of them.
 const std::unordered_set<std::string_view>& shorthandProperties();
 

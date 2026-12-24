@@ -95,6 +95,11 @@ const std::vector<PropertyDef>& knownProperties() {
         {"text-decoration-style",     "solid",        false},
         {"text-decoration-color",     "currentcolor", false},
         {"text-decoration-thickness", "auto",         false},
+        {"text-underline-offset",     "auto",         true},
+        {"text-underline-position",   "auto",         true},
+        {"-webkit-text-fill-color",   "currentcolor", true},
+        {"-webkit-text-stroke-width", "0",            true},
+        {"-webkit-text-stroke-color", "currentcolor", true},
         {"text-transform",    "none",      true},
         {"white-space",       "normal",    true},
         // auto | balance | pretty | stable (text-wrap is its shorthand).
@@ -114,6 +119,8 @@ const std::vector<PropertyDef>& knownProperties() {
         // fill + thumb).
         {"color-scheme",      "normal",    true},
         {"accent-color",      "auto",      true},
+        // Whether a control is drawn as one: `auto` in the UA sheet, for controls.
+        {"appearance",        "none",      false},
 
         // Visual
         {"background-color",  "transparent", false},
@@ -455,12 +462,14 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
-        "mask", "-webkit-mask", "text-wrap", "scroll-padding", "scroll-margin",
+        "mask", "-webkit-mask", "-webkit-text-stroke", "text-wrap", "scroll-padding", "scroll-margin",
     };
     return kExpandable;
 }
 
-bool isShorthandProperty(std::string_view property) { return shorthandProperties().count(property) != 0; }
+bool isShorthandProperty(std::string_view property) {
+    return shorthandProperties().count(property) != 0 || !aliasedProperty(property).empty();
+}
 
 // `animation` (CSS Animations 1 §3.1): comma-separated layers, each
 //   <time> || <easing-function> || <time> || <iteration-count> ||

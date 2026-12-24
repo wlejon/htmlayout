@@ -13,6 +13,7 @@ add_library(htmlayout_css STATIC
     container_query.cpp
     properties.cpp
     shorthand.cpp
+    property_alias.cpp
     font_features.cpp
     ua_stylesheet.cpp
     color.cpp

@@ -149,6 +149,7 @@ Node* TreeBuilder::createElement(Token& t, Ns ns) {
     n->tag = t.tag;
     n->name = ns == Ns::Svg ? std::string(svgElementName(t.name)) : t.name;
     n->attrs = std::move(t.attrs);
+    n->line = t.line;
     t.attrs.clear();
     if (n->is(Tag::Template)) n->content = create(NodeType::Fragment);
     return n;
