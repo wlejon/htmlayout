@@ -35,31 +35,16 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 
-      # gumbo (the vendored Google HTML parser) is compiled here, ahead of
-      # `init`. For a compiled language CodeQL only extracts what it observes the
-      # compiler build while tracing, so anything already built when `init` runs
-      # is never analysed. That is the exclusion mechanism — paths-ignore does
-      # not filter compiled sources — and it keeps gumbo's findings out of
-      # htmlayout's Security tab, where they do not belong (it is upstream code
-      # with its own maintainers).
-      - name: Pre-build gumbo (outside the traced build)
-        run: cmake --build build --parallel 4 --target gumbo
-
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           build-mode: manual
           queries: security-extended
-          # Second line of defence: catches any finding that originates in a
-          # gumbo *header* pulled into an htmlayout TU, which build order cannot.
           config-file: ./.github/codeql/codeql-config.yml
 
-      # htmlayout is a header-only INTERFACE library, so the test binary is the
-      # only TU that instantiates it — that is what gets traced, and it carries
-      # the layout headers into the analysis. gumbo is already built, so it is
-      # not.
-      - name: Build htmlayout test (traced — instantiates the headers)
+      # The test binary links the whole library, so building it traces all of it.
+      - name: Build htmlayout test (traced)
         run: cmake --build build --parallel 4 --target htmlayout_test
 
       - name: Analyze

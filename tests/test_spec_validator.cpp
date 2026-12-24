@@ -5,7 +5,7 @@
 #include "css/ua_stylesheet.h"
 #include "layout/box.h"
 #include "layout/formatting_context.h"
-#include <gumbo.h>
+#include "html/parser.h"
 #include <string>
 #include <vector>
 #include <map>
@@ -50,27 +50,27 @@ struct SpecElement : public ElementRef {
 };
 
 struct SpecNode : public LayoutNode {
-    GumboNode* node;
+    const htmlayout::html::Node* node;
     SpecNode* parentNode = nullptr;
     std::vector<LayoutNode*> childNodes; // stores SpecNode* upcast; static_cast back where needed
     ComputedStyle style;
     SpecElement elementBridge;
 
-    SpecNode(GumboNode* n, SpecNode* p = nullptr)
+    SpecNode(const htmlayout::html::Node* n, SpecNode* p = nullptr)
         : node(n), parentNode(p), elementBridge(this) {}
 
     ~SpecNode() { for (auto* c : childNodes) delete static_cast<SpecNode*>(c); }
 
     // LayoutNode implementation
     std::string_view tagName() const override {
-        if (node->type == GUMBO_NODE_ELEMENT) return gumbo_normalized_tagname(node->v.element.tag);
+        if (node->type == htmlayout::html::NodeType::Element) return node->name;
         return "";
     }
     bool isTextNode() const override {
-        return node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE;
+        return node->type == htmlayout::html::NodeType::Text;
     }
     std::string_view textContent() const override {
-        return isTextNode() ? std::string_view(node->v.text.text) : std::string_view{};
+        return isTextNode() ? std::string_view(node->text) : std::string_view{};
     }
     LayoutNode* parent() const override { return parentNode; }
     std::span<LayoutNode* const> children() const override { return childNodes; }
@@ -80,23 +80,19 @@ struct SpecNode : public LayoutNode {
 // Implement SpecElement methods using SpecNode
 std::string_view SpecElement::tagName() const { return owner->tagName(); }
 std::string_view SpecElement::id() const {
-    if (owner->node->type != GUMBO_NODE_ELEMENT) return "";
-    GumboAttribute* attr = gumbo_get_attribute(&owner->node->v.element.attributes, "id");
-    return attr ? std::string_view(attr->value) : std::string_view{};
+    const std::string* value = owner->node->attr("id");
+    return value ? std::string_view(*value) : std::string_view{};
 }
 std::string_view SpecElement::className() const {
-    if (owner->node->type != GUMBO_NODE_ELEMENT) return "";
-    GumboAttribute* attr = gumbo_get_attribute(&owner->node->v.element.attributes, "class");
-    return attr ? std::string_view(attr->value) : std::string_view{};
+    const std::string* value = owner->node->attr("class");
+    return value ? std::string_view(*value) : std::string_view{};
 }
 std::string_view SpecElement::getAttribute(std::string_view name) const {
-    if (owner->node->type != GUMBO_NODE_ELEMENT) return "";
-    GumboAttribute* attr = gumbo_get_attribute(&owner->node->v.element.attributes, std::string(name).c_str());
-    return attr ? std::string_view(attr->value) : std::string_view{};
+    const std::string* value = owner->node->attr(name);
+    return value ? std::string_view(*value) : std::string_view{};
 }
 bool SpecElement::hasAttribute(std::string_view name) const {
-    if (owner->node->type != GUMBO_NODE_ELEMENT) return false;
-    return gumbo_get_attribute(&owner->node->v.element.attributes, std::string(name).c_str()) != nullptr;
+    return owner->node->attr(name) != nullptr;
 }
 ElementRef* SpecElement::parent() const {
     return owner->parentNode ? &owner->parentNode->elementBridge : nullptr;
@@ -105,7 +101,7 @@ std::span<ElementRef* const> SpecElement::children() const {
     childElemsCache.clear();
     for (auto* c : owner->childNodes) {
         auto* sn = static_cast<SpecNode*>(c);
-        if (sn->node->type == GUMBO_NODE_ELEMENT) childElemsCache.push_back(&sn->elementBridge);
+        if (sn->node->type == htmlayout::html::NodeType::Element) childElemsCache.push_back(&sn->elementBridge);
     }
     return childElemsCache;
 }
@@ -115,7 +111,7 @@ int SpecElement::childIndex() const {
     for (auto* c : owner->parentNode->childNodes) {
         auto* sn = static_cast<SpecNode*>(c);
         if (sn == owner) return i;
-        if (sn->node->type == GUMBO_NODE_ELEMENT) i++;
+        if (sn->node->type == htmlayout::html::NodeType::Element) i++;
     }
     return 0;
 }
@@ -126,7 +122,7 @@ int SpecElement::childIndexOfType() const {
     for (auto* c : owner->parentNode->childNodes) {
         auto* sn = static_cast<SpecNode*>(c);
         if (sn == owner) return i;
-        if (sn->node->type == GUMBO_NODE_ELEMENT && sn->tagName() == tag) i++;
+        if (sn->node->type == htmlayout::html::NodeType::Element && sn->tagName() == tag) i++;
     }
     return 0;
 }
@@ -135,7 +131,7 @@ int SpecElement::siblingCount() const {
     int count = 0;
     for (auto* c : owner->parentNode->childNodes) {
         auto* sn = static_cast<SpecNode*>(c);
-        if (sn->node->type == GUMBO_NODE_ELEMENT) count++;
+        if (sn->node->type == htmlayout::html::NodeType::Element) count++;
     }
     return count;
 }
@@ -145,7 +141,7 @@ int SpecElement::siblingCountOfType() const {
     std::string_view tag = tagName();
     for (auto* c : owner->parentNode->childNodes) {
         auto* sn = static_cast<SpecNode*>(c);
-        if (sn->node->type == GUMBO_NODE_ELEMENT && sn->tagName() == tag) count++;
+        if (sn->node->type == htmlayout::html::NodeType::Element && sn->tagName() == tag) count++;
     }
     return count;
 }
@@ -156,19 +152,15 @@ std::string_view SpecElement::containerName() const {
     return owner->style.count("container-name") ? std::string_view(owner->style.at("container-name")) : std::string_view{};
 }
 
-SpecNode* buildTree(GumboNode* node, SpecNode* parent = nullptr) {
+SpecNode* buildTree(const htmlayout::html::Node* node, SpecNode* parent = nullptr) {
     SpecNode* sn = new SpecNode(node, parent);
-    if (node->type == GUMBO_NODE_ELEMENT) {
-        GumboVector* children = &node->v.element.children;
-        for (unsigned int i = 0; i < children->length; ++i) {
-            sn->childNodes.push_back(buildTree((GumboNode*)children->data[i], sn));
-        }
-    }
+    for (const auto* child = node->firstChild; child; child = child->next)
+        sn->childNodes.push_back(buildTree(child, sn));
     return sn;
 }
 
 void resolveAllStyles(SpecNode* node, Cascade& cascade, const ComputedStyle* parentStyle = nullptr) {
-    if (node->node->type == GUMBO_NODE_ELEMENT) {
+    if (node->node->type == htmlayout::html::NodeType::Element) {
         node->style = cascade.resolve(node->elementBridge, "", parentStyle);
     } else if (parentStyle) {
         node->style = *parentStyle;
@@ -202,7 +194,7 @@ struct SpecMetrics : public TextMetrics {
 };
 
 void validateExpectations(SpecNode* node, const SpecExpectation& exp) {
-    if (node->node->type == GUMBO_NODE_ELEMENT) {
+    if (node->node->type == htmlayout::html::NodeType::Element) {
         Selector sel = parseSelector(exp.selector);
         if (sel.matches(node->elementBridge)) {
             for (auto const& [prop, val] : exp.computedStyles) {
@@ -226,8 +218,8 @@ void validateExpectations(SpecNode* node, const SpecExpectation& exp) {
 void runSpecTest(const SpecTestCase& test) {
     printf("Running Spec Test: %s (%s)\n", test.name.c_str(), test.specReference.c_str());
 
-    GumboOutput* output = gumbo_parse(test.html.c_str());
-    SpecNode* root = buildTree(output->root);
+    const htmlayout::html::Tree tree = htmlayout::html::parse(test.html);
+    SpecNode* root = buildTree(tree.root->firstChild);
 
     Stylesheet sheet = parse(test.css);
     Cascade cascade;
@@ -244,7 +236,6 @@ void runSpecTest(const SpecTestCase& test) {
     }
 
     delete root;
-    gumbo_destroy_output(&kGumboDefaultOptions, output);
 }
 
 void testSpecCompliance() {

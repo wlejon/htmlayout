@@ -5,27 +5,16 @@
 #include "css/selector.h"
 #include "css/properties.h"
 #include "layout/box.h"
-#include <gumbo.h>
+#include "html/parser.h"
 
 void testFoundation() {
     printf("--- Foundation ---\n");
 
     const char* html = "<html><body><div class=\"box\">Hello</div></body></html>";
-    GumboOutput* output = gumbo_parse(html);
-    check(output && output->root, "gumbo: parse HTML");
-
-    GumboNode* root = output->root;
-    GumboNode* body = nullptr;
-    for (unsigned i = 0; i < root->v.element.children.length; i++) {
-        GumboNode* child = static_cast<GumboNode*>(root->v.element.children.data[i]);
-        if (child->type == GUMBO_NODE_ELEMENT &&
-            child->v.element.tag == GUMBO_TAG_BODY) {
-            body = child;
-            break;
-        }
-    }
-    check(body != nullptr, "gumbo: find <body>");
-    gumbo_destroy_output(&kGumboDefaultOptions, output);
+    const htmlayout::html::Tree tree = htmlayout::html::parse(html);
+    const htmlayout::html::Node* root = tree.root->firstChild;
+    check(root && root->is(htmlayout::html::Tag::Html), "html: parse gives <html>");
+    check(root && root->lastChild->is(htmlayout::html::Tag::Body), "html: ... with a <body>");
 
     check(htmlayout::css::knownProperties().size() > 0, "properties: known properties exist");
     check(htmlayout::css::isInherited("color") == true, "properties: color is inherited");

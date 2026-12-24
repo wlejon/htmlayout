@@ -37,11 +37,15 @@ add_executable(htmlayout_test
     test_parity_fixes.cpp
 )
 target_include_directories(htmlayout_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(htmlayout_test PRIVATE htmlayout gumbo)
+target_link_libraries(htmlayout_test PRIVATE htmlayout)
 
 # One aggregate binary runs every suite from main() and returns non-zero on any
 # failure, so a single ctest entry is the whole surface.
 add_test(NAME htmlayout_test COMMAND htmlayout_test)
+
+add_executable(htmlayout_html_test test_html_parser.cpp)
+target_link_libraries(htmlayout_html_test PRIVATE htmlayout)
+add_test(NAME htmlayout_html_test COMMAND htmlayout_html_test ${CMAKE_CURRENT_SOURCE_DIR}/html)
 
 add_executable(htmlayout_incremental_oracle_test test_incremental_oracle.cpp)
 target_link_libraries(htmlayout_incremental_oracle_test PRIVATE htmlayout)

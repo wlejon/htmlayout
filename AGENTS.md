@@ -2,11 +2,11 @@
 
 ## Role & Boundaries
 
-`htmlayout` is a standalone C++20 CSS and box layout engine with a C11 wrapper (`htmlayout_c`), consumed by `bro` and external embedders. It parses CSS, matches selectors, resolves the cascade, and computes positioned layout boxes.
+`htmlayout` is a standalone C++20 HTML parser, CSS and box layout engine with a C11 wrapper (`htmlayout_c`), consumed by `bro` and external embedders. It parses HTML and CSS, matches selectors, resolves the cascade, and computes positioned layout boxes.
 
-- **Zero external dependencies**: standard C++20 library only, plus the bundled `gumbo` C HTML5 parser (`third_party/gumbo/`).
-- **Consumer owns DOM, fonts, and rendering**: callers implement `ElementRef`, `LayoutNode`, and `TextMetrics`. `htmlayout` never allocates DOM nodes, renders pixels, loads fonts, runs animations, or embeds JavaScript.
-- **Namespaces**: `htmlayout::css` (CSS engine), `htmlayout::layout` (layout engine), and `hl_*` symbols in the C11 API (`include/htmlayout/htmlayout_c.h`).
+- **Zero external dependencies**: standard C++20 library only.
+- **Consumer owns DOM, fonts, and rendering**: callers implement `ElementRef`, `LayoutNode`, and `TextMetrics`. `htmlayout` never owns a DOM (the HTML parser gives a plain tree to build one from), renders pixels, loads fonts, runs animations, or embeds JavaScript.
+- **Namespaces**: `htmlayout::html` (HTML parser), `htmlayout::css` (CSS engine), `htmlayout::layout` (layout engine), and `hl_*` symbols in the C11 API (`include/htmlayout/htmlayout_c.h`).
 
 ## Build & Test
 
@@ -44,7 +44,7 @@ cmake --build build-release --target htmlayout_bench
 
 | Option / Target | Default / Type | Purpose |
 |---|---|---|
-| `HTMLAYOUT_BUILD_TESTS` | `PROJECT_IS_TOP_LEVEL` | Builds `htmlayout_test`, `htmlayout_incremental_oracle_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check` |
+| `HTMLAYOUT_BUILD_TESTS` | `PROJECT_IS_TOP_LEVEL` | Builds `htmlayout_test`, `htmlayout_html_test`, `htmlayout_incremental_oracle_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check` |
 | `HTMLAYOUT_BUILD_BENCH` | `PROJECT_IS_TOP_LEVEL` | Builds Release-only `htmlayout_bench` |
 | `HTMLAYOUT_BUILD_SHARED` | `OFF` | Builds `htmlayout_shared` (`htmlayout::shared`) |
 | `HTMLAYOUT_INSTALL` | `PROJECT_IS_TOP_LEVEL` | Installs headers, CMake config, and `htmlayout.pc` |
@@ -53,6 +53,7 @@ cmake --build build-release --target htmlayout_bench
 | `htmlayout_c` (`htmlayout::c`) | Static C11 wrapper | C11 API (`include/htmlayout/htmlayout_c.h`, `src/c_api/htmlayout_c.cpp`) |
 | `htmlayout_shared` (`htmlayout::shared`) | Optional `SHARED` lib | Shared C11 library (`OUTPUT_NAME htmlayout`) |
 | `htmlayout_test` | Executable (`ctest`) | Main C++20 test suite |
+| `htmlayout_html_test` | Executable (`ctest`) | HTML parser against the html5lib and web-platform-tests data in `tests/html` |
 | `htmlayout_c_api_test` | Executable (`ctest`) | Strict C11 runtime tests for `htmlayout_c` |
 | `htmlayout_c_headers_check` | Static C11 target | Compiles `test_c_headers.c` with `-std=c11 -Wall -Wextra -Werror` |
 
@@ -60,11 +61,11 @@ cmake --build build-release --target htmlayout_bench
 
 ```
 include/htmlayout/   Public C11 header (htmlayout_c.h)
+src/html/            HTML parser: tokenizer, tree builder, character references (made by scripts/gen-entities.sh)
 src/css/             Tokenizer, parser, nesting, selector matcher, cascade, properties, color, transforms, UA sheet
 src/layout/          Block, floats, inline, flex, grid, table, multicol, line-clamp, bidi, text geometry, caches
 src/c_api/           C11 wrapper implementation (htmlayout_c.cpp)
-third_party/gumbo/   Bundled C HTML5 parser
-tests/               htmlayout_test, htmlayout_incremental_oracle_test, htmlayout_c_api_test, htmlayout_c_headers_check
+tests/               htmlayout_test, htmlayout_html_test (browser conformance data in tests/html), htmlayout_incremental_oracle_test, htmlayout_c_api_test, htmlayout_c_headers_check
 bench/               Release-only layout benchmark and sampling profiler
 examples/            Standalone C11 (c_layout) and C++20 (cpp_layout) examples
 tools/               ab.sh, parity.sh

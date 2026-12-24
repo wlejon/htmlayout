@@ -13,7 +13,7 @@ cmake --install build --prefix /opt/htmlayout
 
 | CMake Option | Default | Purpose |
 |---|---|---|
-| `HTMLAYOUT_BUILD_TESTS` | `ON` (top-level) | Build test executables (`htmlayout_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check`) |
+| `HTMLAYOUT_BUILD_TESTS` | `ON` (top-level) | Build test executables (`htmlayout_test`, `htmlayout_html_test`, `htmlayout_c_api_test`, `htmlayout_c_headers_check`) |
 | `HTMLAYOUT_BUILD_BENCH` | `ON` (top-level) | Build benchmark executable (`htmlayout_bench`) |
 | `HTMLAYOUT_BUILD_SHARED` | `OFF` | Build shared C11 library (`htmlayout::shared`) |
 | `HTMLAYOUT_INSTALL` | `ON` (top-level) | Install headers, libraries, `htmlayoutConfig.cmake`, and `htmlayout.pc` |
@@ -21,7 +21,7 @@ cmake --install build --prefix /opt/htmlayout
 | Exported Target | Description |
 |---|---|
 | `htmlayout::c` | Pure-C11 DOM, cascade, and layout wrapper (`htmlayout/htmlayout_c.h`) |
-| `htmlayout::htmlayout` | Full C++20 + C11 interface (`htmlayout_css` + `htmlayout_layout` + `htmlayout_c`) |
+| `htmlayout::htmlayout` | Full C++20 + C11 interface (`htmlayout_html` + `htmlayout_css` + `htmlayout_layout` + `htmlayout_c`) |
 | `htmlayout::shared` | Shared library exposing the C11 API (when `-DHTMLAYOUT_BUILD_SHARED=ON`) |
 
 ## Consuming via CMake (`find_package`)
@@ -132,6 +132,22 @@ class MyTextMetrics : public htmlayout::layout::TextMetrics {
 };
 ```
 
+### Parsing HTML
+
+`htmlayout::html` turns markup into a plain tree to build your DOM from. It follows the HTML standard's parsing algorithm, so broken markup gives the tree a browser gives it.
+
+```cpp
+#include "html/parser.h"
+
+const htmlayout::html::Tree tree = htmlayout::html::parse("<p>One<p>Two");
+for (auto* n = tree.root->firstChild; n; n = n->next) { /* doctype, comments, <html> */ }
+
+// element.innerHTML = markup: what it means depends on the element.
+const auto rows = htmlayout::html::parseFragment("<tr><td>a", {.name = "tbody"});
+```
+
+Names are as the DOM has them (`foreignObject`, `viewBox`), with `Node::ns` telling HTML, SVG and MathML apart. A `<template>`'s contents are in `Node::content`, not among its children. The `Tree` owns every node. Input is UTF-8.
+
 ### 2. Parse CSS and resolve styles
 
 ```cpp
@@ -224,7 +240,7 @@ cmake --build build-release --config Release --target htmlayout_bench
 - `tools/parity.sh` builds `bro` against both and diffs against Chromium through [broparity](https://github.com/wlejon/broparity).
 
 GitHub Actions workflows:
-- **[CI](../.github/workflows/ci.yml)**: runs on `pull_request` and `workflow_dispatch`; builds and runs `ctest` (`htmlayout_test` and `htmlayout_c_api_test`) across Linux/GCC, Linux/Clang, Windows/MSVC, and macOS/arm64 (Debug builds).
-- **Coverage** (in `ci.yml`): builds with `--coverage` and reports line/branch coverage for `include/` and `src/` with `gcovr` (excluding vendored gumbo and tests), uploading the HTML report as an artifact.
-- **[CodeQL](../.github/workflows/codeql.yml)**: `security-extended` static analysis on `pull_request`, weekly schedule, and `workflow_dispatch`; gumbo is built ahead of the traced build to isolate findings.
-- **[Dependabot](../.github/dependabot.yml)**: weekly updates for pinned GitHub Actions (gumbo is vendored in tree).
+- **[CI](../.github/workflows/ci.yml)**: runs on `pull_request` and `workflow_dispatch`; builds and runs `ctest` across Linux/GCC, Linux/Clang, Windows/MSVC, and macOS/arm64 (Debug builds).
+- **Coverage** (in `ci.yml`): builds with `--coverage` and reports line/branch coverage for `include/` and `src/` with `gcovr` (excluding tests), uploading the HTML report as an artifact.
+- **[CodeQL](../.github/workflows/codeql.yml)**: `security-extended` static analysis on `pull_request`, weekly schedule, and `workflow_dispatch`.
+- **[Dependabot](../.github/dependabot.yml)**: weekly updates for pinned GitHub Actions.

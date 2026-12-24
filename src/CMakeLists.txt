@@ -1,6 +1,7 @@
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+add_subdirectory(html)
 add_subdirectory(css)
 add_subdirectory(layout)
 
@@ -26,7 +27,7 @@ target_compile_features(htmlayout_c PUBLIC c_std_11)
 # Main library: combines css + layout (+ C API) into a single target for consumers
 add_library(htmlayout INTERFACE)
 add_library(htmlayout::htmlayout ALIAS htmlayout)
-target_link_libraries(htmlayout INTERFACE htmlayout_css htmlayout_layout htmlayout_c)
+target_link_libraries(htmlayout INTERFACE htmlayout_html htmlayout_css htmlayout_layout htmlayout_c)
 target_include_directories(htmlayout
     INTERFACE
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
@@ -60,7 +61,7 @@ if(HTMLAYOUT_BUILD_SHARED)
 endif()
 
 if(HTMLAYOUT_INSTALL)
-    set(_hl_install_targets htmlayout_css htmlayout_layout htmlayout_c htmlayout)
+    set(_hl_install_targets htmlayout_html htmlayout_css htmlayout_layout htmlayout_c htmlayout)
     if(HTMLAYOUT_BUILD_SHARED)
         list(APPEND _hl_install_targets htmlayout_shared)
     endif()
@@ -74,6 +75,9 @@ if(HTMLAYOUT_INSTALL)
 
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/htmlayout"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/src/html"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/htmlayout"
+        FILES_MATCHING PATTERN "*.h")
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/src/css"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/htmlayout"
         FILES_MATCHING PATTERN "*.h")

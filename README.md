@@ -4,9 +4,9 @@
 [![CodeQL](https://github.com/wlejon/htmlayout/actions/workflows/codeql.yml/badge.svg)](https://github.com/wlejon/htmlayout/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A standalone C++20 library for CSS parsing, selector matching, style cascade, and box layout. You provide the DOM tree and text measurement; `htmlayout` computes styles and positioned boxes without owning a DOM, renderer, or JavaScript engine.
+A standalone C++20 library for HTML parsing, CSS parsing, selector matching, style cascade, and box layout. `htmlayout::html::parse` turns markup into a plain tree by the HTML standard's algorithm. You provide the DOM tree and text measurement; `htmlayout` computes styles and positioned boxes without owning a DOM, renderer, or JavaScript engine.
 
-`htmlayout` is the layout engine of [bro](https://github.com/wlejon/bro) and part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It has no external dependencies or JavaScript binding, bundles the gumbo HTML5 parser as an optional `gumbo` target, and builds on Windows, Linux, and macOS.
+`htmlayout` is the layout engine of [bro](https://github.com/wlejon/bro) and part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It has no external dependencies or JavaScript binding, and builds on Windows, Linux, and macOS.
 
 ## Quick Start
 
@@ -52,7 +52,7 @@ cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-CTest runs `htmlayout_test` (C++20 suite covering CSS parsing, selectors, cascade, all formatting contexts, bidi, text geometry, hit testing, and incremental relayout) and `htmlayout_c_api_test` (strict C11 API tests).
+CTest runs `htmlayout_test` (C++20 suite covering CSS parsing, selectors, cascade, all formatting contexts, bidi, text geometry, hit testing, and incremental relayout), `htmlayout_html_test` (the HTML parser against the html5lib and web-platform-tests data) and `htmlayout_c_api_test` (strict C11 API tests).
 
 To install CMake config files and `htmlayout.pc`:
 

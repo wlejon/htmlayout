@@ -2,9 +2,9 @@
 
 ## What This Is
 
-htmlayout is a standalone C++20 library that provides CSS parsing, selector matching, style cascade, and box layout for HTML documents. It is designed to be composed into a larger application (like a game UI framework or lightweight browser) alongside other pieces:
+htmlayout is a standalone C++20 library that provides HTML parsing, CSS parsing, selector matching, style cascade, and box layout for HTML documents. It is designed to be composed into a larger application (like a game UI framework or lightweight browser) alongside other pieces:
 
-- **HTML parsing**: gumbo (bundled, MSVC-compatible fork from litehtml)
+- **HTML parsing**: htmlayout::html (this library)
 - **CSS engine**: htmlayout::css (this library)
 - **Layout engine**: htmlayout::layout (this library)
 - **Rendering**: provided by the consumer (e.g. Skia, SDL, etc.)
@@ -33,7 +33,7 @@ cmake --build build-release --target htmlayout_bench
 
 Builds with MSVC 2022 (Windows), GCC/Clang (Linux), and Apple Clang (macOS/arm64) using C++20 and C11 with zero external dependencies.
 
-`htmlayout` (`htmlayout::htmlayout`) is an `INTERFACE` target aggregating three static libraries: `htmlayout_css`, `htmlayout_layout` (which links `htmlayout_css`), and `htmlayout_c` (`htmlayout::c`, the C11 wrapper). Enabling `-DHTMLAYOUT_BUILD_SHARED=ON` additionally builds `htmlayout_shared` (`htmlayout::shared`). C++ include paths are rooted at `src/` and C11 headers live under `include/`.
+`htmlayout` (`htmlayout::htmlayout`) is an `INTERFACE` target aggregating four static libraries: `htmlayout_html`, `htmlayout_css`, `htmlayout_layout` (which links `htmlayout_css`), and `htmlayout_c` (`htmlayout::c`, the C11 wrapper). Enabling `-DHTMLAYOUT_BUILD_SHARED=ON` additionally builds `htmlayout_shared` (`htmlayout::shared`). C++ include paths are rooted at `src/` and C11 headers live under `include/`.
 
 See [CSS & Layout Support](css-support.md) for the full feature matrix and [Embedding & Usage](embedding.md) for C++20/C11 integration, installation, and `pkg-config` details.
 
@@ -45,6 +45,15 @@ include/htmlayout/
 src/
   c_api/
     htmlayout_c.cpp        C11 wrapper over htmlayout_css and htmlayout_layout
+  html/
+    parser.h               parse(), parseFragment() and the tree they give
+    tokenizer.h/cpp        HTML tokenizer (text -> tags, characters, comments)
+    tree_builder.h/cpp     Tree construction: nodes, open elements, formatting
+                           elements, SVG and MathML content
+    tree_modes.cpp         Insertion modes: head, tables, templates, framesets
+    tree_body.cpp          The "in body" insertion mode
+    tags.h/cpp             Element names and kinds, SVG name case
+    entities.h/cpp         Named character references (generated)
   css/
     tokenizer.h/cpp        CSS tokenizer (text -> tokens)
     parser.h/cpp           CSS parser (tokens -> rules + declarations); nested
@@ -101,9 +110,7 @@ src/
     formatting_context.h/cpp Dispatch, length resolution, and calc()
     formatting_abs.cpp     Absolute and fixed positioning pass
     formatting_intrinsic.cpp min-content / max-content / fit-content sizing
-third_party/
-  gumbo/                   HTML5 parser (C library)
-tests/                     htmlayout_test, htmlayout_c_api_test, and
+tests/                     htmlayout_test, htmlayout_html_test, htmlayout_c_api_test, and
                            htmlayout_c_headers_check (strict C11 -Werror)
 bench/                     Release-only layout benchmark and sampling profiler
 examples/                  Standalone C11 (c_layout) and C++20 (cpp_layout) programs
@@ -393,8 +400,8 @@ Outside a pass, reads go to the live map.
 ## Design Principles
 
 1. **No global state**: all state lives in `Cascade`, `Stylesheet`, etc. Multiple instances can coexist.
-2. **Consumer owns the DOM**: `htmlayout` never allocates or owns DOM nodes; it operates on abstract interfaces.
+2. **Consumer owns the DOM**: the HTML parser gives a plain tree to build one from; everything else operates on abstract interfaces.
 3. **Scope-aware by design**: Shadow DOM scoping is an explicit parameter across selector matching and cascade resolution.
-4. **Minimal dependencies**: only `gumbo` (bundled C library) for HTML parsing; everything else is standalone C++20.
+4. **No dependencies**: everything is standalone C++20.
 5. **Testable in isolation**: each module (tokenizer, parser, selector, cascade, layout) is tested independently with mock inputs.
 6. **Repeated work belongs to the library**: shaper caching, style projection, restyle scoping, and hit-test pruning live inside `htmlayout` behind pass-scoped lifetimes that require no external invalidation contract.

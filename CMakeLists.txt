@@ -15,7 +15,6 @@ if(MSVC)
     add_compile_options(/MP /permissive- /utf-8)
 endif()
 
-add_subdirectory(third_party)
 add_subdirectory(src)
 
 if(HTMLAYOUT_BUILD_BENCH)
