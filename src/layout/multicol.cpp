@@ -13,6 +13,26 @@
 
 namespace htmlayout::layout {
 
+ColumnGeometry columnGeometry(const std::string& count, const std::string& width, const std::string& gap,
+                              float contentWidth, float fontSize) {
+    constexpr int kMaxColumns = 1000;
+    ColumnGeometry out;
+    out.gap = gap.empty() || gap == "normal" ? fontSize : resolveLength(gap, contentWidth, fontSize);
+    if (!std::isfinite(out.gap) || out.gap < 0) out.gap = 0;
+    const bool counted = !count.empty() && count != "auto";
+    if (counted) out.count = std::clamp(std::atoi(count.c_str()), 1, kMaxColumns);
+    if (!width.empty() && width != "auto") {
+        const double column = static_cast<double>(resolveLength(width, contentWidth, fontSize));
+        const double fits = (static_cast<double>(contentWidth) + out.gap) / (column + out.gap);
+        if (column > 0 && std::isfinite(fits)) {
+            const int n = static_cast<int>(std::clamp(fits, 1.0, static_cast<double>(kMaxColumns)));
+            out.count = counted ? std::min(out.count, n) : n;
+        }
+    }
+    out.width = std::max(0.0f, (contentWidth - out.gap * (out.count - 1)) / out.count);
+    return out;
+}
+
 using layout::styleVal;
 
 namespace {
@@ -106,43 +126,11 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
 
     if (!hasMulticol) return false;
 
-    int columnCount = 1;
-    float columnWidth = 0.0f;
-
-    if (!colCountStr.empty() && colCountStr != "auto") {
-        try { columnCount = std::stoi(colCountStr); } catch (...) { columnCount = 1; }
-        if (columnCount < 1) columnCount = 1;
-    }
-
-    if (!colWidthStr.empty() && colWidthStr != "auto") {
-        columnWidth = resolveLength(colWidthStr, contentWidth, fontSize);
-    }
-
-    // Resolve column gap
-    const std::string& colGapStr = styleVal(node, Prop::ColumnGap);
-    float columnGap = 0.0f;
-    if (!colGapStr.empty() && colGapStr != "normal") {
-        columnGap = resolveLength(colGapStr, contentWidth, fontSize);
-    }
-
-    // Determine actual column count and width
-    constexpr int kMaxMulticolColumns = 1000;
-    if (columnWidth > 0 && (colCountStr.empty() || colCountStr == "auto")) {
-        // Only column-width specified: compute count from available width
-        const double denom = static_cast<double>(columnWidth) + static_cast<double>(columnGap);
-        if (denom > 0.0 && std::isfinite(contentWidth) && std::isfinite(denom)) {
-            const double raw = (static_cast<double>(contentWidth) + static_cast<double>(columnGap)) / denom;
-            if (!std::isfinite(raw) || raw < 1.0) columnCount = 1;
-            else if (raw > static_cast<double>(kMaxMulticolColumns)) columnCount = kMaxMulticolColumns;
-            else columnCount = static_cast<int>(raw);
-        } else {
-            columnCount = 1;
-        }
-    }
-    columnCount = std::clamp(columnCount, 1, kMaxMulticolColumns);
-    // Compute actual column width from count
-    float actualColWidth = (contentWidth - columnGap * (columnCount - 1)) / columnCount;
-    if (actualColWidth < 0) actualColWidth = 0;
+    const ColumnGeometry columns =
+        columnGeometry(colCountStr, colWidthStr, styleVal(node, Prop::ColumnGap), contentWidth, fontSize);
+    const int columnCount = columns.count;
+    const float columnGap = columns.gap;
+    const float actualColWidth = columns.width;
 
     // Compute total content height (already computed as cursorY or specifiedHeight)
     float totalHeight = node->box.contentRect.height;

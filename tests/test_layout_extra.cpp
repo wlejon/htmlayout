@@ -1352,6 +1352,7 @@ static void testMulticolBalanceMinHeight() {
     // margins truncated at each column top -> H = 8 + 9 + 8 = 25.
     LxNode root; root.initBase();
     root.style_["column-count"] = "3";
+    root.style_["column-gap"] = "0px";
     root.style_["width"] = "300px";
 
     LxNode p[6];
@@ -1382,6 +1383,7 @@ static void testMulticolTallUnbreakable() {
     // Chromium-style -> col1 {40,40}, col2 {120}, not one item per column.
     LxNode root; root.initBase();
     root.style_["column-count"] = "3";
+    root.style_["column-gap"] = "0px";
     root.style_["width"] = "300px";
 
     LxNode a; a.initBase(); a.style_["height"] = "40px";
@@ -1408,6 +1410,7 @@ static void testMulticolInlineLines() {
     // line, three lines, balanced 2/1 across the columns.
     LxNode root; root.initBase();
     root.style_["column-count"] = "2";
+    root.style_["column-gap"] = "0px";
     root.style_["width"] = "200px";
 
     LxNode w[6];

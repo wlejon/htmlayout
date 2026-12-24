@@ -76,6 +76,12 @@ void setLengthFontContext(float chPx, float exPx);
 // Supports calc() expressions.
 float resolveLength(const std::string& value, float referenceSize, float fontSize);
 
+// The columns of a multi-column container `contentWidth` wide. With both a
+// count and a width the count is a maximum; a normal gap is 1em.
+struct ColumnGeometry { int count = 1; float width = 0, gap = 0; };
+ColumnGeometry columnGeometry(const std::string& count, const std::string& width, const std::string& gap,
+                              float contentWidth, float fontSize);
+
 // Viewport-aware length resolution: uses separate viewport width/height for vw/vh units.
 float resolveLength(const std::string& value, float referenceSize, float fontSize,
                     float viewportWidth, float viewportHeight);
