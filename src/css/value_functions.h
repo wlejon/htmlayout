@@ -6,6 +6,7 @@
 #include "css/custom_rules.h"
 #include "css/selector.h"
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,6 +19,9 @@ struct ValueContext {
     const ElementRef* elem = nullptr;         // null: attr() and its like take their fallbacks
     const CustomRules* rules = nullptr;       // for --name() and media()
     std::string_view property;                // whose value it is
+    // Asked for a custom property before `style` is: false when it has no say,
+    // else the value, null for one that has none. `style` is then not asked.
+    const std::function<bool(std::string_view, const std::string*&)>* own = nullptr;
 };
 
 // Whether `value` holds any of them. A plain `attr(name)` counts, though in
@@ -26,7 +30,7 @@ bool hasValueFunctions(std::string_view value);
 
 // `value` with all of them replaced. `invalid` is set when one has nothing to
 // give: the declaration is then invalid at computed-value time and acts as
-// `unset`.
+// `unset`. (Nothing at all is a value too, of a custom property.)
 std::string resolveValueFunctions(const std::string& value, const ValueContext& context, bool& invalid);
 
 // The parts of `s` between `separator`s that stand outside parentheses,

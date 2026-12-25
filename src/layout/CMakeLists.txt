@@ -25,6 +25,7 @@ add_library(htmlayout_layout STATIC
     static_align.cpp
     counter_style.cpp
     table.cpp
+    table_columns.cpp
     table_sizing.cpp
     table_structure.cpp
     text.cpp
@@ -34,6 +35,7 @@ add_library(htmlayout_layout STATIC
     hyphenate.cpp
     hyphenate_languages.cpp
     line_break.cpp
+    line_edges.cpp
     text_case.cpp
     justify.cpp
     ruby.cpp

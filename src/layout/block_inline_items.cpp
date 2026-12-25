@@ -642,7 +642,8 @@ void ItemCollector::inlineBox(LayoutNode* el, const InlineCtx& parent) {
 
 void ItemCollector::children(LayoutNode* parent, const std::vector<LayoutNode*>& list,
                              const InlineCtx& c) {
-    size_t rubyBase = items.size();   // where the next ruby annotation's base starts
+    const size_t start = items.size();
+    size_t rubyBase = start;   // where the next ruby annotation's base starts
     for (auto* child : list) {
         if (child->isTextNode()) { text(child, c); continue; }
         const std::string& d = styleVal(child, Prop::Display);
@@ -695,6 +696,7 @@ void ItemCollector::children(LayoutNode* parent, const std::vector<LayoutNode*>&
         }
         atomic(child, d, c);
     }
+    if (rubyBase != start) finishRuby(items, start, c);
 }
 
 bool splitTextItem(std::vector<IFCItem>& items, size_t i, float maxWidth,
@@ -718,7 +720,7 @@ bool splitTextItem(std::vector<IFCItem>& items, size_t i, float maxWidth,
     for (size_t k = firstSolid + utf8Len(t, firstSolid); k < t.size(); k += utf8Len(t, k)) {
         if (isBlank(t[k])) continue;
         float w = measureRunWidth(t.substr(0, k), *it.family, it.fontSize, *it.weight,
-                                  metrics, it.ls, it.ws);
+                                  metrics, it.ls, it.ws) + it.leadW;
         if (!first) { first = k; if (!mustFit) { best = k; bestW = w; } }
         if (w > maxWidth + kFitSlack) break;
         best = k;
@@ -759,7 +761,9 @@ void cutTextItem(std::vector<IFCItem>& items, size_t i, size_t best, float bestW
     rest.width = std::max(0.0f, it.width - bestW);
     rest.srcStart = s;
     rest.canBreakBefore = true;
+    rest.leadW = rest.joinW = 0;
     IFCItem& head = items[i];
+    head.trailW = 0;
     head.text = head.text.substr(0, best);
     head.width = bestW;
     head.srcEnd = s;

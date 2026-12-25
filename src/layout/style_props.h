@@ -81,6 +81,8 @@ namespace htmlayout::layout {
     X(FontStretch,         "font-stretch")          \
     X(FontOpticalSizing,   "font-optical-sizing")   \
     X(FontVariationSettings, "font-variation-settings") \
+    X(FontSizeAdjust,      "font-size-adjust")      \
+    X(FontPalette,         "font-palette")          \
     X(TabSize,             "tab-size")              \
     X(FontWeight,          "font-weight")           \
     X(GridArea,            "grid-area")             \

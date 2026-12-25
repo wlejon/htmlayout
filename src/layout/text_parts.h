@@ -36,8 +36,8 @@ const std::string& partValue(int kind, const css::ComputedStyle& part,
 const LayoutNode* partStyleHolder(const LayoutNode* text, int part);
 
 // Whether the text of an inline-block asks for something only the block line
-// builder does: a part style, breaks inside words, hanging punctuation or
-// emphasis marks.
+// builder does: a part style, breaks inside words, hanging punctuation,
+// emphasis marks, an indent, justified lines or a last one aligned by itself.
 bool needsLineFeatures(const LayoutNode* block);
 
 // The font a placed run was measured with.

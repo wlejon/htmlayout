@@ -477,7 +477,12 @@ constexpr std::string_view kSvgElementTags[] = {
     "filter", "feflood", "fedropshadow", "fediffuselighting", "fespecularlighting", "feblend",
     "fecolormatrix", "fecomponenttransfer", "fecomposite", "feconvolvematrix", "fedisplacementmap",
     "fegaussianblur", "feimage", "femerge", "femergenode", "femorphology", "feoffset", "fetile", "feturbulence",
+    "desc", "metadata", "view",
 };
+// Names HTML has too, whose elements it hides by `display: none`. SVG draws
+// its own never, whatever their display, which is the initial one.
+constexpr std::string_view kSharedHiddenTags[] = {"title", "script", "style"};
+constexpr std::string_view kSvgNamespace = "http://www.w3.org/2000/svg";
 
 bool equalsLowerAscii(std::string_view s, std::string_view lower) {
     if (s.size() != lower.size()) return false;
@@ -495,6 +500,12 @@ bool isSvgTextTag(std::string_view tag) {
 bool isSvgElementTag(std::string_view tag) {
     for (std::string_view t : kSvgElementTags)
         if (equalsLowerAscii(tag, t)) return true;
+    return false;
+}
+
+bool isSharedSvgElement(const ElementRef& elem) {
+    for (std::string_view t : kSharedHiddenTags)
+        if (equalsLowerAscii(elem.tagName(), t)) return elem.inNamespace(kSvgNamespace);
     return false;
 }
 
@@ -520,7 +531,9 @@ bool isTableSpanTag(std::string_view tag) {
 // the cascade sees them exactly as before whichever way they were found.
 void collectNamedAttrs(const ElementRef& elem, std::vector<std::pair<std::string_view, std::string_view>>& out) {
     const bool svgText = isSvgTextTag(elem.tagName());
-    const bool svgElement = svgText || isSvgElementTag(elem.tagName());
+    const bool shared = isSharedSvgElement(elem);
+    const bool svgElement = svgText || shared || isSvgElementTag(elem.tagName());
+    if (shared && elem.getAttribute("display").empty()) out.push_back({"display", "inline"});
     struct Ctx {
         std::vector<std::pair<std::string_view, std::string_view>>* out;
         bool svgText;

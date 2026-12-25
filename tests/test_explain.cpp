@@ -66,7 +66,7 @@ static void testExplain() {
     w = c.explain(e, "margin-right", "", style, nullptr);
     check(!w.empty() && w[0].property == "margin" && w[0].gives == "3px", "explain: a shorthand's part");
     w = c.explain(e, "margin-left", "", style, nullptr);
-    check(style["margin-left"] == "9px" && w[0].gives == "9px" && w.size() == 3 && w[1].lost == "logical", "explain: a logical property over the physical");
+    check(style["margin-left"] == "9px" && w[0].gives == "9px" && w.size() == 3 && w[1].lost == "order", "explain: a logical property after the physical");
     check(c.explain(e, "opacity", "", style, nullptr).empty(), "explain: nothing names it");
 }
 

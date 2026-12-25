@@ -1,4 +1,5 @@
 #include "css/canonical_value.h"
+#include "css/calc_text.h"
 #include "css/serialize.h"
 #include "css/value_functions.h"
 
@@ -221,7 +222,10 @@ std::string canonicalValue(std::string_view property, std::string_view value) {
         return std::string(value);
     for (const std::string_view wide : {"inherit", "initial", "unset", "revert", "revert-layer"})
         if (equalsLowered(value, wide)) return std::string(wide);
-    return Writer(value).run();
+    if (value.find('(') == std::string_view::npos) return Writer(value).run();
+    std::string text(value);
+    simplifyCalculations(text);
+    return Writer(text).run();
 }
 
 }  // namespace htmlayout::css

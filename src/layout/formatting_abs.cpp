@@ -114,8 +114,11 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     // Between two offsets, with no auto margin on the axis, justify-self and
     // align-self say where the box goes, and an auto size is its content's.
     const bool selfRtl = styleVal(child, Prop::Direction) == "rtl";
-    css::SelfAlignment alignX = css::parseSelfAlignment(styleVal(child, Prop::JustifySelf), true, blockRtl, selfRtl);
-    css::SelfAlignment alignY = css::parseSelfAlignment(styleVal(child, Prop::AlignSelf), false, blockRtl, selfRtl);
+    // (In the flow's terms lines are horizontal, whichever way they run on the page.)
+    const css::FlowSides blockSides = css::flowSides("", blockRtl ? "rtl" : "ltr");
+    const css::FlowSides selfSides = css::flowSides("", selfRtl ? "rtl" : "ltr");
+    css::SelfAlignment alignX = css::parseSelfAlignment(styleVal(child, Prop::JustifySelf), true, blockSides, selfSides);
+    css::SelfAlignment alignY = css::parseSelfAlignment(styleVal(child, Prop::AlignSelf), false, blockSides, selfSides);
     const auto isAligned = [&](css::SelfAlignment& a, bool pinned, Prop lo, Prop hi) {
         if (a.at == css::SelfAlign::AnchorCenter) a.at = css::SelfAlign::Center;   // of no anchor
         return !byCaller && pinned && a.at != css::SelfAlign::Normal && a.at != css::SelfAlign::Stretch &&

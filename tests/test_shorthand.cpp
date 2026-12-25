@@ -193,7 +193,7 @@ static void testGap() {
 static void testFont() {
     printf("--- Shorthand: font ---\n");
     auto r = expandShorthand("font", "italic bold 16px/1.5 Arial, sans-serif");
-    check(r.size() == 15, "font -> 15 longhands");
+    check(r.size() == 17, "font -> 17 longhands");
     check(r[0].property == "font-style" && r[0].value == "italic", "font: style=italic");
     check(r[1].property == "font-weight" && r[1].value == "bold", "font: weight=bold");
     check(r[2].property == "font-size" && r[2].value == "16px", "font: size=16px");
@@ -232,7 +232,7 @@ static void testFont() {
         auto rk = expandShorthand("font", kw);
         std::string lower = kw;
         for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        bool all = rk.size() == 15;
+        bool all = rk.size() == 17;
         for (auto& d : rk) all = all && d.value == lower;
         check(all, (std::string("font: ") + kw + " sets every longhand to the keyword").c_str());
         bool hasFamily = false;

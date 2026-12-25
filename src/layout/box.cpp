@@ -861,7 +861,7 @@ static const std::vector<std::string_view>& layoutProperties() {
         "font-feature-settings", "font-kerning", "font-variant-numeric", "font-variant-ligatures", "font-variant-caps",
         "font-variant-east-asian", "font-variant-position", "font-variant-alternates",
         "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
-        "font-stretch", "font-optical-sizing", "font-variation-settings",
+        "font-stretch", "font-optical-sizing", "font-variation-settings", "font-size-adjust",
         "white-space", "text-wrap-style", "text-align", "vertical-align",
         "top", "right", "bottom", "left",
         "anchor-name", "anchor-scope", "position-anchor", "position-area",
@@ -875,6 +875,7 @@ static const std::vector<std::string_view>& layoutProperties() {
         "text-transform", "letter-spacing", "word-spacing", "text-indent", "tab-size",
         "hanging-punctuation", "text-emphasis-style", "text-emphasis-position",
         "initial-letter", "text-box-trim", "text-box-edge", "baseline-source", "ruby-position", "ruby-align",
+        "ruby-merge", "ruby-overhang",
         "math-style", "math-shift", "math-depth",
     };
     return props;

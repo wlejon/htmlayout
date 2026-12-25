@@ -1,5 +1,4 @@
 #include "layout/table_structure.h"
-#include "layout/table.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -7,6 +6,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace htmlayout::layout {
@@ -15,22 +16,13 @@ using layout::styleVal;
 
 namespace {
 
-// Determine if a display value is a table-internal display type.
-bool isTableRow(const std::string& display) {
-    return display == "table-row";
-}
-
-bool isTableCell(const std::string& display) {
-    return display == "table-cell";
-}
+// HTML Living Standard §4.9.11 limits.
+constexpr int kMaxColSpan = 1000;
+constexpr int kMaxRowSpan = 65534;
 
 bool isTableRowGroup(const std::string& display) {
     return display == "table-row-group" || display == "table-header-group" ||
            display == "table-footer-group";
-}
-
-bool isTableCaption(const std::string& display) {
-    return display == "table-caption";
 }
 
 float cellBorderSide(LayoutNode* cell, Prop styleProp, Prop widthProp, float fallbackFs) {
@@ -39,20 +31,195 @@ float cellBorderSide(LayoutNode* cell, Prop styleProp, Prop widthProp, float fal
     return resolveLength(styleVal(cell, widthProp), 0, cfs);
 }
 
-// A width, in px, from a <col> / <colgroup> / first-row cell `width` under
-// the fixed table layout: lengths as given, percentages of the table's
-// content width. Negative for auto.
-float fixedWidthOf(LayoutNode* n, float tableWidth, float fontSize) {
-    if (!n) return -1.0f;
-    const std::string& w = styleVal(n, Prop::Width);
-    if (w.empty() || w == "auto") return -1.0f;
-    return resolveLength(w, tableWidth, fontSize);
+// Whether a child has a place in the table. One that is not displayed loses
+// the box it had.
+bool isInFlow(LayoutNode* child) {
+    if (child->isTextNode()) return false;
+    if (styleVal(child, Prop::Display) == "none") {
+        clearHiddenBox(child);
+        return false;
+    }
+    const std::string& position = styleVal(child, Prop::Position);
+    return position != "absolute" && position != "fixed";
+}
+
+TableRow rowOf(LayoutNode* rowNode, LayoutNode* groupNode) {
+    TableRow row;
+    row.rowNode = rowNode;
+    row.groupNode = groupNode;
+    for (LayoutNode* cell : getLayoutChildren(rowNode))
+        if (isInFlow(cell)) row.cells.push_back(cell);
+    return row;
+}
+
+// The last sibling that was in no row.
+enum class Loose { None, Cell, Box };
+
+// Puts a box that is in no row into an anonymous one, with the siblings just
+// before it that are in none either. Boxes that are no cells stand below each
+// other, as they would in the one anonymous cell they share.
+void addLoose(std::vector<TableRow>& rows, LayoutNode* child, LayoutNode* groupNode, Loose& last) {
+    const Loose kind = isRealCell(child) ? Loose::Cell : Loose::Box;
+    if (last == Loose::None || (last == Loose::Box && kind == Loose::Box)) {
+        rows.push_back(TableRow{});
+        rows.back().groupNode = groupNode;
+    }
+    rows.back().cells.push_back(child);
+    last = kind;
+}
+
+void addColumns(TableStructure& ts, LayoutNode* colNode, LayoutNode* groupNode) {
+    LayoutNode* own = colNode ? colNode : groupNode;
+    ColInfo info;
+    info.colNode = colNode;
+    info.colGroupNode = groupNode;
+    info.width = tableLength(own, Prop::Width, ts.fontSize);
+    if (groupNode && info.width.px < 0.0f && info.width.percent < 0.0f)
+        info.width = tableLength(groupNode, Prop::Width, ts.fontSize);
+    info.minWidth = tableLength(own, Prop::MinWidth, ts.fontSize).px;
+    info.hidden = styleVal(own, Prop::Visibility) == "collapse";
+    std::string span(own->attribute("span"));
+    if (span.empty()) span = styleVal(own, Prop::Span);
+    const int count = span.empty() ? 1 : std::clamp(std::atoi(span.c_str()), 1, kMaxColSpan);
+    for (int s = 0; s < count && ts.colInfos.size() < static_cast<size_t>(kMaxColSpan); s++) ts.colInfos.push_back(info);
+}
+
+void collectParts(TableStructure& ts, LayoutNode* table) {
+    std::vector<TableRow> headerRows, bodyRows, footerRows;
+    std::vector<LayoutNode*> groupNodes;
+    const LayoutNode* header = nullptr;
+    const LayoutNode* footer = nullptr;
+    Loose loose = Loose::None;
+
+    for (LayoutNode* child : getLayoutChildren(table)) {
+        if (!isInFlow(child)) continue;
+        const std::string& d = styleVal(child, Prop::Display);
+        if (d == "table-row") {
+            bodyRows.push_back(rowOf(child, nullptr));
+        } else if (isTableRowGroup(d)) {
+            // The first header group goes to the top and the first footer group
+            // to the bottom; any other is a body.
+            if (d == "table-header-group" && !header) header = child;
+            if (d == "table-footer-group" && !footer) footer = child;
+            std::vector<TableRow>& rows = child == header ? headerRows : child == footer ? footerRows : bodyRows;
+            const size_t before = rows.size();
+            Loose looseInGroup = Loose::None;
+            for (LayoutNode* groupChild : getLayoutChildren(child)) {
+                if (!isInFlow(groupChild)) continue;
+                if (styleVal(groupChild, Prop::Display) == "table-row") {
+                    rows.push_back(rowOf(groupChild, child));
+                    looseInGroup = Loose::None;
+                } else {
+                    addLoose(rows, groupChild, child, looseInGroup);
+                }
+            }
+            if (rows.size() > before) {
+                groupNodes.push_back(child);
+            } else {
+                child->box = LayoutBox{};
+                child->lastLayoutPass = currentLayoutPass();
+            }
+        } else if (d == "table-column-group") {
+            ts.colGroups.push_back(child);
+            bool hasCols = false;
+            for (LayoutNode* col : getLayoutChildren(child)) {
+                if (col->isTextNode()) continue;
+                const std::string& cd = styleVal(col, Prop::Display);
+                if (cd == "table-column") {
+                    hasCols = true;
+                    addColumns(ts, col, child);
+                } else if (cd == "none") {
+                    clearHiddenBox(col);
+                } else {
+                    col->box = LayoutBox{};
+                    col->lastLayoutPass = currentLayoutPass();
+                }
+            }
+            if (!hasCols) addColumns(ts, nullptr, child);
+        } else if (d == "table-column") {
+            addColumns(ts, child, nullptr);
+        } else if (d == "table-caption") {
+            ts.captions.push_back(child);
+        } else {
+            addLoose(bodyRows, child, nullptr, loose);
+            continue;
+        }
+        loose = Loose::None;
+    }
+
+    std::vector<TableRow>& rows = ts.rows;
+    rows.reserve(headerRows.size() + bodyRows.size() + footerRows.size());
+    for (auto& r : headerRows) rows.push_back(std::move(r));
+    for (auto& r : bodyRows)   rows.push_back(std::move(r));
+    for (auto& r : footerRows) rows.push_back(std::move(r));
+
+    for (size_t r = 0; r < rows.size(); r++) {
+        if (r == 0 || rows[r].groupNode != rows[r - 1].groupNode) ts.sections.push_back({rows[r].groupNode, r, 0});
+        ts.sections.back().rowCount++;
+    }
+    for (LayoutNode* group : groupNodes)
+        for (const TableSection& s : ts.sections)
+            if (s.groupNode == group) {
+                ts.rowGroups.push_back({group, s.firstRow, s.firstRow + s.rowCount - 1});
+                break;
+            }
+}
+
+// colspan/rowspan from the HTML attribute when the consumer bridges it, or from
+// the computed style otherwise (the cascade surfaces the attributes as computed
+// keys).
+int readSpan(LayoutNode* cell, const char* name, int maxSpan, float fontSize) {
+    const std::string attribute(cell->attribute(name));
+    int v = attribute.empty() ? 0 : std::atoi(attribute.c_str());
+    // rowspan="0" goes to the end of the row group.
+    if (maxSpan == kMaxRowSpan && attribute == "0") return maxSpan;
+    if (v <= 0) {
+        const float f = resolveLength(styleVal(cell->computedStyle(), name), 0, fontSize);
+        if (std::isfinite(f) && f >= 1.0f) v = f > static_cast<float>(maxSpan) ? maxSpan : static_cast<int>(f);
+    }
+    return std::clamp(v, 1, maxSpan);
+}
+
+void placeCells(TableStructure& ts) {
+    const std::vector<TableRow>& rows = ts.rows;
+    size_t numCols = rows.empty() ? 0 : ts.colInfos.size();
+    size_t totalCells = 0;
+    for (const TableRow& row : rows) totalCells += row.cells.size();
+    // (The grid holds pointers into it.)
+    ts.cellInfos.reserve(totalCells);
+    ts.grid.assign(rows.size(), std::vector<CellInfo*>(numCols, nullptr));
+    const auto ensureCols = [&](size_t needed) {
+        if (needed <= numCols) return;
+        numCols = needed;
+        for (auto& gridRow : ts.grid) gridRow.resize(numCols, nullptr);
+    };
+
+    for (const TableSection& section : ts.sections) {
+        const size_t end = section.firstRow + section.rowCount;
+        for (size_t r = section.firstRow; r < end; r++) {
+            size_t col = 0;
+            for (LayoutNode* cell : rows[r].cells) {
+                // Past the cells that reach down from the rows above.
+                while (col < numCols && ts.grid[r][col]) col++;
+                const size_t colspan = static_cast<size_t>(readSpan(cell, "colspan", kMaxColSpan, ts.fontSize));
+                const size_t rowspan =
+                    std::min(end - r, static_cast<size_t>(readSpan(cell, "rowspan", kMaxRowSpan, ts.fontSize)));
+                ensureCols(col + colspan);
+                ts.cellInfos.push_back({cell, r, col, colspan, rowspan});
+                CellInfo* ci = &ts.cellInfos.back();
+                for (size_t dr = 0; dr < rowspan; dr++)
+                    for (size_t dc = 0; dc < colspan; dc++) ts.grid[r + dr][col + dc] = ci;
+                col += colspan;
+            }
+        }
+    }
+    ts.numRows = rows.size();
+    ts.numCols = numCols;
 }
 
 } // anonymous namespace
 
 float cellFontSize(LayoutNode* cell, float fallback) {
-    auto& cs = cell->computedStyle();
     float cfs = resolveLength(styleVal(cell, Prop::FontSize), fallback, fallback);
     return cfs > 0 ? cfs : fallback;
 }
@@ -139,7 +306,6 @@ void cellSharedHalfBorders(const TableStructure& ts, LayoutNode* cell,
 // it actually shares with its neighbors — matching how the cell's border box
 // is later sized — instead of its full own border.
 float cellPadBorderH(const TableStructure& ts, const CellInfo& ci) {
-    auto& cs = ci.node->computedStyle();
     float cfs = cellFontSize(ci.node, ts.fontSize);
     float pl = resolveLength(styleVal(ci.node, Prop::PaddingLeft), 0, cfs);
     float pr = resolveLength(styleVal(ci.node, Prop::PaddingRight), 0, cfs);
@@ -158,14 +324,10 @@ float cellPadBorderH(const TableStructure& ts, const CellInfo& ci) {
 }
 
 // Collect rows/columns/captions, place cells into the span-aware grid, and
-// compute per-column intrinsic min/max widths (CSS2 §17.5.2.2).
-// availableWidth is only used to resolve percentage <col> widths and is 0
-// when called for pure intrinsic sizing (percentages then contribute
-// nothing, per CSS Sizing).
+// measure the columns.
 TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                                    TextMetrics& metrics) {
     TableStructure ts;
-    auto& style = node->computedStyle();
     float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;
     ts.fontSize = fontSize;
@@ -177,13 +339,10 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
         ts.collapseInset.right  = ts.borderWidth.right  * 0.5f;
         ts.collapseInset.bottom = ts.borderWidth.bottom * 0.5f;
         ts.collapseInset.left   = ts.borderWidth.left   * 0.5f;
-    }
-
-    // Border spacing — accepts one or two lengths: "H" or "H V". Default V = H.
-    {
+    } else {
+        // Border spacing — accepts one or two lengths: "H" or "H V". Default V = H.
         const std::string& bsVal = styleVal(node, Prop::BorderSpacing);
         if (!bsVal.empty()) {
-            // Split on whitespace.
             size_t i = 0;
             while (i < bsVal.size() && std::isspace(static_cast<unsigned char>(bsVal[i]))) i++;
             size_t aStart = i;
@@ -196,467 +355,27 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                                           : resolveLength(b, availableWidth, fontSize);
         }
     }
-    if (ts.collapse) { ts.borderSpacingH = 0; ts.borderSpacingV = 0; }
 
-    auto& rows = ts.rows;
-    auto& colInfos = ts.colInfos;
-
-    auto collectRows = [&](LayoutNode* parent) {
-        std::vector<TableRow> headerRows;
-        std::vector<TableRow> bodyRows;
-        std::vector<TableRow> footerRows;
-        std::vector<LayoutNode*> groupNodes;
-
-        for (auto* child : getLayoutChildren(parent)) {
-            if (child->isTextNode()) continue;
-            auto& cs = child->computedStyle();
-            const std::string& d = styleVal(child, Prop::Display);
-            if (d == "none") { clearHiddenBox(child); continue; }
-
-            // Absolutely/fixed positioned children are out of flow
-            const std::string& childPos = styleVal(child, Prop::Position);
-            if (childPos == "absolute" || childPos == "fixed") continue;
-
-            if (isTableRow(d)) {
-                TableRow row;
-                row.rowNode = child;
-                for (auto* cell : getLayoutChildren(child)) {
-                    if (cell->isTextNode()) continue;
-                    auto& cellStyle = cell->computedStyle();
-                    const std::string& cd = styleVal(cell, Prop::Display);
-                    if (cd == "none") { clearHiddenBox(cell); continue; }
-                    row.cells.push_back(cell);
-                }
-                bodyRows.push_back(std::move(row));
-            } else if (isTableRowGroup(d)) {
-                // Recurse into row groups (thead, tbody, tfoot)
-                auto& targetRows = (d == "table-header-group") ? headerRows
-                                 : (d == "table-footer-group") ? footerRows
-                                                               : bodyRows;
-                bool added = false;
-                for (auto* groupChild : getLayoutChildren(child)) {
-                    if (groupChild->isTextNode()) continue;
-                    auto& gcs = groupChild->computedStyle();
-                    const std::string& gd = styleVal(groupChild, Prop::Display);
-                    if (gd == "none") { clearHiddenBox(groupChild); continue; }
-                    if (isTableRow(gd)) {
-                        TableRow row;
-                        row.rowNode = groupChild;
-                        row.groupNode = child;
-                        for (auto* cell : getLayoutChildren(groupChild)) {
-                            if (cell->isTextNode()) continue;
-                            auto& cellStyle = cell->computedStyle();
-                            if (styleVal(cell, Prop::Display) == "none") {
-                                clearHiddenBox(cell);
-                                continue;
-                            }
-                            row.cells.push_back(cell);
-                        }
-                        targetRows.push_back(std::move(row));
-                        added = true;
-                    }
-                }
-                if (added) groupNodes.push_back(child);
-                else {
-                    child->box = LayoutBox{};
-                    child->lastLayoutPass = currentLayoutPass();
-                } // empty row group
-            } else if (d == "table-column-group") {
-                ts.colGroups.push_back(child);
-                // colgroup width applies to each contained col without an
-                // explicit width, OR if no <col> children exist, expands span
-                auto& gcs = child->computedStyle();
-                std::string gWidthVal = styleVal(child, Prop::Width);
-                std::string gSpan(child->attribute("span"));
-                if (gSpan.empty()) gSpan = styleVal(child, Prop::Span);
-                bool hasColChildren = false;
-                for (auto* gc : getLayoutChildren(child)) {
-                    if (gc->isTextNode()) continue;
-                    auto& gccs = gc->computedStyle();
-                    const std::string& gcd = styleVal(gc, Prop::Display);
-                    if (gcd == "none") { clearHiddenBox(gc); continue; }
-                    if (gcd == "table-column") {
-                        hasColChildren = true;
-                        ColInfo ci;
-                        ci.colNode = gc;
-                        ci.colGroupNode = child;
-                        std::string wVal = styleVal(gc, Prop::Width);
-                        float w = -1.0f;
-                        if (!wVal.empty() && wVal != "auto") {
-                            w = resolveLength(wVal, availableWidth, fontSize);
-                        } else if (!gWidthVal.empty() && gWidthVal != "auto") {
-                            w = resolveLength(gWidthVal, availableWidth, fontSize);
-                        }
-                        ci.specWidth = w;
-                        constexpr int kMaxColSpan = 1000;
-                        int span = 1;
-                        std::string colSpanAttr(gc->attribute("span"));
-                        if (colSpanAttr.empty()) colSpanAttr = styleVal(gc, Prop::Span);
-                        if (!colSpanAttr.empty()) span = std::clamp(std::atoi(colSpanAttr.c_str()), 1, kMaxColSpan);
-                        for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
-                            colInfos.push_back(ci);
-                    } else {
-                        gc->box = LayoutBox{};
-                        gc->lastLayoutPass = currentLayoutPass();
-                    }
-                }
-                if (!hasColChildren) {
-                    // colgroup with no <col> children: span N columns at colgroup width
-                    constexpr int kMaxColSpan = 1000;
-                    int span = 1;
-                    if (!gSpan.empty()) span = std::clamp(std::atoi(gSpan.c_str()), 1, kMaxColSpan);
-                    float w = -1.0f;
-                    if (!gWidthVal.empty() && gWidthVal != "auto") {
-                        w = resolveLength(gWidthVal, availableWidth, fontSize);
-                    }
-                    ColInfo ci;
-                    ci.colGroupNode = child;
-                    ci.specWidth = w;
-                    for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
-                        colInfos.push_back(ci);
-                }
-            } else if (d == "table-column") {
-                // Stray <col> without a <colgroup>
-                ColInfo ci;
-                ci.colNode = child;
-                std::string wVal = styleVal(child, Prop::Width);
-                if (!wVal.empty() && wVal != "auto") {
-                    ci.specWidth = resolveLength(wVal, availableWidth, fontSize);
-                }
-                constexpr int kMaxColSpan = 1000;
-                int span = 1;
-                std::string colSpanAttr(child->attribute("span"));
-                if (colSpanAttr.empty()) colSpanAttr = styleVal(child, Prop::Span);
-                if (!colSpanAttr.empty()) span = std::clamp(std::atoi(colSpanAttr.c_str()), 1, kMaxColSpan);
-                for (int s = 0; s < span && colInfos.size() < static_cast<size_t>(kMaxColSpan); s++)
-                    colInfos.push_back(ci);
-            } else if (isTableCaption(d)) {
-                ts.captions.push_back(child);
-            } else if (isTableCell(d)) {
-                // Direct cell without a row — create anonymous row
-                if (bodyRows.empty() || !bodyRows.back().cells.empty()) {
-                    bodyRows.push_back(TableRow{});
-                }
-                bodyRows.back().cells.push_back(child);
-            } else {
-                // Non-table child — treat as anonymous cell in anonymous row
-                bodyRows.push_back(TableRow{});
-                bodyRows.back().cells.push_back(child);
-            }
-        }
-
-        rows.reserve(headerRows.size() + bodyRows.size() + footerRows.size());
-        for (auto& r : headerRows) rows.push_back(std::move(r));
-        for (auto& r : bodyRows)   rows.push_back(std::move(r));
-        for (auto& r : footerRows) rows.push_back(std::move(r));
-
-        for (auto* gn : groupNodes) {
-            RowGroup rg;
-            rg.node = gn;
-            bool found = false;
-            for (size_t i = 0; i < rows.size(); ++i) {
-                if (rows[i].groupNode == gn) {
-                    if (!found) {
-                        rg.firstRow = i;
-                        found = true;
-                    }
-                    rg.lastRow = i;
-                }
-            }
-            if (found) ts.rowGroups.push_back(rg);
-        }
-    };
-
-    collectRows(node);
-
-    // Read colspan/rowspan from the HTML attribute when the consumer bridges
-    // it, or from the computed style otherwise (the cascade surfaces the
-    // colspan/rowspan attributes as computed keys). Clamped to HTML Living
-    // Standard §4.9.11 limits (colspan <= 1000, rowspan <= 65534).
-    auto readSpan = [&](LayoutNode* cell, const char* name, int maxSpan) -> int {
-        std::string a(cell->attribute(name));
-        int v = 0;
-        if (!a.empty()) v = std::atoi(a.c_str());
-        if (v <= 0) {
-            auto& cs = cell->computedStyle();
-            const float f = resolveLength(styleVal(cs, name), 0, fontSize);
-            if (std::isfinite(f) && f >= 1.0f) {
-                v = f > static_cast<float>(maxSpan) ? maxSpan : static_cast<int>(f);
-            }
-        }
-        return std::clamp(v, 1, maxSpan);
-    };
-
-    size_t numRows = rows.size();
-    size_t numCols = 0;
-
-    // Pre-scan to estimate column count including colspans
-    for (auto& row : rows) {
-        size_t cols = 0;
-        for (auto* cell : row.cells) {
-            cols += static_cast<size_t>(readSpan(cell, "colspan", 1000));
-        }
-        numCols = std::max(numCols, cols);
-    }
-
-    if (numCols == 0) {
-        ts.numRows = numRows;
-        ts.numCols = 0;
-        return ts;
-    }
-
-    // Reserve cellInfos so pointers stored in grid stay valid as we push.
-    {
-        size_t totalCells = 0;
-        for (auto& row : rows) totalCells += row.cells.size();
-        ts.cellInfos.reserve(totalCells + 8);
-    }
-    // Build grid — may grow if rowspans push cells into new columns
-    auto& grid = ts.grid;
-    grid.assign(numRows, std::vector<CellInfo*>(numCols, nullptr));
-
-    auto ensureGridCols = [&](size_t needed) {
-        if (needed > numCols) {
-            numCols = needed;
-            for (auto& gridRow : grid) gridRow.resize(numCols, nullptr);
-        }
-    };
-
-    auto ensureGridRows = [&](size_t needed) {
-        while (grid.size() < needed) {
-            grid.emplace_back(numCols, nullptr);
-        }
-        if (needed > numRows) numRows = needed;
-    };
-
-    for (size_t r = 0; r < rows.size(); r++) {
-        size_t gridCol = 0;
-        for (auto* cell : rows[r].cells) {
-            // Skip slots already occupied by spanning cells from previous rows
-            while (gridCol < numCols && grid[r][gridCol] != nullptr) gridCol++;
-            if (gridCol >= numCols) ensureGridCols(gridCol + 1);
-
-            int cspan = readSpan(cell, "colspan", 1000);
-            int rspan = readSpan(cell, "rowspan", 65534);
-            // Cap effective rowspan so a single cell cannot expand grid[][] into OOM.
-            const size_t maxAllowedRows = std::max<size_t>(rows.size(), 1) + 1000;
-            if (r + static_cast<size_t>(rspan) > maxAllowedRows) {
-                rspan = static_cast<int>(std::max<size_t>(1, maxAllowedRows - r));
-            }
-
-            ensureGridCols(gridCol + cspan);
-            ensureGridRows(r + rspan);
-
-            ts.cellInfos.push_back({cell, r, gridCol, static_cast<size_t>(cspan), static_cast<size_t>(rspan)});
-            CellInfo* ci = &ts.cellInfos.back();
-
-            for (size_t dr = 0; dr < static_cast<size_t>(rspan); dr++) {
-                for (size_t dc = 0; dc < static_cast<size_t>(cspan); dc++) {
-                    grid[r + dr][gridCol + dc] = ci;
-                }
-            }
-            gridCol += cspan;
-        }
-    }
-
-    ts.numRows = numRows;
-    ts.numCols = numCols;
+    collectParts(ts, node);
+    placeCells(ts);
+    const size_t numRows = ts.numRows, numCols = ts.numCols;
 
     // In border-collapse mode the table's outer edge gets a half-share of
     // max(tableBorder, max boundary-cell border) — the outer half of the
     // collapsed edge border, which the table reserves as a cell inset.
     if (ts.collapse) {
-        std::vector<float> colMaxLeft(numCols, 0.0f);
-        std::vector<float> colMaxRight(numCols, 0.0f);
-        std::vector<float> rowMaxTop(numRows, 0.0f);
-        std::vector<float> rowMaxBottom(numRows, 0.0f);
-        for (auto& ci : ts.cellInfos) {
-            float bl = getCellBorderL(ci.node, fontSize);
-            float br = getCellBorderR(ci.node, fontSize);
-            float bt = getCellBorderT(ci.node, fontSize);
-            float bb = getCellBorderB(ci.node, fontSize);
-            colMaxLeft[ci.gridCol]  = std::max(colMaxLeft[ci.gridCol],  bl);
-            size_t rcol = ci.gridCol + ci.colspan - 1;
-            if (rcol < numCols) colMaxRight[rcol] = std::max(colMaxRight[rcol], br);
-            if (ci.gridRow < numRows)
-                rowMaxTop[ci.gridRow] = std::max(rowMaxTop[ci.gridRow], bt);
-            size_t rrow = ci.gridRow + ci.rowspan - 1;
-            if (rrow < numRows) rowMaxBottom[rrow] = std::max(rowMaxBottom[rrow], bb);
+        Edges most = ts.borderWidth;
+        for (const CellInfo& ci : ts.cellInfos) {
+            if (ci.gridCol == 0) most.left = std::max(most.left, getCellBorderL(ci.node, fontSize));
+            if (ci.gridCol + ci.colspan == numCols) most.right = std::max(most.right, getCellBorderR(ci.node, fontSize));
+            if (ci.gridRow == 0) most.top = std::max(most.top, getCellBorderT(ci.node, fontSize));
+            if (ci.gridRow + ci.rowspan == numRows) most.bottom = std::max(most.bottom, getCellBorderB(ci.node, fontSize));
         }
-        float topMax    = numRows > 0 ? rowMaxTop[0]              : 0;
-        float bottomMax = numRows > 0 ? rowMaxBottom[numRows - 1] : 0;
-        float leftMax   = numCols > 0 ? colMaxLeft[0]             : 0;
-        float rightMax  = numCols > 0 ? colMaxRight[numCols - 1]  : 0;
-        ts.collapseInset.top    = std::max(ts.borderWidth.top,    topMax)    * 0.5f;
-        ts.collapseInset.bottom = std::max(ts.borderWidth.bottom, bottomMax) * 0.5f;
-        ts.collapseInset.left   = std::max(ts.borderWidth.left,   leftMax)   * 0.5f;
-        ts.collapseInset.right  = std::max(ts.borderWidth.right,  rightMax)  * 0.5f;
+        ts.collapseInset = {most.top * 0.5f, most.right * 0.5f, most.bottom * 0.5f, most.left * 0.5f};
     }
 
-    // Intrinsic column min/max widths from cells (CSS2 §17.5.2.2).
-    // For each non-spanning cell, contribute its own min/max content width
-    // (plus padding+border) to its column.
-    ts.colMin.assign(numCols, 0.0f);
-    ts.colMax.assign(numCols, 0.0f);
-    ts.colPctFrac.assign(numCols, -1.0f);
-    ts.colFixed.assign(numCols, false);
-    std::vector<float> colGiven(numCols, 0.0f);
-    ts.totalSpacing = ts.borderSpacingH * (numCols + 1);
-
-    for (auto& ci : ts.cellInfos) {
-        float pbh = cellPadBorderH(ts, ci);
-        // Honor explicit cell width if specified
-        auto& cs = ci.node->computedStyle();
-        const std::string& cwVal = styleVal(ci.node, Prop::Width);
-        float cellMin = computeMinContentWidth(ci.node, metrics) + pbh;
-        float cellMax = computeMaxContentWidth(ci.node, metrics) + pbh;
-        bool isPercentWidth = (!cwVal.empty() && cwVal.back() == '%');
-        if (!cwVal.empty() && cwVal != "auto" && !isPercentWidth) {
-            float specCellW = resolveLength(cwVal, 0, fontSize);
-            if (styleVal(ci.node, Prop::BoxSizing) != "border-box") specCellW += pbh;
-            // Treat explicit (length) width as a strong preferred for max-content,
-            // and as a floor for min-content.
-            cellMax = std::max(cellMax, specCellW);
-            cellMin = std::max(cellMin, specCellW);
-            if (ci.colspan == 1 && specCellW > 0) {
-                ts.colFixed[ci.gridCol] = true;
-                colGiven[ci.gridCol] = std::max(colGiven[ci.gridCol], specCellW);
-            }
-        }
-        if (ci.colspan == 1) {
-            ts.colMin[ci.gridCol] = std::max(ts.colMin[ci.gridCol], cellMin);
-            ts.colMax[ci.gridCol] = std::max(ts.colMax[ci.gridCol], cellMax);
-            if (isPercentWidth) {
-                // Parse "N%" -> fraction
-                float pct = 0.0f;
-                try { pct = std::stof(cwVal.substr(0, cwVal.size() - 1)); } catch (...) {}
-                float frac = std::max(0.0f, pct / 100.0f);
-                if (ts.colPctFrac[ci.gridCol] < frac) ts.colPctFrac[ci.gridCol] = frac;
-            }
-        }
-    }
-
-    // Longer text in a column of a given width wraps to it.
-    for (size_t c = 0; c < numCols; c++)
-        if (ts.colFixed[c] && ts.colPctFrac[c] < 0) ts.colMax[c] = std::max(ts.colMin[c], colGiven[c]);
-
-    // Distribute spanning cell intrinsic widths over spanned columns.
-    // Per CSS2 §17.5.2.2 a spanning cell increases the spanned columns only
-    // by the amount its min/max exceeds their current sum (plus the
-    // spanned-over border spacing); the excess is split across the columns.
-    for (auto& ci : ts.cellInfos) {
-        if (ci.colspan <= 1) continue;
-        float pbh = cellPadBorderH(ts, ci);
-        float cellMin = computeMinContentWidth(ci.node, metrics) + pbh;
-        float cellMax = computeMaxContentWidth(ci.node, metrics) + pbh;
-        float spanSpacing = ts.borderSpacingH * (ci.colspan - 1);
-
-        float minSum = 0, maxSum = 0;
-        for (size_t c = 0; c < ci.colspan; c++) {
-            minSum += ts.colMin[ci.gridCol + c];
-            maxSum += ts.colMax[ci.gridCol + c];
-        }
-        float minDeficit = cellMin - spanSpacing - minSum;
-        if (minDeficit > 0) {
-            float per = minDeficit / ci.colspan;
-            for (size_t c = 0; c < ci.colspan; c++) ts.colMin[ci.gridCol + c] += per;
-        }
-        float maxDeficit = cellMax - spanSpacing - maxSum;
-        if (maxDeficit > 0) {
-            float per = maxDeficit / ci.colspan;
-            for (size_t c = 0; c < ci.colspan; c++) ts.colMax[ci.gridCol + c] += per;
-        }
-    }
-
-    // Apply explicit <col>/<colgroup> widths: when set, they pin both min and max.
-    for (size_t c = 0; c < numCols && c < colInfos.size(); c++) {
-        if (colInfos[c].specWidth > 0) {
-            float w = colInfos[c].specWidth;
-            // Treat col width as the column's preferred width — but never below
-            // the column's intrinsic min-content (avoid clipping inline text).
-            float floor = ts.colMin[c];
-            float pinned = std::max(w, floor);
-            ts.colMin[c] = pinned;
-            ts.colMax[c] = pinned;
-            ts.colFixed[c] = true;
-        }
-    }
-
-    for (size_t c = 0; c < numCols; c++) {
-        ts.sumMin += ts.colMin[c];
-        ts.sumMax += ts.colMax[c];
-    }
-    float insetExtra = ts.collapseInset.left + ts.collapseInset.right;
-    ts.minContent = ts.sumMin + ts.totalSpacing + insetExtra;
-    ts.maxContent = ts.sumMax + ts.totalSpacing + insetExtra;
-
+    measureTableColumns(ts, metrics);
     return ts;
-}
-
-// The fixed table layout (CSS2 §17.5.2.1): column widths come from the
-// <col> elements and the first row's cells alone, never from cell content,
-// and the columns left over share what remains of the table width equally.
-// `tableContentWidth` is widened when the specified columns need more.
-std::vector<float> fixedLayoutColumnWidths(const TableStructure& ts,
-                                           float& tableContentWidth) {
-    const size_t numCols = ts.numCols;
-    const float insets = ts.collapseInset.left + ts.collapseInset.right;
-    std::vector<float> w(numCols, -1.0f);
-
-    // 1. A column element with a width sets the column's width.
-    for (size_t c = 0; c < numCols && c < ts.colInfos.size(); c++) {
-        const ColInfo& ci = ts.colInfos[c];
-        float v = fixedWidthOf(ci.colNode, tableContentWidth, ts.fontSize);
-        if (v < 0) v = fixedWidthOf(ci.colGroupNode, tableContentWidth, ts.fontSize);
-        if (v >= 0) w[c] = v;
-    }
-    // 2. Otherwise a first-row cell with a width sets it (split evenly over
-    //    the columns a spanning cell covers).
-    for (const CellInfo& ci : ts.cellInfos) {
-        if (ci.gridRow != 0) continue;
-        float cfs = cellFontSize(ci.node, ts.fontSize);
-        float v = fixedWidthOf(ci.node, tableContentWidth, cfs);
-        if (v < 0) continue;
-        if (styleVal(ci.node, Prop::BoxSizing) != "border-box")
-            v += cellPadBorderH(ts, ci);
-        v -= ts.borderSpacingH * static_cast<float>(ci.colspan - 1);
-        float per = std::max(0.0f, v) / static_cast<float>(ci.colspan);
-        for (size_t c = ci.gridCol; c < ci.gridCol + ci.colspan && c < numCols; c++)
-            if (w[c] < 0) w[c] = per;
-    }
-    // 3. The remaining columns divide the rest of the table width equally.
-    float available = tableContentWidth - ts.totalSpacing - insets;
-    float fixedSum = 0.0f;
-    size_t autoCols = 0;
-    for (float v : w) {
-        if (v >= 0) fixedSum += v; else ++autoCols;
-    }
-    float rest = available - fixedSum;
-    if (autoCols > 0) {
-        float each = std::max(0.0f, rest) / static_cast<float>(autoCols);
-        for (float& v : w) if (v < 0) v = each;
-    } else if (rest > 0 && fixedSum > 0) {
-        // Every column is specified and they fall short of the table width:
-        // the extra is spread over them in proportion.
-        for (float& v : w) v += rest * (v / fixedSum);
-    } else if (rest > 0) {
-        for (float& v : w) v = available / static_cast<float>(numCols);
-    }
-    // The table is at least as wide as its specified columns.
-    float needed = ts.totalSpacing + insets;
-    for (float v : w) needed += v;
-    if (needed > tableContentWidth) tableContentWidth = needed;
-    return w;
-}
-
-void computeTableIntrinsicWidths(LayoutNode* node, TextMetrics& metrics,
-                                 float& minWidth, float& maxWidth) {
-    minWidth = 0;
-    maxWidth = 0;
-    if (!node) return;
-    TableStructure ts = buildTableStructure(node, 0.0f, metrics);
-    minWidth = ts.minContent;
-    maxWidth = ts.maxContent;
 }
 
 } // namespace htmlayout::layout

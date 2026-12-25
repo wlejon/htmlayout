@@ -35,7 +35,7 @@ public:
                 const std::string& kw = peek().value;
                 if (kw == "media" || kw == "supports" || kw == "layer" || kw == "container" ||
                     kw == "starting-style" || kw == "position-try" || kw == "scope" || kw == "property" ||
-                    kw == "function") {
+                    kw == "function" || kw == "font-palette-values" || kw == "font-feature-values") {
                     // @media blocks land in sheet.mediaBlocks, @layer in
                     // sheet.layerBlocks, @container in sheet.containerBlocks;
                     // a true @supports contributes its rules straight to
@@ -411,6 +411,32 @@ private:
             if (FunctionRule f; name == "function" && parseFunctionRule(prelude, descriptors, f)) {
                 f.mediaConditions = s.mediaConds;
                 m_sheet->functions.push_back(std::move(f));
+            }
+            return;
+        }
+        if (name == "font-palette-values" && m_sheet && !s.dead) {
+            std::string prelude;
+            if (!collectPrelude(prelude)) return;
+            std::vector<std::pair<std::string, std::string>> descriptors;
+            for (Declaration& d : parseBlockDeclarations()) descriptors.emplace_back(std::move(d.property), std::move(d.value));
+            if (FontPaletteRule rule; parseFontPaletteRule(prelude, descriptors, rule)) {
+                rule.mediaConditions = s.mediaConds;
+                m_sheet->fontPalettes.push_back(std::move(rule));
+            }
+            return;
+        }
+        if (name == "font-feature-values" && m_sheet && !s.dead) {
+            std::string prelude, body;
+            if (!collectPrelude(prelude)) return;
+            for (int depth = 1; !atEnd();) {
+                const Token& t = advance();
+                if (t.type == TokenType::LeftBrace) ++depth;
+                else if (t.type == TokenType::RightBrace && --depth == 0) break;
+                body += tokenToString(t);
+            }
+            if (FontFeatureValuesRule rule; parseFontFeatureValuesRule(prelude, body, rule)) {
+                rule.mediaConditions = s.mediaConds;
+                m_sheet->fontFeatureValues.push_back(std::move(rule));
             }
             return;
         }
@@ -804,22 +830,21 @@ private:
 
         skipWhitespace();
 
-        // Collect value tokens until ';' or '}' or EOF. The ';'s of an if()
-        // are its own; any other '(' left open ends with the declaration.
+        // Up to a ';', '}' or the end. Those in braces and the ';'s of an if() are the value's own.
         std::string value;
-        int inIf = 0;
-        while (!atEnd() && peek().type != TokenType::RightBrace) {
+        int inIf = 0, braces = 0;
+        while (!atEnd() && (braces > 0 || peek().type != TokenType::RightBrace)) {
             const TokenType type = peek().type;
-            if (type == TokenType::Semicolon && inIf == 0) break;
-            if (type == TokenType::Function || type == TokenType::LeftParen) inIf += inIf > 0 || peek().value == "if";
+            if (type == TokenType::Semicolon && inIf == 0 && braces == 0) break;
+            if (type == TokenType::LeftBrace) ++braces;
+            else if (type == TokenType::RightBrace) --braces;
+            else if (type == TokenType::Function || type == TokenType::LeftParen) inIf += inIf > 0 || peek().value == "if";
             else if (type == TokenType::RightParen && inIf > 0) --inIf;
             value += tokenToString(advance());
         }
 
         // Consume the semicolon if present
-        if (!atEnd() && peek().type == TokenType::Semicolon) {
-            advance();
-        }
+        if (!atEnd() && peek().type == TokenType::Semicolon) advance();
 
         value = trim(value);
 

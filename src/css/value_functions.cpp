@@ -91,6 +91,13 @@ public:
         if (depth >= kMaxDepth || budget_ == 0) return fail();
         std::string out;
         size_t i = 0;
+        // What is put in stays a token of its own beside what is next to it.
+        bool placed = false;
+        const auto part = [&](std::string_view next) {
+            if (!out.empty() && !next.empty() && (identChar(out.back()) || out.back() == '#' || out.back() == '@') &&
+                (identChar(next[0]) || next[0] == '.' || next[0] == '%' || next[0] == '('))
+                out += ' ';
+        };
         while (i < v.size() && !invalid) {
             const char ch = v[i];
             size_t j = i + 1;
@@ -103,12 +110,16 @@ public:
                     const std::string_view name = v.substr(i, j - i);
                     if (const Fn fn = functionNamed(name); fn != Fn::None) {
                         const size_t close = closing(v, j);
-                        out += call(fn, name, trimmed(v.substr(j + 1, close - j - 1)), depth + 1);
+                        const std::string given = call(fn, name, trimmed(v.substr(j + 1, close - j - 1)), depth + 1);
+                        part(given);
+                        out += given;
+                        placed = true;
                         i = std::min(close + 1, v.size());
                         continue;
                     }
                 }
             }
+            if (std::exchange(placed, false)) part(v.substr(i, j - i));
             take(out, v.substr(i, j - i));
             i = j;
         }
@@ -135,12 +146,10 @@ private:
     const std::string* lookup(std::string_view name) const {
         for (auto f = frames_.rbegin(); f != frames_.rend(); ++f)
             if (const auto it = f->find(name); it != f->end()) return &it->second;
-        const std::string* v = c_.style.customProperty(name);
-        if (v && (*v == "inherit" || *v == "unset") && c_.style.inheritedVars) {
-            const auto it = c_.style.inheritedVars->find(name);
-            v = it != c_.style.inheritedVars->end() ? &it->second : nullptr;
-        }
-        if (v && !v->empty()) return v;
+        const std::string* v = nullptr;
+        if (c_.own && (*c_.own)(name, v)) return v;
+        v = c_.style.customProperty(name);
+        if (v) return v->empty() ? nullptr : v;   // "" is the guaranteed-invalid value
         if (c_.parentStyle && !(c_.style.registered && c_.style.registered->ownOnly.count(name))) {
             v = c_.parentStyle->customProperty(name);
             if (v && !v->empty()) return v;
@@ -156,7 +165,13 @@ private:
         const size_t at = static_cast<size_t>(parts[0].data() + parts[0].size() - args.data());
         return {parts[0], trimmed(args.substr(args.find(',', at) + 1)), true};
     }
-    std::string fallback(const Split& s, int depth) { return s.has ? run(s.fallback, depth) : fail(); }
+    std::string fallback(const Split& s, int depth) { return s.has ? run(unwrapped(s.fallback), depth) : fail(); }
+
+    // An argument may stand in braces, for the commas in it.
+    static std::string_view unwrapped(std::string_view s) {
+        s = trimmed(s);
+        return s.size() > 1 && s.front() == '{' && s.back() == '}' ? trimmed(s.substr(1, s.size() - 2)) : s;
+    }
 
     std::string call(Fn fn, std::string_view name, std::string_view args, int depth) {
         switch (fn) {
@@ -181,7 +196,11 @@ private:
     // guaranteed-invalid value, so its fallback.
     std::string var(std::string_view args, int depth) {
         const Split s = split(args);
-        const std::string name(s.head);
+        std::string name(unwrapped(s.head));
+        if (name.find('(') != std::string::npos) {
+            name = std::string(unwrapped(run(std::string(name), depth)));
+            if (invalid) return {};
+        }
         if (visiting_.count(name)) return fallback(s, depth);
         const std::string* value = lookup(name);
         if (!value) return fallback(s, depth);
@@ -432,7 +451,7 @@ bool hasValueFunctions(std::string_view v) {
 std::string resolveValueFunctions(const std::string& value, const ValueContext& context, bool& invalid) {
     Resolver r(context);
     std::string out = r.run(value, 0);
-    if (r.invalid || trimmed(out).empty()) { invalid = true; return {}; }
+    if (r.invalid || (trimmed(out).empty() && !ComputedStyle::isCustom(context.property))) { invalid = true; return {}; }
     foldMath(out);
     return out;
 }

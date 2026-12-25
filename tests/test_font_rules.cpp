@@ -4,6 +4,7 @@
 #include "css/font_design.h"
 #include "css/font_face.h"
 #include "css/font_features.h"
+#include "css/font_rules.h"
 #include "css/font_variants.h"
 #include "css/parser.h"
 #include "test_helpers.h"
@@ -93,6 +94,33 @@ void variants() {
     check(!css::parseFontVariations("\"wgh\" 4", none) && !css::parseFontVariations("\"wght\"", none) &&
               css::parseFontVariations("normal", none) && !css::fontStretchOf("-5%") && css::fontStretchOf("110%") == 110.0f,
           "what the design properties take");
+
+    v = {};
+    v.alternates = "styleset(Nice, round) historical-forms swash(flowing)";
+    v.sizeAdjust = "cap-height 0.7";
+    v.palette = "--Mine";
+    same(std::string(css::internFontFeatures(v, "")), "hist=1,alt=styleset:Nice|round;swash:flowing,adj=1:0.7,pal=--Mine",
+         "what goes by the font's family");
+    const css::Stylesheet sheet = css::parse(
+        "@font-feature-values Font One, 'Two' { @styleset { Nice: 1 12; round: 3; } @swash { flowing: 2; bad: 1 2; } }"
+        "@font-palette-values --Mine { font-family: 'Two'; base-palette: 1; override-colors: 0 #f00, 3 rgb(0 0 255); }"
+        "@font-palette-values --Mine { font-family: Three; base-palette: dark; }"
+        "@font-palette-values Mine { font-family: Two; }");
+    same(css::alternateFeatures("styleset:Nice|round;swash:flowing", "two", sheet.fontFeatureValues),
+         "cswh=2,ss01=1,ss03=1,ss12=1,swsh=2", "the features they name");
+    same(css::alternateFeatures("styleset:nice;swash:bad", "Font One", sheet.fontFeatureValues), "", "names of no value");
+    check(sheet.fontPalettes.size() == 2, "a palette's name has dashes");
+    const auto two = css::fontPaletteFor("--Mine", "Two", sheet.fontPalettes);
+    const auto three = css::fontPaletteFor("--Mine", "Three", sheet.fontPalettes);
+    check(two && two->base == 1 && two->overrides.size() == 2 && two->overrides[1].first == 3 &&
+              two->overrides[1].second == css::Color{0, 0, 255, 255},
+          "a palette with colours of its own");
+    check(three && three->base == css::FontPaletteRule::kDark && !css::fontPaletteFor("--Mine", "Four", sheet.fontPalettes) &&
+              css::fontPaletteFor("light", "Four", sheet.fontPalettes) && !css::fontPaletteFor("normal", "Two", sheet.fontPalettes),
+          "palettes by family");
+    check(css::parseFontSizeAdjust("from-font")->value == css::FontSizeAdjust::kFromFont && !css::parseFontSizeAdjust("-1") &&
+              !css::parseFontSizeAdjust("0.5 0.5") && css::fontSizeAdjustFrom("1:0.7").value == 0.7f,
+          "font-size-adjust");
 
     same(variant("small-caps tabular-nums"), "font-variant-caps: small-caps; font-variant-numeric: tabular-nums", "font-variant");
     same(variant("none"), "font-variant-ligatures: none", "font-variant: none");

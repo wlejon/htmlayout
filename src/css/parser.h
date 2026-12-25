@@ -2,6 +2,7 @@
 #include "css/at_rules.h"
 #include "css/check.h"
 #include "css/font_face.h"
+#include "css/font_rules.h"
 #include "css/tokenizer.h"
 #include <string>
 #include <vector>
@@ -146,6 +147,8 @@ struct Stylesheet {
     std::vector<ContainerBlock> containerBlocks;
     std::vector<KeyframeBlock> keyframes;
     std::vector<FontFaceRule> fontFaces;
+    std::vector<FontPaletteRule> fontPalettes;
+    std::vector<FontFeatureValuesRule> fontFeatureValues;
     std::vector<std::string> layerOrder;  // declared layer ordering from @layer statements
     SelectorNamespaces namespaces;        // what @namespace declares, for its selectors
     // Where the sheet came from: relative URLs in it (@import, @font-face

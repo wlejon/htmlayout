@@ -485,7 +485,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                                       "font-variant-numeric", "font-kerning", "font-variant-ligatures",
                                       "font-variant-east-asian", "font-variant-position",
                                       "font-variant-alternates", "font-variation-settings",
-                                      "font-optical-sizing"})
+                                      "font-optical-sizing", "font-size-adjust", "font-palette"})
                     out.push_back({p, kw});
                 return out;
             }
@@ -550,11 +550,15 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         out.push_back({"font-variant-numeric", "normal"});
         out.push_back({"font-kerning", "auto"});
         for (const char* p : {"font-variant-ligatures", "font-variant-east-asian", "font-variant-position",
-                              "font-variant-alternates", "font-variation-settings"})
+                              "font-variant-alternates", "font-variation-settings", "font-palette"})
             out.push_back({p, "normal"});
         out.push_back({"font-optical-sizing", "auto"});
+        out.push_back({"font-size-adjust", "none"});
         return out;
     }
+
+    // SVG's marker: one value for the start, the middles and the end.
+    if (property == "marker") return {{"marker-start", value}, {"marker-mid", value}, {"marker-end", value}};
 
     if (property == "list-style") {
         std::string type = "disc", position = "outside";
@@ -796,10 +800,10 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return out;
     }
 
-    // CSS Logical Properties L1 — map to physical properties.
-    // For horizontal-tb writing mode (the only one fully supported):
-    //   inline axis = horizontal (start=left, end=right for ltr)
-    //   block axis = vertical (start=top, end=bottom)
+    // CSS Logical Properties L1, as they are in horizontal lines: the block axis
+    // is vertical (start=top, end=bottom), and the inline sides, which depend on
+    // `direction`, keep their names. expandDeclaration() (logical.h) puts either
+    // on the sides an element's own flow has.
 
     // Logical sizing properties
     if (property == "inline-size") return {{"width", value}};
@@ -809,11 +813,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (property == "max-inline-size") return {{"max-width", value}};
     if (property == "max-block-size") return {{"max-height", value}};
 
-    // Logical margin longhands. Block-axis maps to physical directly (writing
-    // mode is horizontal-tb); inline-axis (start/end) depends on `direction`
-    // and is resolved to physical (left/right) after the cascade knows it
-    // (Cascade::resolve, see resolveInlineLogical). Keep the logical longhand
-    // in the map so that step verbatim.
+    // Logical margin longhands.
     if (property == "margin-inline-start") return {{"margin-inline-start", value}};
     if (property == "margin-inline-end") return {{"margin-inline-end", value}};
     if (property == "margin-block-start") return {{"margin-top", value}};
@@ -845,9 +845,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                 {"padding-bottom", parts.size() > 1 ? parts[1] : parts[0]}};
     }
 
-    // Logical border longhands. Inline-axis width/style/color stay logical and
-    // resolve to physical after the cascade (direction-dependent); block-axis
-    // maps to physical directly.
+    // Logical border longhands.
     if (property == "border-inline-start-width") return {{"border-inline-start-width", value}};
     if (property == "border-inline-end-width") return {{"border-inline-end-width", value}};
     if (property == "border-block-start-width") return {{"border-top-width", value}};
@@ -917,8 +915,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                 {"border-bottom-color", parts.size() > 1 ? parts[1] : parts[0]}};
     }
 
-    // Logical inset longhands. Inline-axis stays logical (direction-dependent);
-    // block-axis maps to physical directly.
+    // Logical inset longhands.
     if (property == "inset-inline-start") return {{"inset-inline-start", value}};
     if (property == "inset-inline-end") return {{"inset-inline-end", value}};
     if (property == "inset-block-start") return {{"top", value}};

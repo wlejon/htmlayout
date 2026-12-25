@@ -27,6 +27,7 @@
 #include "layout/formatting_context.h"
 #include "layout/inline_features.h"
 #include "layout/justify.h"
+#include "layout/line_edges.h"
 #include "layout/ruby.h"
 #include "layout/text_box_trim.h"
 #include "layout/style_util.h"
@@ -134,19 +135,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     InlineFeatures features(node, childAvailable, fontSize, metrics, items, boxes, pendingStatic);
     features.prepare(blockCtx, env, cursorY, direction == "rtl");
 
-    // Resolve text-align for line positioning
-    // (text-align-last for the last line and one a forced break ends).
-    auto alignment = [&](bool last) -> std::string {
-        std::string align = styleVal(node, Prop::TextAlign);
-        const std::string& own = styleVal(node, Prop::TextAlignLast);
-        if (align == "justify-all") align = "justify";
-        else if (last && !own.empty() && own != "auto") align = own;
-        else if (last && align == "justify") align = "start";
-        if (align.empty() || align == "start") return direction == "rtl" ? "right" : "left";
-        if (align == "end") return direction == "rtl" ? "left" : "right";
-        return align;
-    };
-    const std::string innerAlign = alignment(false), lastAlign = alignment(true);
+    const std::string innerAlign = lineAlignment(node, false), lastAlign = lineAlignment(node, true);
 
     // Build line boxes first, then position with alignment.
     //
@@ -234,20 +223,12 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // (or, for a negative indent, extended) by it, and the positioning pass
     // below offsets the first line's start by it. An inside list marker
     // occupies the start of the first line the same way.
-    // `each-line` indents the line after a forced break too, and `hanging`
-    // every line but those.
-    std::string indentValue = styleVal(node, Prop::TextIndent);
-    auto indentWord = [&](std::string_view word) {
-        if (!indentValue.ends_with(word)) return false;
-        indentValue.resize(indentValue.size() - word.size());
-        return true;
-    };
-    const bool indentEach = indentWord(" each-line"), indentHangs = indentWord(" hanging");
-    const float indentLength = resolveLength(indentValue, childAvailable, fontSize);
+    const TextIndent textIndent = textIndentOf(node);
+    const float indentLength = resolveLength(textIndent.length, childAvailable, fontSize);
     const float marker = env.firstFormattedLine ? insideMarkerInlineSize(node, fontSize, metrics) : 0.0f;
     auto indentOf = [&](size_t line, bool afterBreak) {
-        const bool leads = line == 0 ? env.firstFormattedLine : indentEach && afterBreak;
-        return (leads != indentHangs ? indentLength : 0.0f) + (line == 0 ? marker : 0.0f);
+        const bool indents = textIndent.indents(line == 0 && env.firstFormattedLine, line > 0 && afterBreak);
+        return (indents ? indentLength : 0.0f) + (line == 0 ? marker : 0.0f);
     };
     auto lineIndent = [&](size_t line) { return indentOf(line, line > 0 && lines[line - 1].endsWithBreak); };
 
@@ -339,6 +320,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             if (!env.anonymous || w > 0 || brk) lineY += lb.maxHeight;
             lineStart = endIdx;
             cursorX = 0;
+            features.lineStarts(endIdx, brk);
             auto next = bandAt(lineY);
             curL = next.first;
             curR = next.second;

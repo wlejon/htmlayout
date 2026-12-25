@@ -30,6 +30,10 @@ public:
         return false;
     }
 
+    // The @font-palette-values and @font-feature-values rules, in order.
+    const std::vector<FontPaletteRule>& fontPalettes() const { return fontPalettes_; }
+    const std::vector<FontFeatureValuesRule>& fontFeatureValues() const { return fontFeatureValues_; }
+
     // Null when nothing is registered.
     const std::shared_ptr<const RegisteredVars>& registeredVars() const { return registered_; }
 
@@ -50,6 +54,8 @@ private:
     void rebuild();
 
     std::vector<FunctionRule> functions_;
+    std::vector<FontPaletteRule> fontPalettes_;
+    std::vector<FontFeatureValuesRule> fontFeatureValues_;
     std::vector<PropertyRule> declared_, scripted_;
     std::shared_ptr<const RegisteredVars> registered_;
     MediaContext media_;

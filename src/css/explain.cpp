@@ -2,6 +2,7 @@
 // what it beat. Beside resolveMatched(), which keeps none of that.
 #include "css/cascade.h"
 #include "css/cascade_internal.h"
+#include "css/logical.h"
 #include "css/properties.h"
 #include "css/value_functions.h"
 
@@ -11,21 +12,6 @@ namespace htmlayout::css {
 
 namespace {
 
-// The inline-axis logical name that sets this physical property, "" for none
-// (resolveInlineLogical; the block-axis ones are physical once expanded).
-std::string logicalName(const std::string& p, bool rtl) {
-    const auto sideOf = [&](std::string_view s) { return (s == "left") != rtl ? "start" : "end"; };
-    if (p == "left" || p == "right") return std::string("inset-inline-") + sideOf(p);
-    for (const std::string_view side : {std::string_view("left"), std::string_view("right")}) {
-        if (p == "margin-" + std::string(side)) return std::string("margin-inline-") + sideOf(side);
-        if (p == "padding-" + std::string(side)) return std::string("padding-inline-") + sideOf(side);
-        const std::string border = "border-" + std::string(side) + "-";
-        if (p == border + "width" || p == border + "style" || p == border + "color")
-            return std::string("border-inline-") + sideOf(side) + p.substr(border.size() - 1);
-    }
-    return {};
-}
-
 struct Found {
     ExplainedDeclaration d;
     // What cascadeStep() reads.
@@ -34,7 +20,6 @@ struct Found {
     size_t order;
     int layerOrder;
     Origin origin;
-    bool logical;
 };
 
 }  // namespace
@@ -42,8 +27,7 @@ struct Found {
 std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const std::string& property,
                                                    const std::string& inlineStyle, const ComputedStyle& computed,
                                                    const ComputedStyle* parentStyle) const {
-    const auto dir = computed.find("direction");
-    const std::string logical = logicalName(property, dir != computed.end() && dir->second == "rtl");
+    const FlowSides flow = flowSides(computed);
     std::vector<Found> found;
 
     // Whether `decl` says anything of the property, and what.
@@ -51,8 +35,7 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
                          ExplainedDeclaration d) {
         d.property = decl.property;
         d.value = d.gives = decl.value;
-        bool isLogical = !logical.empty() && decl.property == logical;
-        if (decl.property != property && !isLogical) {
+        if (decl.property != property) {
             if (!isShorthandProperty(decl.property)) return;
             std::string value = decl.value;
             if (hasValueFunctions(value)) {
@@ -61,10 +44,9 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
                 if (invalid) value = "unset";
             }
             bool says = false;
-            for (const ExpandedDecl& e : expandShorthand(decl.property, value)) {
-                if (e.property != property && (logical.empty() || e.property != logical)) continue;
+            for (const ExpandedDecl& e : expandDeclaration(decl.property, value, flow)) {
+                if (e.property != property) continue;
                 says = true;
-                isLogical = e.property != property;
                 d.gives = e.value;
             }
             if (!says) return;
@@ -74,7 +56,7 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
         d.specificity = specificity;
         d.line = decl.line == 0 ? 0 : d.line + decl.line - 1;
         if (decl.problem == DeclarationProblem::BadValue) d.lost = "invalid";
-        found.push_back({std::move(d), decl.important, specificity, order, layerRank, origin, isLogical});
+        found.push_back({std::move(d), decl.important, specificity, order, layerRank, origin});
     };
 
     std::vector<std::pair<std::string_view, std::string_view>> attrs;
@@ -114,14 +96,9 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
         }
     }
 
-    // The winner first. A logical property's value is set over the physical
-    // one's whatever their order, as resolveInlineLogical() does.
+    // The winner first.
     std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return cascadesBefore(a, b); });
-    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
-        const bool ia = !a.d.lost.empty(), ib = !b.d.lost.empty();
-        if (ia != ib) return ia;
-        return !a.logical && b.logical;
-    });
+    std::stable_partition(found.begin(), found.end(), [](const Found& f) { return !f.d.lost.empty(); });
     std::reverse(found.begin(), found.end());
 
     std::vector<ExplainedDeclaration> out;
@@ -138,7 +115,6 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
                     break;
                 case CascadeStep::Order: f.d.lost = "order"; break;
             }
-            if (winner.logical && !f.logical) f.d.lost = "logical";
         }
         out.push_back(std::move(f.d));
     }

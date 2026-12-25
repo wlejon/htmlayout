@@ -1,5 +1,5 @@
 // The shorthands of painting: `background`, `mask` and its prefixed names,
-// `corner-shape`; and `overscroll-behavior`.
+// `corner-shape`; and `overscroll-behavior` and `interest-delay`.
 
 #include "css/math_functions.h"
 #include "css/shorthand_internal.h"
@@ -183,7 +183,7 @@ std::vector<ExpandedDecl> expandBackgroundShorthand(const std::string& value) {
 
 bool isPaintShorthand(std::string_view p) {
     return p == "background" || p == "mask" || p == "corner-shape" || p == "overscroll-behavior" ||
-           p.starts_with("-webkit-mask");
+           p == "interest-delay" || p.starts_with("-webkit-mask");
 }
 
 std::vector<ExpandedDecl> expandPaintShorthand(const std::string& property, const std::string& value) {
@@ -200,6 +200,10 @@ std::vector<ExpandedDecl> expandPaintShorthand(const std::string& property, cons
     if (property == "overscroll-behavior") {
         if (words.size() > 2) return {};
         return {{"overscroll-behavior-x", words[0]}, {"overscroll-behavior-y", words.back()}};
+    }
+    if (property == "interest-delay") {
+        if (words.size() > 2) return {};
+        return {{"interest-delay-start", words[0]}, {"interest-delay-end", words.back()}};
     }
     // corner-shape: the corners as border-radius counts them.
     if (words.size() > 4) return {};

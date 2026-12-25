@@ -34,7 +34,6 @@ std::string_view rawStyle(const LayoutNode* node, std::string_view prop, std::st
 }
 
 bool isAuto(const std::string& v) { return v.empty() || v == "auto"; }
-bool isRtl(const LayoutNode* node) { return styleVal(node, Prop::Direction) == "rtl"; }
 
 // One axis of a position option, in layout's plain coordinates.
 struct AxisFit {
@@ -141,7 +140,7 @@ private:
         AbsoluteBlock block;
         PaintShift shift;
         float fontSize = 16.0f;
-        bool blockRtl = false, selfRtl = false;
+        css::FlowSides blockSides, selfSides;
         bool forced = false, wait = false;
     };
 
@@ -186,9 +185,12 @@ private:
     css::PositionStyle ownStyle(const Target& t) const {
         css::PositionStyle s;
         for (size_t i = 0; i < css::PosPropCount; ++i) s.v[i] = styleVal(t.node, kProps[i]);
-        s.alignX = css::parseSelfAlignment(styleVal(t.node, Prop::JustifySelf), true, t.blockRtl, t.selfRtl);
-        s.alignY = css::parseSelfAlignment(styleVal(t.node, Prop::AlignSelf), false, t.blockRtl, t.selfRtl);
-        css::parsePositionArea(rawStyle(t.node, "position-area", "none"), t.blockRtl, t.selfRtl, s.area);
+        const bool vertical = t.blockSides.vertical;
+        (vertical ? s.alignY : s.alignX) =
+            css::parseSelfAlignment(styleVal(t.node, Prop::JustifySelf), true, t.blockSides, t.selfSides);
+        (vertical ? s.alignX : s.alignY) =
+            css::parseSelfAlignment(styleVal(t.node, Prop::AlignSelf), false, t.blockSides, t.selfSides);
+        css::parsePositionArea(rawStyle(t.node, "position-area", "none"), t.blockSides, t.selfSides, s.area);
         s.anchor = rawStyle(t.node, "position-anchor", "auto");
         return s;
     }
@@ -207,15 +209,18 @@ private:
         const Rect r = anchorRect(t, anchor);
         const std::string& arg = call.arg;
         if (call.size) {
+            const bool down = (arg.starts_with("self-") ? t.selfSides : t.blockSides).vertical;
             if (arg.empty()) px = isX ? r.width : r.height;
-            else if (arg == "width" || arg == "inline" || arg == "self-inline") px = r.width;
-            else if (arg == "height" || arg == "block" || arg == "self-block") px = r.height;
+            else if (arg == "width") px = r.width;
+            else if (arg == "height") px = r.height;
+            else if (arg == "inline" || arg == "self-inline") px = down ? r.height : r.width;
+            else if (arg == "block" || arg == "self-block") px = down ? r.width : r.height;
             else return false;
             return true;
         }
 
         const bool lowProp = i == css::PosLeft || i == css::PosTop;
-        const bool flip = isX && t.blockRtl, selfFlip = isX && t.selfRtl;
+        const bool flip = css::startsHigh(t.blockSides, isX), selfFlip = css::startsHigh(t.selfSides, isX);
         float along = 0.0f;   // 0 the anchor's low edge, 1 its high one
         if (arg == "center") along = 0.5f;
         else if (arg == "inside") along = lowProp ? 0.0f : 1.0f;
@@ -251,7 +256,8 @@ private:
         o.x.blockHi = t.block.x + t.block.width;
         o.y.blockLo = t.block.y;
         o.y.blockHi = t.block.y + t.block.height;
-        o.x.endFirst = t.blockRtl;
+        o.x.endFirst = css::startsHigh(t.blockSides, true);
+        o.y.endFirst = css::startsHigh(t.blockSides, false);
 
         o.stance.anchor = defaultAnchor(t, o.style.anchor);
         o.hasDefault = o.stance.anchor != nullptr;
@@ -414,11 +420,11 @@ private:
 
     // The options in the order to try them, the box's own style first unless
     // position-try-order wants the roomiest.
-    static std::vector<size_t> tryOrder(const std::vector<Option>& options, std::string_view order) {
+    static std::vector<size_t> tryOrder(const std::vector<Option>& options, std::string_view order, bool vertical) {
         std::vector<size_t> out(options.size());
         for (size_t i = 0; i < out.size(); ++i) out[i] = i;
-        const bool byWidth = order == "most-width" || order == "most-inline-size";
-        const bool byHeight = order == "most-height" || order == "most-block-size";
+        const bool byWidth = order == "most-width" || order == (vertical ? "most-block-size" : "most-inline-size");
+        const bool byHeight = order == "most-height" || order == (vertical ? "most-inline-size" : "most-block-size");
         if (byWidth || byHeight)
             std::stable_sort(out.begin(), out.end(), [&](size_t a, size_t b) {
                 return byWidth ? options[a].x.size() > options[b].x.size() : options[a].y.size() > options[b].y.size();
@@ -437,8 +443,8 @@ private:
         t.shift = paintShift(node, false);
         t.fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
         if (t.fontSize <= 0.0f) t.fontSize = 16.0f;
-        t.blockRtl = isRtl(t.block.node ? t.block.node : root_);
-        t.selfRtl = isRtl(node);
+        t.blockSides = css::flowSides((t.block.node ? t.block.node : root_)->computedStyle());
+        t.selfSides = css::flowSides(node->computedStyle());
 
         const css::PositionStyle own = ownStyle(t);
         std::vector<Option> options;
@@ -446,13 +452,13 @@ private:
         const std::string_view fallbacks = rawStyle(node, "position-try-fallbacks", "none");
         for (const css::TryOption& f : css::parseTryFallbacks(fallbacks)) {
             css::PositionStyle s = own;
-            if (!f.area.empty()) css::parsePositionArea(f.area, t.blockRtl, t.selfRtl, s.area);
+            if (!f.area.empty()) css::parsePositionArea(f.area, t.blockSides, t.selfSides, s.area);
             if (!f.rule.empty()) {
                 const css::PositionTryRule* rule = node->positionTryRule(f.rule);
                 if (!rule) continue;
-                css::applyTryRule(s, *rule, node->computedStyle(), t.blockRtl, t.selfRtl);
+                css::applyTryRule(s, *rule, node->computedStyle(), t.blockSides);
             }
-            for (css::TryTactic tactic : f.tactics) css::applyTryTactic(s, tactic, t.blockRtl);
+            for (css::TryTactic tactic : f.tactics) css::applyTryTactic(s, tactic, t.blockSides);
             options.push_back(resolve(t, std::move(s)));
         }
         if (t.wait) return false;
@@ -471,7 +477,7 @@ private:
         size_t used = 0, laid = options.size();
         std::vector<AnchorStance> stances(options.size());
         if (options.size() > 1) {
-            for (size_t i : tryOrder(options, rawStyle(node, "position-try-order", "normal"))) {
+            for (size_t i : tryOrder(options, rawStyle(node, "position-try-order", "normal"), t.blockSides.vertical)) {
                 measured[i].key = measureKey(t, options[i]);
                 if (clean && i < state.measured.size() && state.measured[i].key == measured[i].key) {
                     measured[i].marginBox = state.measured[i].marginBox;

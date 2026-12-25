@@ -100,6 +100,9 @@ bool needsLineFeatures(const LayoutNode* block) {
     if (styleVal(block, Prop::Hyphens) == "auto" || set(Prop::HangingPunctuation, "none") ||
         set(Prop::TextEmphasisStyle, "none") || styleVal(block, Prop::LineBreak) == "anywhere")
         return true;
+    if (set(Prop::TextAlignLast, "auto") || styleVal(block, Prop::TextAlign).starts_with("justify") ||
+        (set(Prop::TextIndent, "0") && styleVal(block, Prop::TextIndent) != "0px"))
+        return true;
     for (const LayoutNode* c : block->children()) {
         if (!c->isTextNode()) continue;
         const auto text = c->textContent();

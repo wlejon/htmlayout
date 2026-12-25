@@ -1,6 +1,7 @@
 #include "css/font_variants.h"
 
 #include "css/font_design.h"
+#include "css/font_rules.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -161,7 +162,8 @@ bool FontVariants::initial() const {
         if (!initialValue(v)) return false;
     for (const std::string_view v : {synthesisWeight, synthesisStyle, synthesisSmallCaps})
         if (!v.empty() && v != "auto") return false;
-    return (stretch.empty() || stretch == "normal" || stretch == "100%") && opticalSizing != "none" && initialValue(variations);
+    return (stretch.empty() || stretch == "normal" || stretch == "100%") && opticalSizing != "none" && initialValue(variations) &&
+           initialValue(palette) && (sizeAdjust.empty() || sizeAdjust == "none");
 }
 
 std::string FontVariants::key() const {
@@ -175,6 +177,10 @@ std::string FontVariants::key() const {
     out += stretch;
     out += '\x1e';
     if (!initialValue(variations)) out += variations;
+    out += '\x1e';
+    if (!initialValue(palette)) out += palette;
+    out += '\x1e';
+    if (sizeAdjust != "none") out += sizeAdjust;
     return out;
 }
 
@@ -215,6 +221,12 @@ std::string variantEntries(const FontVariants& variants) {
     if (variants.opticalSizing == "none") add("opt=0");
     if (FontAxes axes; !initialValue(variants.variations) && parseFontVariations(variants.variations, axes) && !axes.empty())
         add("var=" + fontAxesText(axes));
+    if (!initialValue(variants.alternates))
+        if (const std::string names = alternateNames(variants.alternates); !names.empty()) add("alt=" + names);
+    if (!variants.sizeAdjust.empty())
+        if (const auto adjust = parseFontSizeAdjust(variants.sizeAdjust); adjust && adjust->value != FontSizeAdjust::kNone)
+            add("adj=" + fontSizeAdjustText(*adjust));
+    if (!initialValue(variants.palette) && isFontPalette(variants.palette)) add("pal=" + std::string(variants.palette));
     return out;
 }
 

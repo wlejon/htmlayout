@@ -600,6 +600,7 @@ struct HitDepthScene {
         initBlock(solid);
         for (HitMockNode* n : {&root, &solid}) n->style["width"] = n->style["height"] = "100px";
         solid.style["transform-style"] = "preserve-3d";
+        solid.style["position"] = "relative";   // holds the planes when flat too
         root.addChild(&solid);
     }
     void plane(HitMockNode& n, const char* transform) {

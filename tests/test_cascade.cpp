@@ -1395,6 +1395,34 @@ static void testInlineLogicalDirection() {
     check(sv(sInh, "margin-right") == "40px", "inherited rtl: margin-inline-start -> margin-right");
 }
 
+static void testLogicalInFlows() {
+    printf("--- Cascade: logical properties in vertical flows ---\n");
+    Cascade cascade;
+    cascade.addStylesheet(parse(
+        ".v { inline-size: 10px; max-block-size: 20px; margin-block: 1px 2px; padding-inline: 3px 4px;"
+        "     inset-block-start: 5px; border-inline-start: 6px solid; writing-mode: var(--mode, vertical-rl); }\n"
+        ".v::before { content: ''; margin-block-start: 7px; }\n"
+        ".o { margin-left: 1px; margin-inline-start: 2px; margin-right: 3px; }\n"
+        ".o { margin-inline-end: 4px; margin-right: 5px; }\n"));
+    MockElement e; e.tag = "div"; e.classes = "v";
+
+    auto s = cascade.resolve(e);
+    check(sv(s, "height") == "10px" && sv(s, "max-width") == "20px", "vertical-rl: sizes");
+    check(sv(s, "margin-right") == "1px" && sv(s, "margin-left") == "2px", "vertical-rl: margin-block");
+    check(sv(s, "padding-top") == "3px" && sv(s, "padding-bottom") == "4px", "vertical-rl: padding-inline");
+    check(sv(s, "right") == "5px" && sv(s, "border-top-width") == "6px", "vertical-rl: inset, border");
+    check(sv(cascade.resolvePseudo(e, "before", s), "margin-right") == "7px", "vertical-rl: a pseudo-element inherits the flow");
+
+    s = cascade.resolve(e, "--mode: vertical-lr; direction: rtl");
+    check(sv(s, "margin-left") == "1px" && sv(s, "padding-bottom") == "3px", "vertical-lr rtl");
+    s = cascade.resolve(e, "--mode: sideways-lr");
+    check(sv(s, "margin-left") == "1px" && sv(s, "padding-bottom") == "3px", "sideways-lr runs up");
+
+    MockElement o; o.tag = "div"; o.classes = "o";
+    s = cascade.resolve(o);
+    check(sv(s, "margin-left") == "2px" && sv(s, "margin-right") == "5px", "the later of a logical and a physical one wins");
+}
+
 static void testHoverPseudoTracking() {
     printf("--- Cascade: usesHoverPseudo tracking ---\n");
     {
@@ -1454,6 +1482,7 @@ static void testSiblingQualifierClasses() {
 
 void testCascade() {
     testInlineLogicalDirection();
+    testLogicalInFlows();
     testHoverPseudoTracking();
     testSiblingQualifierClasses();
     testBasicResolve();

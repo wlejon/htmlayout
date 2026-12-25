@@ -5,10 +5,12 @@
 
 #include "layout/block_inline_items.h"
 #include "layout/block_internal.h"
+#include "layout/line_edges.h"
 #include "layout/text_breaks.h"
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,12 @@ public:
     // row, of which hyphenate-limit-lines allows so many.
     void lineBuilt(size_t end);
 
+    // -- space at the ends of runs --
+    // A line starts with item `at`; it leads when it is the block's first or
+    // follows a forced break. Takes off what the item had for the one before
+    // it, and the empty half of an opening bracket as text-spacing-trim says.
+    void lineStarts(size_t at, bool leads);
+
     // -- ::first-line --
     bool styledFirstLine() const { return line_ != nullptr; }
     void dress(size_t i);        // item i is being tried on the first line
@@ -55,7 +63,8 @@ public:
     float startHang() const { return startHang_; }
     // How much of item i may stand past the line's end if the line ends there.
     float endRoom(size_t i);
-    // Takes hanging punctuation out of a built line's width; returns how far
+    // Takes hanging punctuation, and the empty half of a closing one that
+    // text-spacing-trim takes, out of a built line's width; returns how far
     // left of its place the line starts.
     float hangLine(bool first, bool last, size_t start, size_t end, float available,
                    float& totalWidth);
@@ -76,6 +85,8 @@ private:
     const BreakRules& rulesFor(const LayoutNode* text);
     void findBreakingItems();
     void readHanging();
+    void spaceRuns();
+    float endHalf(const IFCItem& it, std::string_view text) const;
     float hangWidth(const IFCItem& it, bool atEnd) const;
     const InlineCtx& partCtx(LayoutNode* owner, const LayoutNode* holder, int part, float size);
     void restyle(IFCItem& it, const InlineCtx& c, int part);
@@ -115,6 +126,11 @@ private:
     bool hangForce_ = false, hangAllow_ = false;
     bool rtl_ = false;
     float startHang_ = 0;
+
+    bool spaced_ = false;   // some text is East Asian, on lines from left to right
+    bool overhangs_ = false;  // a ruby annotation stands over the text beside its base
+    bool started_ = false;  // the first line has
+    EdgeTrim trim_;
 };
 
 } // namespace htmlayout::layout::ifc

@@ -4,9 +4,11 @@
 // side, and the options of position-try-fallbacks applied to a box's position
 // style. Where the boxes are is layout's business (layout/anchor_place.cpp).
 //
-// Writing mode is horizontal-tb throughout, as in the rest of htmlayout: the
-// inline axis is x and the block axis y, and only `direction` turns one round.
+// The axes here are the page's, x and y. Which of them is the inline one, and at
+// which end each starts, is told by the FlowSides of the containing block, or of
+// the box itself where a value names its own.
 #include "css/cascade.h"
+#include "css/logical.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -56,9 +58,13 @@ struct SelfAlignment {
     bool safe = false, unsafe_ = false;  // the overflow-position keyword
 };
 
-// `justify-self` (inlineAxis) or `align-self`, as the low (left, top) or high
-// side of its axis. `cbRtl`: the containing block's direction, `selfRtl` the box's.
-SelfAlignment parseSelfAlignment(std::string_view value, bool inlineAxis, bool cbRtl, bool selfRtl);
+// Whether a flow starts at the high end (right, bottom) of the x or y axis.
+bool startsHigh(const FlowSides& flow, bool xAxis);
+
+// `justify-self` or `align-self`, as the low (left, top) or high side of the
+// axis it is of: the containing block's inline axis for justify-self, which is
+// y in a vertical one.
+SelfAlignment parseSelfAlignment(std::string_view value, bool justify, const FlowSides& block, const FlowSides& self);
 
 // ---- position-area ----
 
@@ -69,7 +75,7 @@ struct PositionArea {
     int8_t x0 = 0, x1 = 2, y0 = 0, y1 = 2;
 };
 // Unset for `none`; false (and unset) for what is no position-area.
-bool parsePositionArea(std::string_view value, bool cbRtl, bool selfRtl, PositionArea& out);
+bool parsePositionArea(std::string_view value, const FlowSides& block, const FlowSides& self, PositionArea& out);
 
 // The alignment `normal` is on an axis whose cells are [c0, c1]: against the
 // anchor from a side cell, centred in the middle one, centred on the anchor
@@ -95,7 +101,7 @@ struct PositionStyle {
     std::string anchor;  // position-anchor
 };
 
-enum class TryTactic : uint8_t { FlipBlock, FlipInline, FlipStart };
+enum class TryTactic : uint8_t { FlipBlock, FlipInline, FlipStart, FlipX, FlipY };
 
 struct TryOption {
     std::string rule;                // the @position-try rule's name, or empty
@@ -108,10 +114,10 @@ std::vector<TryOption> parseTryFallbacks(std::string_view value);
 
 // `s` with the rule's declarations over it. `style` is the box's computed
 // style, whose custom properties the rule's var()s read.
-void applyTryRule(PositionStyle& s, const PositionTryRule& rule, const ComputedStyle& style, bool cbRtl, bool selfRtl);
+void applyTryRule(PositionStyle& s, const PositionTryRule& rule, const ComputedStyle& style, const FlowSides& block);
 
-// `s` mirrored: across the block axis, the inline axis, or the diagonal
-// through the start corner (which `rtl` puts at the right).
-void applyTryTactic(PositionStyle& s, TryTactic tactic, bool rtl);
+// `s` mirrored: along one axis of the containing block or the page, or across
+// the diagonal through the containing block's start corner.
+void applyTryTactic(PositionStyle& s, TryTactic tactic, const FlowSides& block);
 
 }  // namespace htmlayout::css

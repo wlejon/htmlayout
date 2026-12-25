@@ -1,5 +1,8 @@
 #include "css/cascade.h"
 #include "css/cascade_internal.h"
+#include "css/check.h"
+#include "css/custom_values.h"
+#include "css/logical.h"
 #include "css/math_functions.h"
 #include "css/mathml.h"
 #include "css/properties.h"
@@ -11,6 +14,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <unordered_set>
 
 namespace htmlayout::css {
@@ -23,25 +27,6 @@ namespace {
 // Check if a property name is a CSS custom property (starts with --)
 bool isCustomProperty(const std::string& name) {
     return name.size() >= 2 && name[0] == '-' && name[1] == '-';
-}
-
-// A registered custom property after substitution: a value that is not of its
-// syntax is what `unset` makes of it (css-properties-values-api-1 §2.4).
-void computeRegistered(const std::string& name, std::string& value, const ComputedStyle& style,
-                       const ComputedStyle* parentStyle) {
-    if (!style.registered) return;
-    const auto syntax = style.registered->syntax.find(name);
-    if (syntax == style.registered->syntax.end()) return;
-    if (syntax->second != "*") foldMath(value);
-    if (!trimmed(value).empty() && matchesSyntax(value, syntax->second)) return;
-    value.clear();
-    const std::string* from = nullptr;
-    if (parentStyle && !style.registered->ownOnly.count(name)) from = parentStyle->customProperty(name);
-    if (!from) {
-        const auto initial = style.registered->initials.find(name);
-        if (initial != style.registered->initials.end()) from = &initial->second;
-    }
-    if (from) value = *from;
 }
 
 // The value a property takes when its declaration is `unset`: the parent's
@@ -66,7 +51,7 @@ std::string pseudoValue(const std::string& prop, const std::string& value, const
         return it != from.end() ? it->second : initialValue(prop);
     }
     if (value == "initial") return initialValue(prop);
-    if (value == "unset" || value == "revert" || value == "revert-layer") return unsetValue(prop, &from);
+    if (value == "unset" || value == "revert" || value == "revert-layer" || value == "revert-rule") return unsetValue(prop, &from);
     return value;
 }
 
@@ -76,14 +61,18 @@ struct TransitionPart {
     std::vector<std::string_view> classes;
     std::string_view pseudo;
     bool onlyChild = false;
+    bool followed = false;  // the first of two or more
 };
 
-// "view-transition-old(name class class):only-child", its '(' at `open`.
+// "view-transition-old(name class class):only-child", its '(' at `open`; or
+// ":first-child", of an image pair with a ::view-transition-group-children()
+// after it.
 TransitionPart transitionPart(std::string_view text, size_t open) {
     TransitionPart part;
     part.pseudo = text.substr(0, open);
     const size_t close = text.rfind(')');
     part.onlyChild = close != std::string_view::npos && text.substr(close + 1) == ":only-child";
+    part.followed = close != std::string_view::npos && text.substr(close + 1) == ":first-child";
     std::string_view args = text.substr(open + 1, (close == std::string_view::npos ? text.size() : close) - open - 1);
     for (bool first = true; !args.empty(); first = false) {
         const size_t space = std::min(args.find(' '), args.size());
@@ -106,10 +95,11 @@ bool selectsPart(std::vector<SimpleSelector>::const_iterator it, std::vector<Sim
     for (++it; it != end; ++it) {
         if (it->type != SimpleSelectorType::PseudoClass) return false;
         // An image pair holds the old picture first and the new one after it.
-        const bool only = part.onlyChild || part.pseudo == "view-transition-image-pair";
+        const bool only = part.onlyChild || (part.pseudo == "view-transition-image-pair" && !part.followed);
+        const bool last = part.pseudo == "view-transition-new" || part.pseudo == "view-transition-group-children";
         if (it->value == "only-child") { if (!only) return false; }
-        else if (it->value == "first-child") { if (!only && part.pseudo != "view-transition-old") return false; }
-        else if (it->value == "last-child") { if (!only && part.pseudo != "view-transition-new") return false; }
+        else if (it->value == "first-child") { if (!only && !part.followed && part.pseudo != "view-transition-old") return false; }
+        else if (it->value == "last-child") { if (!only && !last) return false; }
         else return false;
     }
     return true;
@@ -215,41 +205,34 @@ void blockify(ComputedStyle& style, const ComputedStyle* parentStyle) {
     }
 }
 
-// CSS Logical Properties L1 — resolve inline-axis logical properties (margin/
-// padding/border/inset -inline-start/end) to physical sides using the element's
-// own computed `direction`. Block-axis logical properties are already physical
-// by shorthand-expansion time (writing-mode is always horizontal-tb). Presence
-// of a logical key in the map means it was explicitly set (non-inherited
-// defaults are never stored), so it wins over the physical initial value.
-void resolveInlineLogical(ComputedStyle& style) {
-    auto dirIt = style.find("direction");
-    const bool rtl = (dirIt != style.end() && dirIt->second == "rtl");
-    const char* startSide = rtl ? "right" : "left";
-    const char* endSide   = rtl ? "left"  : "right";
-    auto move = [&](const char* logical, const char* physicalPrefix,
-                    const char* side, const char* physicalSuffix) {
-        auto it = style.find(logical);
-        if (it == style.end()) return;
-        std::string v = std::move(it->second);
-        style.erase(it);
-        style[std::string(physicalPrefix) + side + physicalSuffix] = std::move(v);
-    };
-    move("margin-inline-start", "margin-", startSide, "");
-    move("margin-inline-end",   "margin-", endSide,   "");
-    move("padding-inline-start", "padding-", startSide, "");
-    move("padding-inline-end",   "padding-", endSide,   "");
-    move("inset-inline-start", "", startSide, "");
-    move("inset-inline-end",   "", endSide,   "");
-    move("border-inline-start-width", "border-", startSide, "-width");
-    move("border-inline-end-width",   "border-", endSide,   "-width");
-    move("border-inline-start-style", "border-", startSide, "-style");
-    move("border-inline-end-style",   "border-", endSide,   "-style");
-    move("border-inline-start-color", "border-", startSide, "-color");
-    move("border-inline-end-color",   "border-", endSide,   "-color");
+// What `writing-mode` or `direction` comes to by the matched declarations, the
+// last of which wins, before any is applied: the flow-relative ones are put on
+// the sides these say. `substitute` gives a value with its functions replaced,
+// "unset" when it is invalid.
+template <typename M, typename Substitute>
+std::string flowValue(const std::vector<M>& matched, std::string_view property, const ComputedStyle* parentStyle,
+                      const Substitute& substitute) {
+    bool reverted = false;   // `revert` goes back to what no page said
+    for (auto m = matched.rbegin(); m != matched.rend(); ++m) {
+        if (*m->property != property || (reverted && m->origin == Origin::Author)) continue;
+        std::string value = hasValueFunctions(*m->value) ? substitute(*m->property, *m->value) : *m->value;
+        if (value == "revert" && !reverted) { reverted = true; continue; }
+        if (value == "initial") return initialValue(property);
+        if (value == "inherit" || value == "unset" || value.starts_with("revert")) break;
+        return value;
+    }
+    return unsetValue(std::string(property), parentStyle);
+}
+
+template <typename M, typename Substitute>
+FlowSides matchedFlow(const std::vector<M>& matched, const ComputedStyle* parentStyle, const Substitute& substitute) {
+    return flowSides(flowValue(matched, "writing-mode", parentStyle, substitute),
+                     flowValue(matched, "direction", parentStyle, substitute));
 }
 
 // What the text properties compute to that need the rest of the style or the
-// parent's: `white-space` of its two longhands, and match-parent's side.
+// parent's: `white-space` of its two longhands, match-parent's side, and the
+// writing mode of an inter-character annotation.
 void computeText(ComputedStyle& style, const ComputedStyle* parentStyle) {
     const auto collapse = style.find("white-space-collapse"), wrap = style.find("text-wrap-mode");
     if (collapse != style.end() || wrap != style.end()) {
@@ -270,6 +253,15 @@ void computeText(ComputedStyle& style, const ComputedStyle* parentStyle) {
             }
         }
         style[name] = std::move(side);
+    }
+    // An annotation between the characters of horizontal text is set downwards.
+    const auto is = [&](const char* name, std::string_view value) {
+        const auto it = style.find(name);
+        return it != style.end() && it->second == value;
+    };
+    if (is("ruby-position", "inter-character") && is("display", "ruby-text")) {
+        const auto mode = style.find("writing-mode");
+        if (mode == style.end() || mode->second == "horizontal-tb") style["writing-mode"] = "vertical-rl";
     }
 }
 
@@ -383,9 +375,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
 
     // 4. Apply declarations in sorted order (last wins per property)
     //    Expand shorthands into longhands before applying.
-    //    Build uaStyle in the same pass to avoid double expandShorthand.
     ComputedStyle style;
-    ComputedStyle uaStyle;
     // The custom properties this element inherits are the set its parent hands
     // down, by pointer (see ComputedStyle). Wired before any declaration is
     // applied because shorthand substitution in 4b already resolves var().
@@ -393,25 +383,40 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     style.registered = registeredVars();
     // 4a. Custom properties first — they never expand, and shorthand
     //     substitution in 4b needs their final values.
-    for (auto& m : matched) {
-        if (!isCustomProperty(*m.property)) continue;
-        style[*m.property] = *m.value;
-        if (m.origin != Origin::Author) {   // what an author `revert` rolls back to
-            uaStyle[*m.property] = *m.value;
-        }
-    }
+    std::vector<CustomDeclaration> customs;
+    for (auto& m : matched)
+        if (isCustomProperty(*m.property))
+            customs.push_back({m.property, m.value, m.origin == Origin::Author, m.layerOrder, m.isInline, m.order});
+    computeCustomProperties(style, customs, parentStyle, &elem, this);
     // 4b. Normal declarations. A var() inside a shorthand must be substituted
     //     BEFORE expansion (CSS Variables: the declaration holds a pending-
     //     substitution value; the shorthand splits into longhands only after
     //     substitution) — expanding "border: var(--bw, 6px) solid" raw would
     //     mis-tokenize and drop the width.
-    //     The UA-origin map exists only for `revert`, so it is built only when
-    //     some matched value says so; a longhand is written straight from the
-    //     declaration rather than round-tripped through the expander's vector.
+    //     What each property was given in turn is kept only for `revert` and its
+    //     kin, so only when some matched value says so; a longhand is written
+    //     straight from the declaration rather than round-tripped through the
+    //     expander's vector.
     //     substitutedProps holds views of the map's own keys — node-stable in an
     //     unordered_map — so noting a substitution allocates nothing.
-    bool anyRevert = false;
-    for (auto& m : matched) if (*m.value == "revert") { anyRevert = true; break; }
+    const bool anyRevert = std::any_of(matched.begin(), matched.end(),
+                                       [](const MatchedDecl& m) { return m.value->find("revert") != std::string::npos; });
+    struct Given { std::string value; bool substituted; const MatchedDecl* by; };
+    std::unordered_map<std::string, std::vector<Given>> given;
+    // The last value given to `prop` that `kind` rolls back to, or null.
+    auto rolledBack = [&](const std::string& prop, const std::string& kind, const MatchedDecl& m) -> const Given* {
+        const auto it = given.find(prop);
+        if (it == given.end()) return nullptr;
+        for (auto g = it->second.rbegin(); g != it->second.rend(); ++g) {
+            const MatchedDecl& by = *g->by;
+            const bool otherRule = by.order != m.order || by.isInline != m.isInline;
+            const bool past = kind == "revert"         ? m.origin == Origin::Author && by.origin != Origin::Author
+                              : kind == "revert-layer" ? by.origin != m.origin || by.layerOrder != m.layerOrder || by.isInline != m.isInline
+                                                       : otherRule;
+            if (past) return &*g;
+        }
+        return nullptr;
+    };
     std::vector<std::string_view> substitutedProps;
     auto noteSubstituted = [&](const std::string& key, bool was) {
         auto it = std::find(substitutedProps.begin(), substitutedProps.end(),
@@ -419,13 +424,21 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         if (was) { if (it == substitutedProps.end()) substitutedProps.push_back(key); }
         else if (it != substitutedProps.end()) substitutedProps.erase(it);
     };
-    auto put = [&](const std::string& prop, const std::string& value, bool was,
-                   Origin origin) {
-        auto [it, inserted] = style.try_emplace(prop, value);
-        if (!inserted) it->second = value;
+    auto put = [&](const std::string& prop, const std::string& declared, bool was,
+                   const MatchedDecl& m) {
+        std::string value = declared;
+        if (anyRevert) {
+            if (value == "revert" || value == "revert-layer" || value == "revert-rule") {
+                const Given* back = rolledBack(prop, value, m);
+                was = back && back->substituted;
+                value = back ? back->value : "unset";
+            }
+            given[prop].push_back({value, was, &m});
+        }
+        const auto it = style.insert_or_assign(prop, std::move(value)).first;
         noteSubstituted(it->first, was);
-        if (anyRevert && origin != Origin::Author) uaStyle[prop] = value;
     };
+    std::optional<FlowSides> flow;
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) continue;
         const std::string* valPtr = m.value;
@@ -439,34 +452,31 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             if (!invalid && isTextProperty(*m.property)) {
                 if (auto canonical = textValue(*m.property, substituted)) substituted = std::move(*canonical);
                 else invalid = true;
+            } else if (!invalid) {
+                invalid = checkDeclaration(*m.property, substituted) == DeclarationProblem::BadValue;
             }
             if (invalid) substituted = "unset";
             valPtr = &substituted;
             wasSubstituted = !invalid;
         }
         if (!isShorthandProperty(*m.property)) {
-            put(*m.property, *valPtr, wasSubstituted, m.origin);
+            put(*m.property, *valPtr, wasSubstituted, m);
             continue;
         }
-        for (auto& e : expandShorthand(*m.property, *valPtr))
-            put(e.property, e.value, wasSubstituted, m.origin);
+        // A flow-relative one lands on its side of the page here, so that it and
+        // the physical one win by their order.
+        if (!flow) flow = matchedFlow(matched, parentStyle, [&](const std::string& prop, const std::string& value) {
+            bool invalid = false;
+            std::string out = resolveValueFunctions(value, {style, parentStyle, &elem, this, prop}, invalid);
+            return invalid ? std::string("unset") : out;
+        });
+        for (auto& e : expandDeclaration(*m.property, *valPtr, *flow))
+            put(e.property, e.value, wasSubstituted, m);
     }
 
-    // 5. Resolve inherit/initial/unset/revert keywords
-    // (`inherit` on a registered property that does not inherit still takes
-    // the parent's value; `unset` and `revert` do not.)
-    auto inheritsHere = [&](const std::string& prop) {
-        return isInherited(prop) && !(style.registered && style.registered->ownOnly.count(prop));
-    };
+    // 5. Resolve inherit/initial/unset keywords
     auto parentValueOf = [&](const std::string& prop, std::string& outVal) -> bool {
         if (!parentStyle) return false;
-        if (isCustomProperty(prop)) {
-            if (const std::string* cp = parentStyle->customProperty(prop)) {
-                outVal = *cp;
-                return true;
-            }
-            return false;
-        }
         auto it = parentStyle->find(prop);
         if (it != parentStyle->end()) {
             outVal = it->second;
@@ -476,25 +486,16 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     };
     std::vector<std::string_view> fromParent;  // zoomed as the parent is (css/zoom.h)
     for (auto& [prop, val] : style) {
+        if (isCustomProperty(prop)) continue;
         if (val == "inherit") {
             // Force inheritance regardless of whether property normally inherits
             if (!parentValueOf(prop, val)) val = initialValue(prop);
             else fromParent.push_back(prop);
         } else if (val == "initial") {
             val = initialValue(prop);
-        } else if (val == "revert") {
-            // revert: roll back to UA stylesheet value for this property
-            auto it = uaStyle.find(prop);
-            if (it != uaStyle.end()) {
-                val = it->second;
-            } else if (inheritsHere(prop) && parentValueOf(prop, val)) {
-                fromParent.push_back(prop);
-            } else {
-                val = initialValue(prop);
-            }
         } else if (val == "unset") {
             // unset: if inherited property -> inherit, else -> initial
-            if (inheritsHere(prop) && parentValueOf(prop, val)) {
+            if (isInherited(prop) && parentValueOf(prop, val)) {
                 fromParent.push_back(prop);
             } else {
                 val = initialValue(prop);
@@ -514,23 +515,18 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    a unitless non-zero number (e.g. --x:20 → width:var(--x)); "20" is not
     //    a valid <length>, so width falls back to its initial value (auto).
     for (auto& [prop, val] : style) {
-        const bool custom = isCustomProperty(prop);
+        if (isCustomProperty(prop)) continue;
         if (hasValueFunctions(val)) {
             bool invalid = false;
             std::string out = resolveValueFunctions(val, {style, parentStyle, &elem, this, prop}, invalid);
             val = std::move(out);
-            if (custom) computeRegistered(prop, val, style, parentStyle);
-            if (invalid && !custom) { val = unsetValue(prop, parentStyle); continue; }
-        } else if (custom) {
-            computeRegistered(prop, val, style, parentStyle);
-            continue;
+            if (invalid) { val = unsetValue(prop, parentStyle); continue; }
         }
         // Values substituted during shorthand application (4b) already lost
         // their var() marker but still need IACVT validation below.
         else if (std::find(substitutedProps.begin(), substitutedProps.end(),
                            std::string_view(prop)) == substitutedProps.end()) continue;
 
-        if (custom) continue;
         // Is the substituted value a bare non-zero number (no unit / percent)?
         // Only length-valued properties treat that as invalid — properties that
         // legitimately take unitless numbers (line-height, z-index, opacity,
@@ -689,16 +685,6 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //     text size and spacing, their font, forced colours.
     if (userStyle_.active()) applyUserStyle(style, parentStyle, fontSizeFresh, elem.tagName(), userStyle_);
 
-    // 9d. CSS Logical Properties L1 — resolve inline-axis logical properties to
-    //     physical sides now that `direction` is known. Block-axis logical
-    //     properties were already mapped to physical at shorthand-expansion time
-    //     (writing-mode is always horizontal-tb), but inline-start/end depend on
-    //     the element's own `direction`: for ltr inline-start=left, inline-end=
-    //     right; for rtl they swap. Presence of a logical key in the map means it
-    //     was explicitly set (non-inherited defaults are never stored), so mapping
-    //     it onto the physical side reproduces the correct computed value.
-    resolveInlineLogical(style);
-
     // 10. Non-inherited defaults are NOT stored in the map.  Layout's styleVal()
     //    falls back to initialValueRef() for missing keys, so the map only
     //    contains properties that were explicitly set or inherited — typically
@@ -856,22 +842,21 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     ComputedStyle style;
     style.inheritedVars = elemStyle.varsForChildren();
     style.registered = registeredVars();
-    for (auto& m : matched) {
-        if (isCustomProperty(*m.property)) style[*m.property] = *m.value;
-    }
-    for (auto& [prop, val] : style) {
-        if (hasValueFunctions(val)) {
-            bool invalid = false;
-            std::string out = resolveValueFunctions(val, {style, &elemStyle, &elem, this, prop}, invalid);
-            val = std::move(out);
-        }
-        computeRegistered(prop, val, style, &elemStyle);
-    }
+    std::vector<CustomDeclaration> customs;
+    for (auto& m : matched)
+        if (isCustomProperty(*m.property))
+            customs.push_back({m.property, m.value, m.origin == Origin::Author, m.layerOrder, false, m.order});
+    computeCustomProperties(style, customs, &elemStyle, &elem, this);
     std::vector<std::string_view> fromElement;  // zoomed as the element is
+    const FlowSides flow = matchedFlow(matched, &elemStyle, [&](const std::string& prop, const std::string& value) {
+        bool invalid = false;
+        std::string out = resolveValueFunctions(value, {style, &elemStyle, &elem, this, prop}, invalid);
+        return invalid ? std::string("unset") : out;
+    });
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) continue;
         if (!hasValueFunctions(*m.value)) {
-            for (auto& e : expandShorthand(*m.property, *m.value)) {
+            for (auto& e : expandDeclaration(*m.property, *m.value, flow)) {
                 const bool taken = e.value == "inherit" || (e.value == "unset" && isInherited(e.property));
                 const auto at = style.insert_or_assign(e.property, pseudoValue(e.property, e.value, elemStyle)).first;
                 std::erase(fromElement, std::string_view(at->first));
@@ -887,26 +872,16 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         }
         if (invalid) {
             // Invalid at computed-value time: `unset`, against the originating element.
-            for (auto& e : expandShorthand(*m.property, "unset"))
+            for (auto& e : expandDeclaration(*m.property, "unset", flow))
                 style[e.property] = unsetValue(e.property, &elemStyle);
             continue;
         }
-        for (auto& e : expandShorthand(*m.property, substituted)) style[e.property] = e.value;
+        for (auto& e : expandDeclaration(*m.property, substituted, flow)) style[e.property] = e.value;
     }
     if (boxed)
         for (const auto& [prop, value] : box->defaults) style.try_emplace(prop, value);
 
     const double zoom = zoomDeclared(style, &elemStyle, fromElement);
-
-    // Resolve inline-axis logical properties to physical sides before the
-    // defaults-fill loop below stores every non-inherited property (which would
-    // otherwise make "explicitly set" indistinguishable from default). Direction
-    // is inherited from the originating element when not set on the pseudo.
-    if (style.find("direction") == style.end()) {
-        auto d = elemStyle.find("direction");
-        if (d != elemStyle.end()) style["direction"] = d->second;
-    }
-    resolveInlineLogical(style);
 
     // Inherit from the originating element's style for inherited properties
     for (auto& prop : knownProperties()) {

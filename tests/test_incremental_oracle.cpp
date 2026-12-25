@@ -216,6 +216,7 @@ int main() {
         {"vertical_flows", buildVerticalFlowsTree},
         {"multicol", buildMulticolTree},
         {"table", buildTableTree},
+        {"table_spans", buildTableSpansTree},
         {"mixed_abs", buildMixedAbsTree},
         {"anchored", buildAnchoredTree},
     };

@@ -2,6 +2,7 @@
 #include "css/font_features.h"
 #include "layout/block.h"
 #include "layout/formatting_context.h"
+#include "layout/ruby.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 #include "layout/text.h"
@@ -10,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace htmlayout::layout::ifc {
 
@@ -71,6 +73,76 @@ void InlineFeatures::prepare(const InlineCtx& blockCtx, const InlineRunEnv& env,
         if (letter_) applyLetter(blockCtx, env, cursorY, rtl);
     }
     readHanging();
+    overhangs_ = !rtl && std::any_of(items_.begin(), items_.end(), [](const IFCItem& it) { return it.rubyText; }) &&
+                 overhangRubies(items_);
+    spaceRuns();
+    lineStarts(0, true);
+}
+
+// ---------------------------------------------------------------------------
+// Space at the ends of runs
+// ---------------------------------------------------------------------------
+
+namespace {
+
+RunFont fontOf(const IFCItem& it) {
+    RunFont f;
+    f.fontSize = it.fontSize;
+    f.family = it.family;
+    f.weight = it.weight;
+    f.features = it.features;
+    return f;
+}
+
+} // namespace
+
+// text-autospace and text-spacing-trim between runs that stand beside each
+// other. The shaper leaves right-to-left text alone, and so does this.
+void InlineFeatures::spaceRuns() {
+    if (rtl_) return;
+    for (const IFCItem& it : items_)
+        spaced_ = spaced_ || (isText(it) && it.family &&
+                              std::any_of(it.text.begin(), it.text.end(),
+                                          [](char c) { return static_cast<unsigned char>(c) >= 0xE3; }));
+    if (!spaced_) return;
+    trim_ = edgeTrimOf(block_);
+    const IFCItem* before = nullptr;
+    for (IFCItem& it : items_) {
+        if ((it.edge != 0 && it.width == 0) || it.dropped) continue;
+        if (!isText(it) || !it.family || it.text.empty() || it.part == kFirstLetter) {
+            before = nullptr;
+            continue;
+        }
+        if (before) {
+            const float space = spaceBetweenRuns(before->text, it.text, fontOf(it), metrics_);
+            it.joinW += space;
+            it.leadW += space;
+            it.width += space;
+        }
+        before = &it;
+    }
+}
+
+void InlineFeatures::lineStarts(size_t at, bool leads) {
+    if (!spaced_ && !overhangs_) return;
+    while (at < items_.size() && (items_[at].edge != 0 || items_[at].dropped || items_[at].isFloat ||
+                                  isSpaceItem(items_[at])))
+        ++at;
+    if (at == items_.size()) return;
+    IFCItem& it = items_[at];
+    if (!isText(it) || !it.family) return;
+    float less = std::exchange(it.joinW, 0.0f);
+    const bool hangs = !std::exchange(started_, true) && startHang_ > 0;
+    if ((leads ? trim_.firstStart : trim_.start) && !hangs)
+        less += emptyHalfAtStart(it.text, fontOf(it), metrics_);
+    it.leadW -= less;
+    it.width -= less;
+}
+
+// What the line loses of the mark `text`, of item `it`, ends with.
+float InlineFeatures::endHalf(const IFCItem& it, std::string_view text) const {
+    if (!spaced_ || !(trim_.end || trim_.endToFit) || !isText(it) || !it.family || it.generated) return 0;
+    return emptyHalfAtEnd(text, fontOf(it), metrics_);
 }
 
 // ---------------------------------------------------------------------------
@@ -137,13 +209,14 @@ bool InlineFeatures::cut(size_t i, float room, bool anywhere) {
     }
     auto fits = [&](size_t k) {
         const std::string head = it.text.substr(0, found_[k].at);
-        float w = measure(head, it);
+        float w = measure(head, it) + it.leadW;
         if (found_[k].hyphen) {
             w += hyphenW;
-        } else if (hangForce_ || hangAllow_) {
+        } else {
             size_t at = 0;
             const uint32_t cp = codePointBefore(head, head.size(), at);
-            if (isHangingStop(cp)) w -= measure(head.substr(at), it);
+            if ((hangForce_ || hangAllow_) && isHangingStop(cp)) w -= measure(head.substr(at), it);
+            else w -= endHalf(it, head);
         }
         return w <= room + kFitSlack;
     };
@@ -162,7 +235,7 @@ bool InlineFeatures::cut(size_t i, float room, bool anywhere) {
     }
 
     const TextBreak at = found_[good];
-    const float headW = measure(it.text.substr(0, at.at), it);
+    const float headW = measure(it.text.substr(0, at.at), it) + it.leadW;
     cutTextItem(items_, i, at.at, headW, boxes_, pending_);
     IFCItem& head = items_[i];
     IFCItem& rest = items_[i + 1];
@@ -308,7 +381,7 @@ void InlineFeatures::restyle(IFCItem& it, const InlineCtx& c, int part) {
     it.height = c.strut.ascent + c.strut.descent;
     it.text = sourceText(it, *c.transform);
     const float before = it.width;
-    it.width = measure(it.text, it);
+    it.width = measure(it.text, it) + it.leadW + it.trailW;
     if (it.hangW > 0 && before > 0) it.hangW *= it.width / before;
 }
 
@@ -335,7 +408,8 @@ void InlineFeatures::undressFrom(size_t i) {
             back.srcEnd = it.srcEnd;
             back.generated = 0;
             back.text = sourceText(back, styleVal(back.node, Prop::TextTransform));
-            back.width = measure(back.text, back);
+            back.leadW = back.joinW = 0;
+            back.width = measure(back.text, back) + back.trailW;
             back.canBreakBefore = it.canBreakBefore;
             back.canBreakAfter = it.canBreakAfter;
         }
@@ -543,28 +617,30 @@ float InlineFeatures::hangWidth(const IFCItem& it, bool atEnd) const {
 }
 
 float InlineFeatures::endRoom(size_t i) {
-    if (!hanging_) return 0;
+    if (!hanging_ && !spaced_) return 0;
     size_t n = i + 1;
     while (n < items_.size() && (items_[n].edge != 0 || items_[n].dropped)) ++n;
     const bool atEnd = n == items_.size();
     if (!atEnd && !items_[n].forceBreak && !isSpaceItem(items_[n]) && !breaksBetweenItems(i, n))
         return 0;
-    return hangWidth(items_[i], atEnd);
+    const float hung = hangWidth(items_[i], atEnd);
+    return hung > 0 ? hung : endHalf(items_[i], items_[i].text);
 }
 
 float InlineFeatures::hangLine(bool first, bool last, size_t start, size_t end, float available,
                                float& totalWidth) {
-    if (!hanging_) return 0;
+    if (!hanging_ && !spaced_) return 0;
     const float startW = first ? startHang_ : 0.0f;
     float endW = 0;
     for (size_t k = end; k > start; --k) {
         const IFCItem& it = items_[k - 1];
         if (it.edge != 0 || it.dropped || it.isFloat || it.forceBreak || (it.width == 0 && it.text.empty()))
             continue;
-        const float w = hangWidth(it, last);
+        const float hung = hangWidth(it, last);
         size_t at = 0;
-        const bool stop = w > 0 && isHangingStop(codePointBefore(it.text, it.text.size(), at));
-        if (!stop || hangForce_ || totalWidth - startW > available + kFitSlack) endW = w;
+        const bool stop = hung > 0 && isHangingStop(codePointBefore(it.text, it.text.size(), at));
+        const bool always = hung > 0 ? !stop || hangForce_ : trim_.end;
+        if (always || totalWidth - startW > available + kFitSlack) endW = hung > 0 ? hung : endHalf(it, it.text);
         break;
     }
     totalWidth = std::max(0.0f, totalWidth - startW - endW);

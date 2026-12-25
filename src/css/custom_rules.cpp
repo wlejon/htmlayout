@@ -183,6 +183,10 @@ void CustomRules::addCustomRules(const Stylesheet& sheet, const MediaContext* me
         for (const auto& p : f.parameters) noteValue(p.defaultValue);
         functions_.push_back(f);
     }
+    for (const FontPaletteRule& p : sheet.fontPalettes)
+        if (mediaHolds(p.mediaConditions, media)) fontPalettes_.push_back(p);
+    for (const FontFeatureValuesRule& v : sheet.fontFeatureValues)
+        if (mediaHolds(v.mediaConditions, media)) fontFeatureValues_.push_back(v);
     bool added = false;
     for (const PropertyRule& p : sheet.properties) {
         if (!mediaHolds(p.mediaConditions, media)) continue;
@@ -194,6 +198,8 @@ void CustomRules::addCustomRules(const Stylesheet& sheet, const MediaContext* me
 
 void CustomRules::clearCustomRules() {
     functions_.clear();
+    fontPalettes_.clear();
+    fontFeatureValues_.clear();
     declared_.clear();
     attributes_.clear();
     siblings_ = random_ = false;

@@ -34,8 +34,7 @@ struct ExplainedDeclaration {
     bool important = false;
     Origin origin = Origin::Author;
     // By what it lost to the first: "importance", "origin", "layer", "inline"
-    // (to the style attribute), "specificity", "order", "logical" (to a logical
-    // property, which is set over the physical one), or "invalid", its value
+    // (to the style attribute), "specificity", "order", or "invalid", its value
     // being none the property takes. "" is the winner.
     std::string lost;
 };

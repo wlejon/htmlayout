@@ -100,12 +100,16 @@ struct IFCItem {
     // The margin, border and padding of an in-flow ::first-letter at either
     // side of the text, counted in `width`.
     float leadW = 0, trailW = 0;
+    // The part of `leadW` that is there for the item before it, below 0 where the
+    // two stand closer; not at a line's start.
+    float joinW = 0;
     // The item as it was before ::first-line restyled it.
     std::shared_ptr<IFCItem> plain;
     // ruby.cpp's: the pair of a ruby base and its annotation the item is of,
-    // from 1; no line breaks inside one. `rubyText` is the annotation.
+    // from 1; no line breaks inside one. `rubyText` is the annotation, and
+    // `rubyMerged` one set in a row with its neighbours over all their bases.
     int ruby = 0;
-    bool rubyText = false;
+    bool rubyText = false, rubyMerged = false;
 };
 
 inline bool isSpaceItem(const IFCItem& it) {

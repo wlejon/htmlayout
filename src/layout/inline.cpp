@@ -2,6 +2,7 @@
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/line_clamp.h"
+#include "layout/line_edges.h"
 #include "layout/long_flow.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -51,6 +52,7 @@ struct LineBox {
     // After baseline alignment the line box must span
     // maxBaseline + maxDescent, which can exceed the tallest single item.
     float maxDescent = 0;
+    bool endsWithBreak = false;   // a forced one
 };
 
 // Distribute items into line boxes that fit within availableWidth.
@@ -112,6 +114,7 @@ std::vector<LineBox> buildLineBoxes(
                 currentLine.maxHeight = std::max(currentLine.maxHeight, item.height);
                 currentLine.maxBaseline = std::max(currentLine.maxBaseline, item.baseline);
             }
+            currentLine.endsWithBreak = true;
             lines.push_back(std::move(currentLine));
             currentLine = LineBox{};
             continue;
@@ -166,23 +169,19 @@ std::vector<LineBox> buildLineBoxes(
     return lines;
 }
 
-// Apply text-align to position items within a line.
-// Returns the starting x offset. For justify, distributes extra space between items.
-float alignLine(const LineBox& line, float availableWidth, const std::string& textAlign,
-                bool isLastLine = false) {
+// Where a line starts, by what lineAlignment() says of it.
+float alignLine(const LineBox& line, float availableWidth, const std::string& align) {
     float extraSpace = availableWidth - line.totalWidth;
     if (extraSpace <= 0) return 0;
 
-    if (textAlign == "center") return extraSpace / 2.0f;
-    if (textAlign == "right" || textAlign == "end") return extraSpace;
-    // "justify" is handled at the caller level (adjusts gaps between items)
-    return 0; // left/start is default
+    if (align == "center") return extraSpace / 2.0f;
+    if (align == "right") return extraSpace;
+    return 0;
 }
 
-// Calculate per-gap spacing for justify alignment.
-// Returns 0 if not justifying or only one item.
-float justifyGap(const LineBox& line, float availableWidth, bool isLastLine) {
-    if (isLastLine || line.items.size() <= 1) return 0;
+// What goes between any two items of a justified line.
+float justifyGap(const LineBox& line, float availableWidth) {
+    if (line.items.size() <= 1) return 0;
     float extraSpace = availableWidth - line.totalWidth;
     if (extraSpace <= 0) return 0;
     return extraSpace / static_cast<float>(line.items.size() - 1);
@@ -216,7 +215,6 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
     const std::string& fontWeight = styleVal(node, Prop::FontWeight);
     FontFeatureScope features(metrics, fontFeaturesOf(node));
     const std::string& whiteSpace = styleVal(node, Prop::WhiteSpace);
-    const std::string& textAlign = styleVal(node, Prop::TextAlign);
     const std::string& direction = styleVal(node, Prop::Direction);
     bool isRtl = (direction == "rtl");
     const std::string& display = styleVal(node, Prop::Display);
@@ -423,18 +421,11 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
     // whole line should overflow instead.
     auto lineBoxes = buildLineBoxes(allItems, contentAvail, whiteSpace == "nowrap");
 
-    // Resolve text-align with direction
-    // "start" -> "left" for LTR, "right" for RTL
-    // "end" -> "right" for LTR, "left" for RTL
-    std::string resolvedAlign = textAlign;
-    if (resolvedAlign == "start" || resolvedAlign.empty()) {
-        resolvedAlign = isRtl ? "right" : "left";
-    } else if (resolvedAlign == "end") {
-        resolvedAlign = isRtl ? "left" : "right";
-    }
-
-    // Resolve text-indent (applies to first line only)
-    float textIndent = resolveLength(styleVal(node, Prop::TextIndent), contentAvail, fontSize);
+    // text-align and text-indent are a block container's, not an inline
+    // element's: the block around that aligns and indents its lines.
+    const bool ownLines = display != "inline";
+    const TextIndent textIndent = textIndentOf(node);
+    const float indentLength = ownLines ? resolveLength(textIndent.length, contentAvail, fontSize) : 0.0f;
 
     // Position items within line boxes
     //
@@ -455,14 +446,15 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
     float cursorY = 0;
     for (size_t lineIdx = 0; lineIdx < lineBoxes.size(); lineIdx++) {
         auto& line = lineBoxes[lineIdx];
-        bool isLastLine = (lineIdx == lineBoxes.size() - 1);
-        // text-align only applies to block containers, not inline elements.
-        // When layoutInline is called recursively for a <span> (display:inline),
-        // skip alignment — the parent block handles positioning.
-        float xOffset = (display != "inline") ? alignLine(line, contentAvail, resolvedAlign, isLastLine) : 0;
-        float gap = (display != "inline" && resolvedAlign == "justify") ? justifyGap(line, contentAvail, isLastLine) : 0;
-        float cursorX = xOffset;
-        if (lineIdx == 0) cursorX += textIndent;
+        float cursorX = 0, gap = 0;
+        if (ownLines) {
+            const bool afterBreak = lineIdx > 0 && lineBoxes[lineIdx - 1].endsWithBreak;
+            if (textIndent.indents(lineIdx == 0, afterBreak)) cursorX = indentLength;
+            const float room = contentAvail - cursorX;
+            const std::string align = lineAlignment(node, lineIdx + 1 == lineBoxes.size() || line.endsWithBreak);
+            if (align == "justify") gap = justifyGap(line, room);
+            cursorX += alignLine(line, room, align);
+        }
 
         // Bidi visual reordering — the same step the block IFCs run. An inline
         // element laying out its own lines has to reorder them too, or Hebrew

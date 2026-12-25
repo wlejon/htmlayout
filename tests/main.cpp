@@ -36,6 +36,7 @@
 #include "test_parity_fixes.h"
 #include "test_position.h"
 #include "test_table_sizing.h"
+#include "test_tables.h"
 #include "test_writing_modes.h"
 #include <cstdio>
 #include <cstring>
@@ -91,6 +92,7 @@ constexpr Suite kSuites[] = {
     {"parity_fixes", testParityFixes, true},
     {"position", testPosition, true},
     {"table_sizing", testTableSizing, true},
+    {"tables", testTables, true},
     {"writing_modes", testWritingModes, true},
 };
 

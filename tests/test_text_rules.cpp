@@ -7,6 +7,7 @@
 #include "layout/hyphenate.h"
 #include "layout/justify.h"
 #include "layout/line_break.h"
+#include "layout/line_edges.h"
 #include "layout/text_breaks.h"
 #include "layout/text_case.h"
 #include "test_helpers.h"
@@ -125,6 +126,50 @@ void cjkFeatures() {
           "the spacing of ideographs goes with the features");
 }
 
+// Full-width characters are 16 wide, the others 8. With the feature two stops
+// beside each other are 24, and an ideograph and a letter stand 2 apart.
+struct SpacingMetrics : layout::TextMetrics {
+    float measureWidth(std::string_view text, std::string_view, float, std::string_view) override {
+        float w = 0;
+        uint32_t before = 0;
+        for (size_t i = 0; i < text.size();) {
+            const uint32_t cp = layout::nextCodePoint(text, i);
+            w += cp >= 0x3000 ? 16.0f : 8.0f;
+            if (before && fontFeatures.find("cjk=") != std::string_view::npos) {
+                if (before >= 0x4E00 && cp < 0x80) w += 2;
+                if ((before == 0x3002 && cp == 0x3002) || (before == 0x300C && cp == 0x300C)) w -= 8;
+            }
+            before = cp;
+        }
+        return w;
+    }
+    float lineHeight(std::string_view, float, std::string_view) override { return 20.0f; }
+};
+
+void lineEdges() {
+    SpacingMetrics metrics;
+    const std::string family = "serif", weight = "normal";
+    layout::RunFont font;
+    font.family = &family;
+    font.weight = &weight;
+    font.features = "cjk=7";
+    check(layout::spaceBetweenRuns("字", "a", font, metrics) == 2, "an ideograph and a letter of two runs");
+    check(layout::spaceBetweenRuns("字 ", "a", font, metrics) == 0, "a space between them");
+    check(layout::spaceBetweenRuns("b", "a", font, metrics) == 0, "two letters");
+    check(layout::emptyHalfAtEnd("字。", font, metrics) == 8, "the empty half of a full stop");
+    check(layout::emptyHalfAtStart("「字", font, metrics) == 8, "the empty half of a bracket");
+    check(layout::emptyHalfAtEnd("字", font, metrics) == 0, "an ideograph has none");
+    font.features = {};
+    check(layout::spaceBetweenRuns("字", "a", font, metrics) == 0 && layout::emptyHalfAtEnd("。", font, metrics) == 0,
+          "nothing where it is not asked for");
+    layout::TextIndent indent;
+    indent.eachLine = true;
+    check(indent.indents(true, false) && indent.indents(false, true) && !indent.indents(false, false), "each-line");
+    indent.hanging = true;
+    check(!indent.indents(true, false) && !indent.indents(false, true) && indent.indents(false, false),
+          "hanging each-line");
+}
+
 }  // namespace
 
 void testTextRules() {
@@ -175,6 +220,7 @@ void testTextRules() {
     unicodeBreaks();
     justification();
     cjkFeatures();
+    lineEdges();
 
     same(divided("caracol", "es"), "ca-ra-col", "Spanish");
     same(divided("instrucción", "es"), "ins-truc-ción", "Spanish clusters");

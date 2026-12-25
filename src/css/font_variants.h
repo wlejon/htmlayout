@@ -23,6 +23,8 @@ struct FontVariants {
     std::string_view stretch;        // font-stretch
     std::string_view opticalSizing;  // font-optical-sizing
     std::string_view variations;     // font-variation-settings
+    std::string_view sizeAdjust;     // font-size-adjust
+    std::string_view palette;        // font-palette
 
     FontVariants() = default;
     FontVariants(std::string_view numeric) : numeric(numeric) {}
@@ -52,6 +54,8 @@ FontVariants fontVariantsOf(Get&& get) {
     v.stretch = get("font-stretch");
     v.opticalSizing = get("font-optical-sizing");
     v.variations = get("font-variation-settings");
+    v.sizeAdjust = get("font-size-adjust");
+    v.palette = get("font-palette");
     return v;
 }
 
@@ -66,8 +70,8 @@ FontVariants fontVariantsOf(Get&& get) {
 //               jp90 jp04 smpl trad, full-width -> fwid,
 //               proportional-width -> pwid, ruby -> ruby
 //   position    sub -> subs, super -> sups
-//   alternates  historical-forms -> hist (the functions name what
-//               @font-feature-values declares, and select nothing)
+//   alternates  historical-forms -> hist (what the functions name is a matter
+//               of the font's family: variantEntries())
 void addVariantFeatures(const FontVariants& variants, std::map<std::string, uint32_t>& features);
 
 // What is no OpenType feature but goes to the shaper with them: "cap=1" for
@@ -76,8 +80,10 @@ void addVariantFeatures(const FontVariants& variants, std::map<std::string, uint
 // bold and 2 for no slant made of a face that has neither. After them what
 // picks the font's design: "wid=75" for a font-stretch in percent other than
 // 100, "opt=0" for no optical sizing, "var=" with fontAxesText()
-// (css/font_design.h) for font-variation-settings. Joined by commas; empty for
-// none.
+// (css/font_design.h) for font-variation-settings. Last, what goes by its family
+// (css/font_rules.h): "alt=" with alternateNames(), "adj=" with
+// fontSizeAdjustText() and "pal=" with the font-palette. Joined by commas; empty
+// for none.
 std::string variantEntries(const FontVariants& variants);
 
 // Whether `value` is one of `property`'s, a longhand of font-variant or

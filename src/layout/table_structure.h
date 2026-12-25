@@ -1,9 +1,19 @@
 #pragma once
 #include "layout/box.h"
+#include "layout/style_props.h"
+#include "layout/table_sizing.h"
 #include <cstddef>
 #include <vector>
 
 namespace htmlayout::layout {
+
+// A size a part of a table is given: a length, a fraction, or (both negative)
+// neither. Sums with a percentage in them are neither.
+struct TableLength {
+    float px = -1.0f;
+    float percent = -1.0f;
+};
+TableLength tableLength(const LayoutNode* node, Prop prop, float fontSize);
 
 // A collected row: the <tr> node (or nullptr for anonymous rows), the row
 // group it lives in (or nullptr), and its cells.
@@ -25,7 +35,9 @@ struct RowGroup {
 struct ColInfo {
     LayoutNode* colNode = nullptr;
     LayoutNode* colGroupNode = nullptr;
-    float specWidth = -1.0f; // -1 = auto/unset
+    TableLength width;
+    float minWidth = -1.0f;
+    bool hidden = false;   // visibility: collapse
 };
 
 // A grid-placed cell with its span extents.
@@ -35,10 +47,15 @@ struct CellInfo {
     size_t colspan = 1, rowspan = 1;
 };
 
-// Everything the column algorithm (CSS2 §17.5.2.2) produces: the cell grid,
-// per-column intrinsic min/max widths, and the table's intrinsic content-box
-// min/max widths. Built once and shared by layoutTable() and the intrinsic
-// width queries so both always agree.
+// The rows of one group, or a run of rows that are in none. No cell reaches
+// out of its section.
+struct TableSection {
+    LayoutNode* groupNode = nullptr;
+    size_t firstRow = 0, rowCount = 0;
+};
+
+// The cell grid, and what is asked of its columns. Built once and shared by
+// layoutTable() and the intrinsic width queries so both always agree.
 struct TableStructure {
     float fontSize = 16.0f;
     bool collapse = false;
@@ -50,6 +67,7 @@ struct TableStructure {
     std::vector<TableRow> rows;
     std::vector<LayoutNode*> captions;
     std::vector<RowGroup> rowGroups;
+    std::vector<TableSection> sections;
     std::vector<ColInfo> colInfos;
     std::vector<LayoutNode*> colGroups; // for box assignment
     std::vector<CellInfo> cellInfos;
@@ -57,21 +75,8 @@ struct TableStructure {
     std::vector<std::vector<CellInfo*>> grid;
     size_t numRows = 0, numCols = 0;
 
-    std::vector<float> colMin;
-    std::vector<float> colMax;
-    // Per-column percentage width target (fraction of the table content
-    // width) for cells with `width: N%`. Negative means "no percent set".
-    std::vector<float> colPctFrac;
-    // Given a length by a cell or its <col>: it keeps it while there are
-    // columns without one to take up the rest of the table.
-    std::vector<bool> colFixed;
-
-    float totalSpacing = 0; // borderSpacingH * (numCols + 1)
-    float sumMin = 0, sumMax = 0;
-    // Intrinsic content-box widths: column sums + border-spacing + the
-    // collapsed outer half-borders. Exclude the table's padding/border.
-    float minContent = 0;
-    float maxContent = 0;
+    std::vector<TableColumn> columns; // of the automatic layout
+    float captionMin = 0;             // no table is narrower than its captions
 };
 
 float cellFontSize(LayoutNode* cell, float fallback);
@@ -90,7 +95,20 @@ float cellPadBorderH(const TableStructure& ts, const CellInfo& ci);
 TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                                    TextMetrics& metrics);
 
-std::vector<float> fixedLayoutColumnWidths(const TableStructure& ts,
-                                           float& tableContentWidth);
+// ---- table_columns.cpp ----
+
+// A cell of its own; any other box stands in an anonymous one.
+bool isRealCell(const LayoutNode* node);
+
+// Fills in `columns` and `captionMin`.
+void measureTableColumns(TableStructure& ts, TextMetrics& metrics);
+
+// Whether `table-layout: fixed` applies, and the columns by it.
+bool usesFixedLayout(const LayoutNode* table);
+std::vector<TableColumn> fixedTableColumns(const TableStructure& ts);
+
+// What the table's content box holds beside its columns: the border spacing and
+// the outer halves of collapsed borders.
+float widthBesideColumns(const TableStructure& ts, const std::vector<TableColumn>& columns);
 
 } // namespace htmlayout::layout

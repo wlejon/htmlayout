@@ -93,6 +93,8 @@ const std::vector<PropertyDef>& knownProperties() {
         {"font-feature-settings", "normal", true},
         {"font-variation-settings", "normal", true},
         {"font-optical-sizing",     "auto",   true},
+        {"font-size-adjust",        "none",   true},
+        {"font-palette",            "normal", true},
         // The width of a preserved tab: a number of spaces, or px.
         {"tab-size",              "8",      true},
         {"font-kerning",          "auto",   true},
@@ -291,6 +293,9 @@ const std::vector<PropertyDef>& knownProperties() {
         // whether auto and the content keywords interpolate with lengths.
         {"field-sizing",      "fixed",      false},
         {"interpolate-size",  "numeric-only", true},
+        // CSS UI 4: how long until an interest invoker's interest comes and goes.
+        {"interest-delay-start", "normal",  true},
+        {"interest-delay-end",   "normal",  true},
         // CSS Overflow 4 and 5.
         {"scrollbar-gutter",  "auto",       false},
         {"scroll-target-group", "none",     false},
@@ -404,9 +409,11 @@ const std::vector<PropertyDef>& knownProperties() {
         {"user-select",       "auto",       false},
         {"will-change",       "auto",       false},
         // CSS View Transitions: the name an element takes part in one under,
-        // and the classes its ::view-transition pseudo-elements match.
+        // the classes its ::view-transition pseudo-elements match, and which
+        // group its own is in.
         {"view-transition-name",  "none",   false},
         {"view-transition-class", "none",   false},
+        {"view-transition-group", "normal", false},
         {"contain",          "none",       false},
         {"content-visibility", "visible",   false},
 
@@ -572,7 +579,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "animation-range", "scroll-timeline", "view-timeline", "offset",
         "text-decoration",
         "list-style", "columns", "column-rule", "overflow", "container",
-        "line-clamp",
+        "line-clamp", "marker",
         "grid", "grid-area", "grid-column", "grid-row", "grid-template",
         "place-content", "place-items", "place-self",
         // Logical properties (remapped to physical / logical longhands below).
@@ -598,7 +605,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
         "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
-        "corner-shape", "overscroll-behavior", "mask-border",
+        "corner-shape", "overscroll-behavior", "interest-delay", "mask-border",
         "position-try",
         "mask", "-webkit-mask", "-webkit-text-stroke", "white-space", "text-wrap", "text-spacing",
         "text-box", "text-emphasis", "scroll-padding", "scroll-margin", "font-variant", "font-synthesis",

@@ -1,5 +1,6 @@
 #include "layout/formatting_context.h"
 #include "layout/flow_axes.h"
+#include "layout/line_edges.h"
 #include "layout/text.h"
 #include "layout/math/math_layout.h"
 #include "layout/text_breaks.h"
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace htmlayout::layout {
 
@@ -245,6 +247,7 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
     float w = computeMaxContentWidthImpl(node, metrics);
     if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
+    if (w > 0.0f) w += spacesInMaxContent(node, metrics);
     if (widthThroughRatio(node) >= 0.0f) w = computeMinContentWidth(node, metrics);
     node->cachedMaxContentW = w;
     return w;
@@ -395,6 +398,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     float maxChildMin = 0.0f;
     float sumChildMin = 0.0f;
     int inflowCountMin = 0;
+    const IntrinsicIndent indent = intrinsicIndentOf(node, fontSize);
+    float lead = indent.first;   // of the line the next piece is on
 
     const std::string& displayMin = styleVal(node, Prop::Display);
     bool isFlexContainerMin = (displayMin == "flex" || displayMin == "inline-flex");
@@ -446,6 +451,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                         w = measureUnbreakableRun(text, true, fontFamily, fontSize,
                             fontWeight, letterSpacing, wordSpacing, tt, metrics, transformContextOf(child, tt));
                     }
+                    if (w > 0) w += std::exchange(lead, indent.rest);
                     maxChildMin = std::max(maxChildMin, w);
                     sumChildMin += w;
                     ++inflowCountMin;
@@ -484,7 +490,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                         // sized to min-content wrap its own widest word.
                         const float w = mayBreak ? widestPiece(child, word, rules, measureWord)
                                                  : measureWord(word);
-                        widestWord = std::max(widestWord, w);
+                        widestWord = std::max(widestWord, w + std::exchange(lead, indent.rest));
                         word.clear();
                     }
                 } else {
@@ -499,7 +505,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             // Out-of-flow children contribute nothing to intrinsic sizes.
             const std::string& cpos = styleVal(child, Prop::Position);
             if (cpos == "absolute" || cpos == "fixed") continue;
-            const float childMin = widthContribution(child, fontSize, /*maxContent=*/false, metrics);
+            const float childMin = widthContribution(child, fontSize, /*maxContent=*/false, metrics) +
+                                   std::exchange(lead, indent.rest);
             maxChildMin = std::max(maxChildMin, childMin);
             sumChildMin += childMin;
             ++inflowCountMin;
@@ -699,7 +706,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             if (cdisp == "inline-block" && isRubyText(child, node)) {
                 // Beside its base, not after it: the wider of the two counts.
                 const float text = widthContribution(child, fontSize, /*maxContent=*/true, metrics);
-                const float more = std::max(0.0f, text - (sumChildMax - rubyBase));
+                const float more = isBesideBase(child) ? text : std::max(0.0f, text - (sumChildMax - rubyBase));
                 sumChildMax += more;
                 addToLine(more);
                 rubyBase = sumChildMax;
@@ -781,8 +788,9 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     }
     // Pure inline formatting context: all in-flow children share one line,
     // so max-content is their combined width, not the widest single piece.
-    if (allInline && inflowCount > 1) return sumChildMax;
-    return std::max({maxChildMax, floatRunMax, lineRunMax});
+    const float indent = allInline && inflowCount > 0 ? intrinsicIndentOf(node, fontSize).first : 0.0f;
+    if (allInline && inflowCount > 1) return std::max(0.0f, sumChildMax + indent);
+    return std::max(0.0f, std::max({maxChildMax, floatRunMax, lineRunMax}) + indent);
 }
 
 } // namespace htmlayout::layout

@@ -12,6 +12,7 @@ add_executable(htmlayout_test
     test_flex.cpp
     test_position.cpp
     test_table_sizing.cpp
+    test_tables.cpp
     test_writing_modes.cpp
     test_hittest.cpp
     test_calc.cpp

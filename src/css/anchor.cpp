@@ -1,5 +1,6 @@
 #include "css/anchor.h"
 #include "css/cascade_internal.h"
+#include "css/logical.h"
 #include "css/position_try.h"
 #include "css/properties.h"
 #include "css/shorthand_internal.h"
@@ -223,9 +224,15 @@ void collectAnchorCalls(std::string_view value, std::vector<AnchorCall>& out) {
 // Self-alignment
 // ---------------------------------------------------------------------------
 
-SelfAlignment parseSelfAlignment(std::string_view value, bool inlineAxis, bool cbRtl, bool selfRtl) {
+bool startsHigh(const FlowSides& flow, bool xAxis) {
+    const std::string_view start = xAxis != flow.vertical ? flow.inlineStart : flow.blockStart;
+    return start == "right" || start == "bottom";
+}
+
+SelfAlignment parseSelfAlignment(std::string_view value, bool justify, const FlowSides& block, const FlowSides& self) {
     SelfAlignment a;
-    const bool cbFlip = inlineAxis && cbRtl, selfFlip = inlineAxis && selfRtl;
+    const bool xAxis = justify != block.vertical;
+    const bool cbFlip = startsHigh(block, xAxis), selfFlip = startsHigh(self, xAxis);
     const auto side = [](bool start, bool flip) { return start != flip ? SelfAlign::Lo : SelfAlign::Hi; };
     for (const std::string& raw : splitTopLevel(value, ' ')) {
         const std::string w = lowerAscii(raw);
@@ -238,8 +245,9 @@ SelfAlignment parseSelfAlignment(std::string_view value, bool inlineAxis, bool c
         else if (w == "end" || w == "flex-end") a.at = side(false, cbFlip);
         else if (w == "self-start") a.at = side(true, selfFlip);
         else if (w == "self-end") a.at = side(false, selfFlip);
-        else if (w == "left" && inlineAxis) a.at = SelfAlign::Lo;
-        else if (w == "right" && inlineAxis) a.at = SelfAlign::Hi;
+        // (Down the page these two are its start.)
+        else if (w == "left" && justify) a.at = xAxis ? SelfAlign::Lo : side(true, cbFlip);
+        else if (w == "right" && justify) a.at = xAxis ? SelfAlign::Hi : side(true, cbFlip);
     }
     return a;
 }
@@ -252,7 +260,7 @@ namespace {
 
 // One keyword of a position-area: the axis it names, or none, and its cells.
 struct AreaWord {
-    enum Axis : uint8_t { X, Y, Either, ByOrder } axis = Either;  // ByOrder: block first, inline second
+    enum Axis : uint8_t { X, Y, Inline, Block, Either, ByOrder } axis = Either;  // ByOrder: block first, inline second
     int8_t c0 = 0, c1 = 2;
     bool logical = false, self = false;  // c0/c1 count from the start side
 };
@@ -278,8 +286,8 @@ std::optional<AreaWord> areaWord(std::string_view w) {
     else if (w.starts_with("y-")) { out.axis = AreaWord::Y; w.remove_prefix(2); }
     if (w.starts_with("self-")) { out.self = true; w.remove_prefix(5); }
     if (out.axis == AreaWord::ByOrder) {
-        if (w.starts_with("inline-")) { out.axis = AreaWord::X; w.remove_prefix(7); }
-        else if (w.starts_with("block-")) { out.axis = AreaWord::Y; w.remove_prefix(6); }
+        if (w.starts_with("inline-")) { out.axis = AreaWord::Inline; w.remove_prefix(7); }
+        else if (w.starts_with("block-")) { out.axis = AreaWord::Block; w.remove_prefix(6); }
     }
     if (w != "start" && w != "end") return std::nullopt;
     cells(w == "start");
@@ -288,13 +296,21 @@ std::optional<AreaWord> areaWord(std::string_view w) {
 
 }  // namespace
 
-bool parsePositionArea(std::string_view value, bool cbRtl, bool selfRtl, PositionArea& out) {
+bool parsePositionArea(std::string_view value, const FlowSides& block, const FlowSides& self, PositionArea& out) {
     out = PositionArea{};
+    const auto onPage = [&](std::string_view w) {
+        std::optional<AreaWord> word = areaWord(w);
+        if (word && (word->axis == AreaWord::Inline || word->axis == AreaWord::Block)) {
+            const bool vertical = word->self ? self.vertical : block.vertical;
+            word->axis = (word->axis == AreaWord::Inline) != vertical ? AreaWord::X : AreaWord::Y;
+        }
+        return word;
+    };
     const std::string low = lowerAscii(trimmed(value));
     if (low.empty() || low == "none") return true;
     const std::vector<std::string> words = splitTopLevel(low, ' ');
     if (words.empty() || words.size() > 2) return false;
-    const std::optional<AreaWord> first = areaWord(words[0]);
+    const std::optional<AreaWord> first = onPage(words[0]);
     if (!first) return false;
 
     AreaWord x, y;  // span-all
@@ -305,13 +321,14 @@ bool parsePositionArea(std::string_view value, bool cbRtl, bool selfRtl, Positio
         else if (first->axis == AreaWord::Y) y = *first;
         else x = y = *first;
     } else {
-        const std::optional<AreaWord> second = areaWord(words[1]);
+        const std::optional<AreaWord> second = onPage(words[1]);
         if (!second) return false;
         const auto named = [](const AreaWord& w) { return w.axis == AreaWord::X || w.axis == AreaWord::Y; };
         const auto ordered = [](const AreaWord& w) { return w.axis == AreaWord::ByOrder; };
         if ((named(*first) && ordered(*second)) || (ordered(*first) && named(*second))) return false;
         if (named(*first) && named(*second) && first->axis == second->axis) return false;
-        const bool xFirst = first->axis == AreaWord::X || second->axis == AreaWord::Y;
+        bool xFirst = first->axis == AreaWord::X || second->axis == AreaWord::Y;
+        if (!named(*first) && !named(*second)) xFirst = (first->self || second->self ? self : block).vertical;
         x = xFirst ? *first : *second;
         y = xFirst ? *second : *first;
     }
@@ -320,7 +337,8 @@ bool parsePositionArea(std::string_view value, bool cbRtl, bool selfRtl, Positio
     out.x1 = x.c1;
     out.y0 = y.c0;
     out.y1 = y.c1;
-    if (x.logical && (x.self ? selfRtl : cbRtl)) flipCells(out.x0, out.x1);
+    if (x.logical && startsHigh(x.self ? self : block, true)) flipCells(out.x0, out.x1);
+    if (y.logical && startsHigh(y.self ? self : block, false)) flipCells(out.y0, out.y1);
     return true;
 }
 
@@ -350,14 +368,16 @@ std::vector<TryOption> parseTryFallbacks(std::string_view value) {
         for (const std::string& w : splitTopLevel(item, ' ')) {
             if (w.size() > 2 && w[0] == '-' && w[1] == '-') { o.rule = w; isTactic = true; continue; }
             const std::string l = lowerAscii(w);
-            if (l == "flip-block" || l == "flip-y") { o.tactics.push_back(TryTactic::FlipBlock); isTactic = true; }
-            else if (l == "flip-inline" || l == "flip-x") { o.tactics.push_back(TryTactic::FlipInline); isTactic = true; }
+            if (l == "flip-block") { o.tactics.push_back(TryTactic::FlipBlock); isTactic = true; }
+            else if (l == "flip-inline") { o.tactics.push_back(TryTactic::FlipInline); isTactic = true; }
+            else if (l == "flip-x") { o.tactics.push_back(TryTactic::FlipX); isTactic = true; }
+            else if (l == "flip-y") { o.tactics.push_back(TryTactic::FlipY); isTactic = true; }
             else if (l == "flip-start") { o.tactics.push_back(TryTactic::FlipStart); isTactic = true; }
             else isArea = true;
         }
         if (isArea) {
             PositionArea probe;
-            if (isTactic || !parsePositionArea(item, false, false, probe) || !probe.set) continue;
+            if (isTactic || !parsePositionArea(item, {}, {}, probe) || !probe.set) continue;
             o.area = item;
         }
         out.push_back(std::move(o));
@@ -365,8 +385,8 @@ std::vector<TryOption> parseTryFallbacks(std::string_view value) {
     return out;
 }
 
-void applyTryRule(PositionStyle& s, const PositionTryRule& rule, const ComputedStyle& style, bool cbRtl, bool selfRtl) {
-    const std::string_view startSide = selfRtl ? "right" : "left", endSide = selfRtl ? "left" : "right";
+void applyTryRule(PositionStyle& s, const PositionTryRule& rule, const ComputedStyle& style, const FlowSides& block) {
+    const FlowSides self = flowSides(style);
     const auto set = [&](const std::string& prop, const std::string& given) {
         std::string value = given;
         if (isGlobalKeyword(value)) {
@@ -377,33 +397,33 @@ void applyTryRule(PositionStyle& s, const PositionTryRule& rule, const ComputedS
         }
         if (prop == "position-area") {
             PositionArea a;
-            if (parsePositionArea(value, cbRtl, selfRtl, a)) s.area = a;
+            if (parsePositionArea(value, block, self, a)) s.area = a;
             return;
         }
         if (prop == "position-anchor") { s.anchor = value; return; }
-        if (prop == "justify-self") { s.alignX = parseSelfAlignment(value, true, cbRtl, selfRtl); return; }
-        if (prop == "align-self") { s.alignY = parseSelfAlignment(value, false, cbRtl, selfRtl); return; }
-        std::string physical = prop;
-        if (prop == "inset-inline-start") physical = startSide;
-        else if (prop == "inset-inline-end") physical = endSide;
-        else if (prop == "margin-inline-start") physical = "margin-" + std::string(startSide);
-        else if (prop == "margin-inline-end") physical = "margin-" + std::string(endSide);
+        if (prop == "justify-self" || prop == "align-self") {
+            const bool justify = prop == "justify-self";
+            (justify != block.vertical ? s.alignX : s.alignY) = parseSelfAlignment(value, justify, block, self);
+            return;
+        }
         for (size_t i = 0; i < PosPropCount; ++i)
-            if (kPosPropNames[i] == physical) { s.v[i] = value; return; }
+            if (kPosPropNames[i] == prop) { s.v[i] = value; return; }
     };
     for (const Declaration& d : rule.declarations) {
         if (d.problem == DeclarationProblem::BadValue || d.important) continue;
         const std::string value =
             d.value.find("var(") == std::string::npos ? d.value : substituteVars(d.value, style, nullptr);
         if (isShorthandProperty(d.property)) {
-            for (const ExpandedDecl& e : expandShorthand(d.property, value)) set(e.property, e.value);
+            for (const ExpandedDecl& e : expandDeclaration(d.property, value, self)) set(e.property, e.value);
         } else {
             set(d.property, value);
         }
     }
 }
 
-void applyTryTactic(PositionStyle& s, TryTactic tactic, bool rtl) {
+void applyTryTactic(PositionStyle& s, TryTactic tactic, const FlowSides& block) {
+    if (tactic == TryTactic::FlipBlock) tactic = block.vertical ? TryTactic::FlipX : TryTactic::FlipY;
+    if (tactic == TryTactic::FlipInline) tactic = block.vertical ? TryTactic::FlipY : TryTactic::FlipX;
     const auto swapFlipped = [&](PosProp a, PosProp b) {
         std::swap(s.v[a], s.v[b]);
         s.v[a] = rewriteArgs(s.v[a], oppositeSide);
@@ -411,20 +431,24 @@ void applyTryTactic(PositionStyle& s, TryTactic tactic, bool rtl) {
     };
     switch (tactic) {
         case TryTactic::FlipBlock:
+        case TryTactic::FlipY:
             swapFlipped(PosTop, PosBottom);
             std::swap(s.v[PosMarginTop], s.v[PosMarginBottom]);
             s.alignY = flipped(s.alignY);
             flipCells(s.area.y0, s.area.y1);
             return;
         case TryTactic::FlipInline:
+        case TryTactic::FlipX:
             swapFlipped(PosLeft, PosRight);
             std::swap(s.v[PosMarginLeft], s.v[PosMarginRight]);
             s.alignX = flipped(s.alignX);
             flipCells(s.area.x0, s.area.x1);
             return;
         case TryTactic::FlipStart: {
-            // The start corner stays: the top trades with the start side and
-            // the bottom with the end side.
+            // The start corner stays: the block's start side trades with the
+            // inline one, and so do the end sides. That is the top with the
+            // left, unless one axis alone starts at its high end.
+            const bool highX = startsHigh(block, true), highY = startsHigh(block, false), rtl = highX != highY;
             const PosProp start = rtl ? PosRight : PosLeft, end = rtl ? PosLeft : PosRight;
             const PosProp mStart = rtl ? PosMarginRight : PosMarginLeft, mEnd = rtl ? PosMarginLeft : PosMarginRight;
             std::swap(s.v[PosTop], s.v[start]);

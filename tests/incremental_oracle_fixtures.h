@@ -524,6 +524,70 @@ inline std::unique_ptr<OracleNode> buildTableTree() {
     return root;
 }
 
+// A table with a height, percentages, spans, a collapsed row and column, a
+// cell in no row, and a caption below.
+inline std::unique_ptr<OracleNode> buildTableSpansTree() {
+    auto root = makeElem("tsp_root", "div", "block");
+    root->style["width"] = "600px";
+    auto table = makeElem("tsp", "table", "table");
+    table->style["height"] = "260px";
+    table->style["border-spacing"] = "4px";
+
+    const auto cell = [](const std::string& id, const char* text) {
+        auto td = makeElem(id, "td", "table-cell");
+        td->addChild(makeTextNode(id + "_t", text));
+        return td;
+    };
+    for (int c = 0; c < 4; ++c) {
+        auto col = makeElem("tsp_col" + std::to_string(c), "col", "table-column");
+        if (c == 1) col->style["width"] = "30%";
+        if (c == 2) col->style["visibility"] = "collapse";
+        table->addChild(std::move(col));
+    }
+
+    auto head = makeElem("tsp_head", "tbody", "table-header-group");
+    auto h0 = makeElem("tsp_h0", "tr", "table-row");
+    auto wide = cell("tsp_wide", "a heading over three columns");
+    wide->style["colspan"] = "3";
+    h0->addChild(std::move(wide));
+    h0->addChild(cell("tsp_h1", "end"));
+    head->addChild(std::move(h0));
+    table->addChild(std::move(head));
+
+    auto body = makeElem("tsp_body", "tbody", "table-row-group");
+    auto r0 = makeElem("tsp_r0", "tr", "table-row");
+    auto tall = cell("tsp_tall", "down");
+    tall->style["rowspan"] = "2";
+    tall->style["vertical-align"] = "middle";
+    r0->addChild(std::move(tall));
+    auto full = makeElem("tsp_full", "td", "table-cell");
+    auto fill = makeElem("tsp_fill", "div", "block");
+    fill->style["height"] = "100%";
+    fill->addChild(makeTextNode("tsp_fill_t", "as high as its cell"));
+    full->addChild(std::move(fill));
+    r0->addChild(std::move(full));
+    r0->addChild(cell("tsp_gone", "not seen"));
+    r0->addChild(cell("tsp_last", "last"));
+    body->addChild(std::move(r0));
+    auto r1 = makeElem("tsp_r1", "tr", "table-row");
+    r1->style["height"] = "40px";
+    r1->addChild(cell("tsp_a", "below"));
+    body->addChild(std::move(r1));
+    auto r2 = makeElem("tsp_r2", "tr", "table-row");
+    r2->style["visibility"] = "collapse";
+    r2->addChild(cell("tsp_b", "collapsed"));
+    body->addChild(std::move(r2));
+    table->addChild(std::move(body));
+
+    table->addChild(cell("tsp_loose", "loose"));
+    auto caption = makeElem("tsp_cap", "caption", "table-caption");
+    caption->style["caption-side"] = "bottom";
+    caption->addChild(makeTextNode("tsp_cap_t", "Below"));
+    table->addChild(std::move(caption));
+    root->addChild(std::move(table));
+    return root;
+}
+
 inline std::unique_ptr<OracleNode> buildMixedAbsTree() {
     auto root = makeElem("mix_root", "div", "block");
     root->style["width"] = "500px";

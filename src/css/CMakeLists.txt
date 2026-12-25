@@ -4,8 +4,10 @@ add_library(htmlayout_css STATIC
     at_rules.cpp
     custom_rules.cpp
     math_functions.cpp
+    calc_text.cpp
     mathml.cpp
     value_functions.cpp
+    custom_values.cpp
     zoom.cpp
     supports.cpp
     anchor.cpp
@@ -21,6 +23,7 @@ add_library(htmlayout_css STATIC
     user_style.cpp
     container_query.cpp
     properties.cpp
+    logical.cpp
     shorthand.cpp
     shorthand_motion.cpp
     shorthand_paint.cpp
@@ -31,6 +34,7 @@ add_library(htmlayout_css STATIC
     font_design.cpp
     font_face.cpp
     font_features.cpp
+    font_rules.cpp
     font_variants.cpp
     ua_stylesheet.cpp
     color.cpp

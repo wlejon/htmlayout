@@ -1,8 +1,11 @@
 #include "css/check.h"
 
 #include "../from_chars_compat.h"
+#include "css/calc_text.h"
 #include "css/color.h"
+#include "css/custom_values.h"
 #include "css/font_design.h"
+#include "css/font_rules.h"
 #include "css/font_variants.h"
 #include "css/math_functions.h"
 #include "css/properties.h"
@@ -221,6 +224,8 @@ const std::unordered_map<std::string_view, EachWord>& eachWordOf() {
     return table;
 }
 
+std::string lower(std::string_view s);
+
 bool isUnit(std::string_view unit) { return isLengthUnit(unit); }
 
 bool has(const Words& words, std::string_view w) { return std::find(words.begin(), words.end(), w) != words.end(); }
@@ -287,13 +292,42 @@ bool longhandTakes(const Property& p, std::string_view v) {
             if (v.find('(') != std::string_view::npos) {
                 // A calculation that comes to a plain number, an angle or a
                 // time is no length.
-                std::string folded(v);
-                return !foldMath(folded) || folded.find('(') != std::string::npos ||
-                       folded.find(' ') != std::string::npos || isLength(folded);
+                if (!isMathFunctionName(v.substr(0, v.find('('))) || topLevelParts(v, ' ').size() != 1) return true;
+                std::string text(v);
+                std::vector<CalcType> types;
+                if (simplifyCalculations(text, &types) != CalcState::Good) return true;
+                return types.size() == 1 && (types[0] == CalcType::Length || types[0] == CalcType::Percent ||
+                                             types[0] == CalcType::LengthPercent);
             }
             return isLength(v) || has(*p.words, v) || (p.wordsTogether && v.find(' ') != std::string_view::npos);
         case Property::Takes::Anything: break;
     }
+    return true;
+}
+
+// Whether every calculation in `v` is well formed and, for the few properties
+// that take one kind of number everywhere, of that kind. Names in one mean
+// something in a relative colour and in calc-size() alone.
+bool calculationsHold(std::string_view p, std::string_view v) {
+    if (v.find('(') == std::string_view::npos || hasValueFunctions(v)) return true;
+    std::string text(v);
+    std::vector<CalcType> types;
+    switch (simplifyCalculations(text, &types)) {
+        case CalcState::Bad: return false;
+        case CalcState::Named: {
+            const std::string low = lower(v);
+            return low.find("from ") != std::string::npos || low.find("calc-size(") != std::string::npos;
+        }
+        case CalcState::Good: break;
+        default: return true;
+    }
+    const auto all = [&](CalcType one, CalcType other) {
+        return std::all_of(types.begin(), types.end(), [&](CalcType t) { return t == one || t == other; });
+    };
+    if (p == "opacity") return all(CalcType::Number, CalcType::Percent);
+    if (p == "rotate") return all(CalcType::Angle, CalcType::Number);
+    if (p == "transition-duration" || p == "transition-delay" || p == "animation-duration" || p == "animation-delay")
+        return all(CalcType::Time, CalcType::Time);
     return true;
 }
 
@@ -438,6 +472,10 @@ std::string nearestOf(std::string_view to, const Range& range, Name name) {
     return found;
 }
 
+bool isWideKeyword(std::string_view v) {
+    return v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer" || v == "revert-rule";
+}
+
 }  // namespace
 
 bool isLengthUnit(std::string_view unit) {
@@ -454,25 +492,29 @@ bool isReadProperty(std::string_view p) {
 }
 
 DeclarationProblem checkDeclaration(std::string_view property, std::string_view value) {
+    if (property == "--" || !referencesHold(value)) return DeclarationProblem::BadValue;
     if (property.starts_with("--")) return DeclarationProblem::None;
     const std::string p = lower(property);
     const Property* known = find(p);
     if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
+    if (!calculationsHold(p, value)) return DeclarationProblem::BadValue;
     if (isTextProperty(p))
         return hasValueFunctions(value) || textValue(p, value) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (p.starts_with("font-variant") || p.starts_with("font-synthesis")) {
         const std::string v = lower(trimmed(value));
-        if (hasValueFunctions(value) || v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
-            return DeclarationProblem::None;
+        if (hasValueFunctions(value) || isWideKeyword(v)) return DeclarationProblem::None;
         const bool takes = known->shorthand ? !expandShorthand(p, std::string(value)).empty() : isFontVariantValue(p, value);
         return takes ? DeclarationProblem::None : DeclarationProblem::BadValue;
     }
-    if (p == "font-stretch" || p == "font-width" || p == "font-variation-settings") {
+    if (p == "font-stretch" || p == "font-width" || p == "font-variation-settings" || p == "font-size-adjust" ||
+        p == "font-palette") {
         const std::string v = lower(trimmed(value));
-        if (hasValueFunctions(value) || v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
-            return DeclarationProblem::None;
+        if (hasValueFunctions(value) || isWideKeyword(v)) return DeclarationProblem::None;
         FontAxes axes;
-        const bool takes = p == "font-variation-settings" ? parseFontVariations(value, axes) : fontStretchOf(value).has_value();
+        const bool takes = p == "font-variation-settings" ? parseFontVariations(value, axes)
+                           : p == "font-size-adjust"      ? parseFontSizeAdjust(value).has_value()
+                           : p == "font-palette"          ? isFontPalette(value)
+                                                          : fontStretchOf(value).has_value();
         return takes ? DeclarationProblem::None : DeclarationProblem::BadValue;
     }
     const bool mathDepth = p == "math-depth", flexLonghand = isFlexLonghand(p);
@@ -483,8 +525,7 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
         return DeclarationProblem::None;
     if (hasValueFunctions(value)) return DeclarationProblem::None;
     const std::string v = lower(value);
-    if (v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
-        return DeclarationProblem::None;
+    if (isWideKeyword(v)) return DeclarationProblem::None;
     // CSS GCPM 3's running elements, which only a consumer with pages places.
     if (p == "position" && v.starts_with("running(") && v.ends_with(")")) return DeclarationProblem::None;
     if (isSvg) return svgTakes(p, svg->second, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
