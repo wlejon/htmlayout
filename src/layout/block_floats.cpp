@@ -179,6 +179,8 @@ void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float f
         }
     }
     floats.push_back(fr);
+    // (Lines and other floats keep clear of where it was placed.)
+    moveOnLine(child, childAvailable, fontSize);
 }
 
 // Fieldset with a rendered legend (CSS rendering §fieldset): the first

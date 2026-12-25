@@ -445,6 +445,27 @@ static void testFloatBesideLineContent() {
     }
 }
 
+static void testRelativeFloat() {
+    printf("--- inline boxes: a relatively positioned float is moved, and nothing makes way for it ---\n");
+    IMetrics m;
+    for (const bool blockBeside : {false, true}) {
+        INode block, t, f, t2, below;
+        block.init(); block.style_["width"] = "200px";
+        t.textNode("ab");
+        f.init(); f.style_["float"] = "left"; f.style_["width"] = "20px"; f.style_["height"] = "10px";
+        f.style_["position"] = "relative"; f.style_["left"] = "7px"; f.style_["bottom"] = "3px";
+        t2.textNode("cd");
+        below.init(); below.style_["height"] = "5px";
+        block.addChild(&t); block.addChild(&f); block.addChild(&t2);
+        if (blockBeside) block.addChild(&below);
+        for (int pass = 0; pass < 2; ++pass) {
+            layoutTree(&block, 800, m);
+            check(near(f.box.contentRect.x, 7) && near(f.box.contentRect.y, -3), "the float is moved by its offsets, once");
+            check(near(t.box.textRuns.front().x, 20), "the line begins where the float was placed");
+        }
+    }
+}
+
 void testInlineBoxes() {
     printf("=== Inline boxes ===\n");
     testPreWrapWrapsInsideSpan();
@@ -460,4 +481,5 @@ void testInlineBoxes() {
     testInlineBlockHalfLeading();
     testInlineFlexBaseline();
     testFloatBesideLineContent();
+    testRelativeFloat();
 }

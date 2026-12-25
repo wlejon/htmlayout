@@ -169,8 +169,8 @@ float resolveHeight(const LayoutNode* node, const std::string& value, float font
 // of it is auto). `fontSize` is the parent's.
 struct RelativeShift { float x = 0, y = 0; };
 RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize);
-// Moves an inline-level box that its line has just placed by those offsets, if
-// it is relatively positioned.
+// Moves an inline-level box that its line has just placed, or a float, by those
+// offsets, if it is relatively positioned.
 void moveOnLine(LayoutNode* node, float width, float fontSize);
 
 // Move everything inside `node` down by dy: its child boxes (descendant block
