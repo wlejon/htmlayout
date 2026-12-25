@@ -2,6 +2,7 @@
 #include "test_helpers.h"
 #include "layout/box.h"
 #include "layout/formatting_context.h"
+#include "layout/text_geometry.h"
 #include <cmath>
 #include <unordered_map>
 
@@ -704,7 +705,49 @@ static void testHitNull() {
     check(hitTest(nullptr, 50, 50) == nullptr, "null root returns null");
 }
 
+// The rects of one text among many read that text and what it is in, not the
+// others: a page asks for each word of a long one in turn.
+struct CountedNode : public HitMockNode {
+    static inline int reads = 0;
+    const ComputedStyle& computedStyle() const override { ++reads; return style; }
+};
+
+static void testSelectionRectsLocal() {
+    printf("--- Selection rects: only what is between the ends is read ---\n");
+    constexpr int kSpans = 200;
+    CountedNode root; initBlock(root);
+    root.style["width"] = "50000px";
+    std::vector<CountedNode> spans(kSpans), texts(kSpans);
+    for (int i = 0; i < kSpans; ++i) {
+        spans[i].tag = "span";
+        spans[i].style["display"] = "inline";
+        spans[i].style["font-size"] = "16px";
+        texts[i].isText = true;
+        texts[i].text = "word ";
+        texts[i].style = spans[i].style;
+        spans[i].addChild(&texts[i]);
+        root.addChild(&spans[i]);
+    }
+    HitTextMetrics tm;
+    layoutTree(&root, 50000.0f, tm);
+
+    CountedNode::reads = 0;
+    const auto one = getSelectionRects(&root, &texts[150], 0, &texts[150], 4, tm);
+    check(one.size() == 1 && one[0].x == 150 * 50.0f && one[0].width == 40.0f, "the word's rect");
+    check(CountedNode::reads < 20, "the other words are not read for it");
+    const auto more = getSelectionRects(&root, &texts[3], 2, &texts[5], 1, tm);
+    check(more.size() == 1 && more[0].x == 170.0f && more[0].width == 90.0f, "from one word into another");
+    float x = 0, y = 0, h = 0;
+    CountedNode::reads = 0;
+    check(getCaretRect(&root, &texts[150], 2, tm, x, y, h) && x == 7520.0f && CountedNode::reads < 20, "nor for a caret");
+    spans[150].style["display"] = "none";
+    check(getSelectionRects(&root, &texts[150], 0, &texts[150], 4, tm).empty(), "none in what is not displayed");
+    HitMockNode elsewhere; elsewhere.isText = true;
+    check(getSelectionRects(&root, &elsewhere, 0, &elsewhere, 1, tm).empty(), "none outside the tree");
+}
+
 void testHitTest() {
+    testSelectionRectsLocal();
     testHitBasic();
     testHitChild();
     testHitNestedChildren();

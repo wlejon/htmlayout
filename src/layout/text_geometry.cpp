@@ -210,72 +210,91 @@ Rect clipBehind(const css::Matrix3D& seen, const Rect& clip) {
     return {x0, y0, x1 - x0, y1 - y0};
 }
 
-void forEachNode(LayoutNode* root,
-                 const std::function<void(const OffsetFrame&)>& fn,
-                 float ox, float oy, Rect clip, std::optional<css::Matrix3D> through) {
-    if (!root) return;
-    // A display:none subtree generates no boxes, but its nodes can still
-    // carry the text runs they were last laid out with. Those runs describe
-    // nothing on screen: a selection inside an element that was then hidden
-    // painted its old highlight at the origin, and hit tests snapped to text
-    // that is not there.
-    if (!root->isTextNode() && styleProp(root->computedStyle(), "display") == "none")
-        return;
-    if (!root->isTextNode()) {
-        const LayoutBox& b = root->box;
-        css::Matrix3D seen;
-        if (seenThrough(root, ox + b.contentRect.x - b.padding.left - b.border.left, oy + b.contentRect.y - b.padding.top - b.border.top,
-                        b.fullWidth(), b.fullHeight(), ox, oy, seen)) {
-            clip = clipBehind(seen, clip);
-            through = through ? *through * seen : seen;
-        }
+// Where the walk is: what a node's parent hands down to it.
+struct Walk {
+    float ox = 0, oy = 0;
+    Rect clip = infiniteClip();
+    std::optional<css::Matrix3D> through;
+};
+
+// Steps onto `node`, whose transform is then in `at`. False for one that is
+// not displayed.
+//
+// A display:none subtree generates no boxes, but its nodes can still
+// carry the text runs they were last laid out with. Those runs describe
+// nothing on screen: a selection inside an element that was then hidden
+// painted its old highlight at the origin, and hit tests snapped to text
+// that is not there.
+bool enter(LayoutNode* node, Walk& at) {
+    if (node->isTextNode()) return true;
+    if (styleProp(node->computedStyle(), "display") == "none") return false;
+    const LayoutBox& b = node->box;
+    css::Matrix3D seen;
+    if (seenThrough(node, at.ox + b.contentRect.x - b.padding.left - b.border.left, at.oy + b.contentRect.y - b.padding.top - b.border.top,
+                    b.fullWidth(), b.fullHeight(), at.ox, at.oy, seen)) {
+        at.clip = clipBehind(seen, at.clip);
+        at.through = at.through ? *at.through * seen : seen;
     }
-    fn({root, ox, oy, clip, through});
-    float childOx = ox + root->box.contentRect.x - root->scrollLeftPx();
-    float childOy = oy + root->box.contentRect.y - root->scrollTopPx();
+    return true;
+}
+
+// What the children of `node`, entered as `at`, get.
+Walk below(LayoutNode* node, const Walk& at) {
+    const LayoutBox& b = node->box;
+    Walk in = at;
+    in.ox = at.ox + b.contentRect.x - node->scrollLeftPx();
+    in.oy = at.oy + b.contentRect.y - node->scrollTopPx();
     // If this node clips its overflow, child visibility is restricted to its
     // content+padding box (border-box minus border). Children inherit the
     // tighter clip.
-    Rect childClip = clip;
-    if (clipsOverflow(root->computedStyle())) {
+    if (clipsOverflow(node->computedStyle())) {
         Rect own;
-        own.x = ox + root->box.contentRect.x - root->box.padding.left;
-        own.y = oy + root->box.contentRect.y - root->box.padding.top;
-        own.width  = root->box.contentRect.width
-                   + root->box.padding.left + root->box.padding.right;
-        own.height = root->box.contentRect.height
-                   + root->box.padding.top + root->box.padding.bottom;
-        childClip = intersectRect(clip, own);
+        own.x = at.ox + b.contentRect.x - b.padding.left;
+        own.y = at.oy + b.contentRect.y - b.padding.top;
+        own.width  = b.contentRect.width + b.padding.left + b.padding.right;
+        own.height = b.contentRect.height + b.padding.top + b.padding.bottom;
+        in.clip = intersectRect(at.clip, own);
     }
-    for (auto* c : root->children()) {
-        if (!c) continue;
-        forEachNode(c, fn, childOx, childOy, childClip, through);
-    }
+    return in;
 }
 
-void forEachNode(LayoutNode* root,
-                 const std::function<void(const OffsetFrame&)>& fn) {
-    forEachNode(root, fn, 0.0f, 0.0f, infiniteClip(), std::nullopt);
+void forEachNode(LayoutNode* root, const std::function<void(const OffsetFrame&)>& fn, Walk at = {}) {
+    if (!root || !enter(root, at)) return;
+    fn({root, at.ox, at.oy, at.clip, at.through});
+    const auto children = root->children();
+    if (children.empty()) return;
+    const Walk in = below(root, at);
+    for (auto* c : children)
+        if (c) forEachNode(c, fn, in);
 }
 
-// Find the offset frame for `target` by walking the tree. Returns origin
+// The nodes from `root` down to `node`, both among them; none when `node` is
+// not in the tree.
+std::vector<LayoutNode*> pathTo(LayoutNode* root, LayoutNode* node) {
+    std::vector<LayoutNode*> path;
+    for (LayoutNode* n = node; n; n = n->parent()) {
+        path.push_back(n);
+        if (n == root) {
+            std::reverse(path.begin(), path.end());
+            return path;
+        }
+    }
+    return {};
+}
+
+// Find the offset frame for `target`. Returns origin
 // relative to `root` so the target's contentRect plus (ox,oy) gives absolute
 // coords. Returns false if not found.
 bool findOrigin(LayoutNode* root, LayoutNode* target, float& ox, float& oy) {
-    if (!root) return false;
-    std::function<bool(LayoutNode*, float, float)> rec =
-        [&](LayoutNode* n, float cx, float cy) -> bool {
-        if (!n) return false;
-        if (n == target) { ox = cx; oy = cy; return true; }
-        float nx = cx + n->box.contentRect.x - n->scrollLeftPx();
-        float ny = cy + n->box.contentRect.y - n->scrollTopPx();
-        for (auto* c : n->children()) {
-            if (!c) continue;
-            if (rec(c, nx, ny)) return true;
-        }
-        return false;
-    };
-    return rec(root, 0, 0);
+    const std::vector<LayoutNode*> path = pathTo(root, target);
+    if (path.empty()) return false;
+    ox = oy = 0;
+    for (LayoutNode* n : path) {
+        if (n == target) break;
+        ox = ox + n->box.contentRect.x - n->scrollLeftPx();
+        oy = oy + n->box.contentRect.y - n->scrollTopPx();
+    }
+    return true;
 }
 
 // Collect text nodes in document order alongside their parent offset. Used by
@@ -516,24 +535,32 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
     std::vector<bool> bandNeutral;   // and whether it was whitespace-only
     if (!root || !startNode || !endNode) return out;
 
-    // Walk text nodes in tree order; determine whether each is before start,
-    // in range, or after end by comparing against the two anchor nodes.
+    // The two ends lie in one subtree, and only it is walked: a page asks for
+    // the rects of each word of a long text in turn.
+    const std::vector<LayoutNode*> toStart = pathTo(root, startNode), toEnd = pathTo(root, endNode);
+    std::size_t depth = 0;
+    while (depth < toStart.size() && depth < toEnd.size() && toStart[depth] == toEnd[depth]) ++depth;
+    if (depth == 0) return out;
+    Walk at;
+    for (std::size_t i = 0; i + 1 < depth; ++i) {
+        if (!enter(toStart[i], at)) return out;
+        at = below(toStart[i], at);
+    }
+
+    // The text from the one to the other, in tree order.
     std::vector<TextNodeEntry> entries;
-    collectTextNodes(root, entries);
+    bool inside = false, past = false;
+    forEachNode(toStart[depth - 1], [&](const OffsetFrame& f) {
+        if (past || !f.node->isTextNode()) return;
+        inside = inside || f.node == startNode;
+        if (!inside) return;
+        if (!f.node->box.textRuns.empty()) entries.push_back({f.node, f.ox, f.oy, f.clip, f.through});
+        past = f.node == endNode;
+    }, at);
 
-    // Walk entries in tree order. `inside` turns on at startNode and off
-    // after endNode. When startNode == endNode, both flags are true on the
-    // same iteration and the inner loop clips by both startOff and endOff —
-    // do NOT pre-seed `inside` in that case, otherwise every preceding text
-    // node would be treated as in-range and emit full-run highlight rects.
-    bool inside = false;
     for (auto& e : entries) {
-        bool isStart = (e.node == startNode);
-        bool isEnd   = (e.node == endNode);
-
-        if (!inside && !isStart) continue;
-        if (isStart) inside = true;
-
+        const bool isStart = (e.node == startNode);
+        const bool isEnd   = (e.node == endNode);
         const BlockOrigin block = blocks ? blockOriginOf(e) : BlockOrigin{};
         const FontKey elementKey = resolveFont(e.node);
         for (auto& run : e.node->box.textRuns) {
@@ -595,8 +622,6 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
                 bandBlock.push_back(block);
             }
         }
-
-        if (isEnd) { inside = false; break; }
     }
 
     // Runs are split at every wrap opportunity, so a single unbroken stretch of
