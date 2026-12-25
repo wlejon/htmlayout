@@ -88,6 +88,13 @@ void variants() {
     v.variations = "\"wght\" 450, 'wdth' 80.5, \"wght\" 460";
     same(std::string(css::internFontFeatures(v, "", "", "4")), "wid=87.5,opt=0,var=77647468:80.5;77676874:460,tab=4",
          "a design of a variable font");
+    v = {};
+    v.style = "italic";
+    v.caps = "small-caps";
+    same(std::string(css::internFontFeatures(v, "")), "smcp=1,ita=1,cap=1", "a slanted font is measured as one");
+    v = {};
+    v.style = "oblique 10deg";
+    same(std::string(css::internFontFeatures(v, "")), "ita=1", "an oblique one too");
     const css::FontAxes axes = css::fontAxesFrom("77647468:80.5;77676874:460");
     check(axes.size() == 2 && axes[0].first == 0x77647468 && axes[0].second == 80.5f && axes[1].second == 460, "and read back");
     css::FontAxes none;

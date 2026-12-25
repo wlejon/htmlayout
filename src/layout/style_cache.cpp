@@ -168,6 +168,7 @@ std::string_view fontFeaturesOf(const LayoutNode* node) {
     variants.variations = styleVal(node, Prop::FontVariationSettings);
     variants.sizeAdjust = styleVal(node, Prop::FontSizeAdjust);
     variants.palette = styleVal(node, Prop::FontPalette);
+    variants.style = styleVal(node, Prop::FontStyle);
     return css::internFontFeatures(variants,
                                    styleVal(node, Prop::FontFeatureSettings),
                                    styleVal(node, Prop::FontKerning),

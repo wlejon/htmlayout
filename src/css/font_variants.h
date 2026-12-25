@@ -25,6 +25,10 @@ struct FontVariants {
     std::string_view variations;     // font-variation-settings
     std::string_view sizeAdjust;     // font-size-adjust
     std::string_view palette;        // font-palette
+    std::string_view style;          // font-style
+
+    // Whether the font is to be a slanted one, italic or oblique.
+    bool slanted() const { return style == "italic" || style.starts_with("oblique"); }
 
     FontVariants() = default;
     FontVariants(std::string_view numeric) : numeric(numeric) {}
@@ -56,6 +60,7 @@ FontVariants fontVariantsOf(Get&& get) {
     v.variations = get("font-variation-settings");
     v.sizeAdjust = get("font-size-adjust");
     v.palette = get("font-palette");
+    v.style = get("font-style");
     return v;
 }
 
@@ -74,7 +79,8 @@ FontVariants fontVariantsOf(Get&& get) {
 //               of the font's family: variantEntries())
 void addVariantFeatures(const FontVariants& variants, std::map<std::string, uint32_t>& features);
 
-// What is no OpenType feature but goes to the shaper with them: "cap=1" for
+// What is no OpenType feature but goes to the shaper with them: "ita=1" for an
+// italic or oblique font, whose letters have widths of their own, "cap=1" for
 // the small letters to be small capitals, made of capitals where the font has
 // none (2: the capitals too, 3: the capitals alone), and "syn=" with 1 for no
 // bold and 2 for no slant made of a face that has neither. After them what

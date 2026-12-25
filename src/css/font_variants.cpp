@@ -158,6 +158,7 @@ void addFeatures(std::string_view list, std::map<std::string, uint32_t>& feature
 }  // namespace
 
 bool FontVariants::initial() const {
+    if (slanted()) return false;
     for (const std::string_view v : {numeric, ligatures, caps, eastAsian, position, alternates})
         if (!initialValue(v)) return false;
     for (const std::string_view v : {synthesisWeight, synthesisStyle, synthesisSmallCaps})
@@ -174,6 +175,7 @@ std::string FontVariants::key() const {
     }
     for (const std::string_view v : {synthesisWeight, synthesisStyle, synthesisSmallCaps}) out += v == "none" ? '1' : '0';
     out += opticalSizing == "none" ? '1' : '0';
+    out += slanted() ? '1' : '0';
     out += stretch;
     out += '\x1e';
     if (!initialValue(variations)) out += variations;
@@ -204,13 +206,14 @@ void addVariantFeatures(const FontVariants& variants, std::map<std::string, uint
 
 std::string variantEntries(const FontVariants& variants) {
     std::string out;
+    const auto add = [&out](const std::string& entry) { out += (out.empty() ? "" : ",") + entry; };
+    if (variants.slanted()) add("ita=1");
     if (variants.synthesisSmallCaps != "none") {
         const std::string caps = lower(variants.caps);
-        if (caps == "small-caps" || caps == "petite-caps") out = "cap=1";
-        else if (caps == "all-small-caps" || caps == "all-petite-caps") out = "cap=2";
-        else if (caps == "unicase") out = "cap=3";
+        if (caps == "small-caps" || caps == "petite-caps") add("cap=1");
+        else if (caps == "all-small-caps" || caps == "all-petite-caps") add("cap=2");
+        else if (caps == "unicase") add("cap=3");
     }
-    const auto add = [&out](const std::string& entry) { out += (out.empty() ? "" : ",") + entry; };
     const int off = (variants.synthesisWeight == "none" ? 1 : 0) | (variants.synthesisStyle == "none" ? 2 : 0);
     if (off) add("syn=" + std::to_string(off));
     if (const auto stretch = fontStretchOf(variants.stretch); stretch && *stretch != 100) {
