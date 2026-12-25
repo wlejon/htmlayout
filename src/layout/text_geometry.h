@@ -14,9 +14,8 @@ struct TextHit {
 // Find the text node at (x, y) and the closest source character offset. If
 // the point isn't over any text node, returns {nullptr, 0}.
 //
-// Coordinate space: (x, y) are absolute layout coordinates (same space used
-// by hitTest()). The query walks the tree accumulating offsets in the same
-// way hitTest does.
+// Coordinate space: (x, y) are where the point is seen, as for hitTest():
+// text is hit through the transforms of what it is in.
 //
 // `scope` restricts the answer to text inside one subtree while still walking
 // from `root`, which is what keeps the coordinates absolute. Passing the
@@ -25,6 +24,11 @@ struct TextHit {
 // relative to the subtree and get compared against an absolute query point.
 TextHit hitTestText(LayoutNode* root, float x, float y, TextMetrics& metrics,
                     const LayoutNode* scope = nullptr);
+
+// The point of `node`'s content that is seen at (x, y), in absolute layout
+// coordinates: those the functions below give, which know of no transforms.
+// False, and (x, y) left alone, when none is.
+bool toLayoutPoint(const LayoutNode* node, float& x, float& y);
 
 // Caret geometry for a cursor at `srcOffset` within `textNode`'s source text.
 // Output (x, y) are absolute layout coordinates; height is the caret's

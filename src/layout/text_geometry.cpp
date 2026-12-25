@@ -1,11 +1,14 @@
 #include "layout/text_geometry.h"
 #include "layout/box.h"
+#include "layout/hit_3d.h"
 #include "layout/text_parts.h"
 #include "css/font_features.h"
 #include <algorithm>
 #include <cctype>
+#include <compare>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace htmlayout::layout {
@@ -156,12 +159,15 @@ float xAtSrcOffset(const PlacedTextRun& run, int srcOffset,
 // `absOrigin` and can treat box.contentRect coordinates as (abs.x + box.x).
 // `clip` is the absolute visible region inherited from the nearest scrolling
 // / overflow-clipping ancestor; it starts as a giant rect at the root and is
-// intersected each time the walk descends into a clipping node.
+// intersected each time the walk descends into a clipping node. Both are as
+// layout has them, before the transforms of the node and what it is in;
+// `through`, where there are any, takes them to where they are seen.
 struct OffsetFrame {
     LayoutNode* node;
     float ox;
     float oy;
     Rect  clip;   // absolute clip rect (bounds inherited from ancestors)
+    const std::optional<css::Matrix3D>& through;
 };
 
 // Does this element clip descendants to its padding box? Matches paint-time
@@ -191,9 +197,22 @@ Rect infiniteClip() {
     return {-1e7f, -1e7f, 2e7f, 2e7f};
 }
 
+// What of a transformed node is seen through `clip`: its bounds in the node's own plane.
+Rect clipBehind(const css::Matrix3D& seen, const Rect& clip) {
+    if (clip.width >= infiniteClip().width) return clip;
+    float x0 = std::numeric_limits<float>::max(), y0 = x0, x1 = -x0, y1 = -x0;
+    for (int i = 0; i < 4; ++i) {
+        float x, y;
+        if (!seen.unprojectToPlane(clip.x + (i & 1 ? clip.width : 0.0f), clip.y + (i & 2 ? clip.height : 0.0f), x, y)) return infiniteClip();
+        x0 = std::min(x0, x), x1 = std::max(x1, x);
+        y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
 void forEachNode(LayoutNode* root,
                  const std::function<void(const OffsetFrame&)>& fn,
-                 float ox, float oy, const Rect& clip) {
+                 float ox, float oy, Rect clip, std::optional<css::Matrix3D> through) {
     if (!root) return;
     // A display:none subtree generates no boxes, but its nodes can still
     // carry the text runs they were last laid out with. Those runs describe
@@ -202,7 +221,16 @@ void forEachNode(LayoutNode* root,
     // that is not there.
     if (!root->isTextNode() && styleProp(root->computedStyle(), "display") == "none")
         return;
-    fn({root, ox, oy, clip});
+    if (!root->isTextNode()) {
+        const LayoutBox& b = root->box;
+        css::Matrix3D seen;
+        if (seenThrough(root, ox + b.contentRect.x - b.padding.left - b.border.left, oy + b.contentRect.y - b.padding.top - b.border.top,
+                        b.fullWidth(), b.fullHeight(), ox, oy, seen)) {
+            clip = clipBehind(seen, clip);
+            through = through ? *through * seen : seen;
+        }
+    }
+    fn({root, ox, oy, clip, through});
     float childOx = ox + root->box.contentRect.x - root->scrollLeftPx();
     float childOy = oy + root->box.contentRect.y - root->scrollTopPx();
     // If this node clips its overflow, child visibility is restricted to its
@@ -221,13 +249,13 @@ void forEachNode(LayoutNode* root,
     }
     for (auto* c : root->children()) {
         if (!c) continue;
-        forEachNode(c, fn, childOx, childOy, childClip);
+        forEachNode(c, fn, childOx, childOy, childClip, through);
     }
 }
 
 void forEachNode(LayoutNode* root,
                  const std::function<void(const OffsetFrame&)>& fn) {
-    forEachNode(root, fn, 0.0f, 0.0f, infiniteClip());
+    forEachNode(root, fn, 0.0f, 0.0f, infiniteClip(), std::nullopt);
 }
 
 // Find the offset frame for `target` by walking the tree. Returns origin
@@ -257,6 +285,7 @@ struct TextNodeEntry {
     float ox;  // parent-origin x (absolute)
     float oy;
     Rect  clip; // absolute clip rect (scroll containers / overflow:hidden)
+    std::optional<css::Matrix3D> through;  // as OffsetFrame has it
 };
 
 // Is `n` inside `scope` (or scope itself)? A null scope accepts everything.
@@ -275,7 +304,7 @@ void collectTextNodes(LayoutNode* root, std::vector<TextNodeEntry>& out,
     forEachNode(root, [&](const OffsetFrame& f) {
         if (f.node->isTextNode() && !f.node->box.textRuns.empty() &&
             withinScope(f.node, scope)) {
-            out.push_back({f.node, f.ox, f.oy, f.clip});
+            out.push_back({f.node, f.ox, f.oy, f.clip, f.through});
         }
     });
 }
@@ -298,13 +327,41 @@ BlockOrigin blockOriginOf(const TextNodeEntry& e) {
     return at;
 }
 
+// Where the node puts its children, and what takes them to where they are seen.
+struct Frame {
+    float x = 0, y = 0;
+    std::optional<css::Matrix3D> through;
+};
+
+Frame frameWithin(const LayoutNode* node) {
+    if (!node) return {};
+    Frame f = frameWithin(node->parent());
+    const LayoutBox& b = node->box;
+    css::Matrix3D seen;
+    if (seenThrough(node, f.x + b.contentRect.x - b.padding.left - b.border.left, f.y + b.contentRect.y - b.padding.top - b.border.top,
+                    b.fullWidth(), b.fullHeight(), f.x, f.y, seen))
+        f.through = f.through ? *f.through * seen : seen;
+    f.x += b.contentRect.x - node->scrollLeftPx();
+    f.y += b.contentRect.y - node->scrollTopPx();
+    return f;
+}
+
 } // namespace
+
+bool toLayoutPoint(const LayoutNode* node, float& x, float& y) {
+    const Frame f = frameWithin(node);
+    float lx = x, ly = y;
+    if (f.through && !f.through->unprojectToPlane(x, y, lx, ly)) return false;
+    x = lx;
+    y = ly;
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 // hitTestText
 // ---------------------------------------------------------------------------
 
-TextHit hitTestText(LayoutNode* root, float x, float y, TextMetrics& metrics,
+TextHit hitTestText(LayoutNode* root, float seenX, float seenY, TextMetrics& metrics,
                     const LayoutNode* scope) {
     TextHit result;
     if (!root) return result;
@@ -312,12 +369,20 @@ TextHit hitTestText(LayoutNode* root, float x, float y, TextMetrics& metrics,
     std::vector<TextNodeEntry> entries;
     collectTextNodes(root, entries, scope);
 
-    // Find a text node whose placed runs contain (x,y). If the hit is outside
-    // every run, pick the closest run by vertical+horizontal distance — so
-    // click-on-line behaves sensibly even when the pointer lands on padding.
+    // The run under the point. Where there is none, as a reader would choose:
+    // the block that is there or nearest, of its lines the nearest, and on that
+    // line the nearest run. (Nearest in a straight line would take a point far
+    // to the right of a short line to the longer line above it.)
+    struct Reach {
+        float block = std::numeric_limits<float>::max(), area = 0, down = 0, across = 0;
+        auto operator<=>(const Reach&) const = default;
+    };
+    Reach best;
     const PlacedTextRun* bestRun = nullptr;
     const TextNodeEntry* bestEntry = nullptr;
-    float bestDist2 = std::numeric_limits<float>::max();
+    float bestX = seenX;
+    const LayoutNode* parent = nullptr;   // of the text before, whose block it is
+    Reach block;
 
     for (auto& e : entries) {
         // Text under pointer-events:none is not a target for the pointer —
@@ -325,38 +390,64 @@ TextHit hitTestText(LayoutNode* root, float x, float y, TextMetrics& metrics,
         // not place a caret in (or double-click-select) an overlay the user
         // cannot point at.
         if (styleProp(e.node->computedStyle(), "pointer-events") == "none") continue;
+        // The point of the text's own plane that is seen there.
+        float x = seenX, y = seenY;
+        if (e.through && !e.through->unprojectToPlane(seenX, seenY, x, y)) continue;
+        if (!parent || e.node->parent() != parent) {
+            parent = e.node->parent();
+            block = {0, 0, 0, 0};
+            if (const BlockOrigin at = blockOriginOf(e); at.node) {
+                const LayoutBox& b = at.node->box;
+                const float left = at.x + at.node->scrollLeftPx() - b.padding.left - b.border.left;
+                const float top = at.y + at.node->scrollTopPx() - b.padding.top - b.border.top;
+                float px = std::clamp(x, left, left + b.fullWidth()), py = std::clamp(y, top, top + b.fullHeight());
+                if (px != x || py != y) {
+                    if (e.through) e.through->project2D(px, py, 0.0f, px, py);   // as far as it looks
+                    block.block = (px - seenX) * (px - seenX) + (py - seenY) * (py - seenY);
+                }
+                block.area = b.fullWidth() * b.fullHeight();   // of those around the point the innermost
+            }
+        }
         for (auto& run : e.node->box.textRuns) {
-            float rx = e.ox + run.x;
-            float ry = e.oy + run.y;
-            float rw = run.width;
-            float rh = run.height;
+            const Rect at{e.ox + run.x, e.oy + run.y, run.width, run.height};
             // Reject runs entirely outside their scroll container's visible
             // region — otherwise a drag over empty viewport area can snap to
             // text scrolled far off-screen.
-            Rect runRect{rx, ry, rw, rh};
-            Rect visible = intersectRect(runRect, e.clip);
+            const Rect visible = intersectRect(at, e.clip);
             if (visible.width <= 0 || visible.height <= 0) continue;
-            if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) {
-                // Exact hit — pick this run.
-                PlacedTextRun shifted = run;
-                shifted.x = rx;
-                shifted.y = ry;
-                FontKey fk = resolveFont(e.node);
-                result.node = e.node;
-                result.srcOffset = srcOffsetAtX(shifted, x, metrics, fk);
-                return result;
-            }
-            // Distance to closest point inside the rect.
-            float dx = (x < rx) ? (rx - x) : (x > rx + rw ? (x - (rx + rw)) : 0);
-            float dy = (y < ry) ? (ry - y) : (y > ry + rh ? (y - (ry + rh)) : 0);
-            float d2 = dx*dx + dy*dy;
-            if (d2 < bestDist2) {
-                bestDist2 = d2;
+            Reach r = block;
+            r.across = std::max({0.0f, at.x - x, x - at.x - at.width});
+            r.down = std::max({0.0f, at.y - y, y - at.y - at.height});
+            const bool under = x >= at.x && x < at.x + at.width && y >= at.y && y < at.y + at.height;
+            if (!under && bestRun && !(r < best)) continue;
+            best = r;
+            bestX = x;
+            bestRun = &run;
+            bestEntry = &e;
+            if (under) goto found;
+        }
+    }
+    // What stands on the line of the run found is on one line with it, also
+    // where it is smaller and does not reach as high.
+    if (bestRun) {
+        const LayoutNode* in = blockOriginOf(*bestEntry).node;
+        const float top = bestEntry->oy + bestRun->y, height = bestRun->height;
+        for (auto& e : entries) {
+            if (blockOriginOf(e).node != in) continue;
+            float x = seenX, y = seenY;
+            if (e.through && !e.through->unprojectToPlane(seenX, seenY, x, y)) continue;
+            for (auto& run : e.node->box.textRuns) {
+                const float shared = std::min(top + height, e.oy + run.y + run.height) - std::max(top, e.oy + run.y);
+                const float across = std::max({0.0f, e.ox + run.x - x, x - e.ox - run.x - run.width});
+                if (shared < 0.5f * std::min(height, run.height) || across >= best.across) continue;
+                best.across = across;
+                bestX = x;
                 bestRun = &run;
                 bestEntry = &e;
             }
         }
     }
+found:
 
     if (bestRun && bestEntry) {
         PlacedTextRun shifted = *bestRun;
@@ -364,7 +455,7 @@ TextHit hitTestText(LayoutNode* root, float x, float y, TextMetrics& metrics,
         shifted.y = bestEntry->oy + bestRun->y;
         FontKey fk = resolveFont(bestEntry->node);
         result.node = bestEntry->node;
-        result.srcOffset = srcOffsetAtX(shifted, x, metrics, fk);
+        result.srcOffset = srcOffsetAtX(shifted, bestX, metrics, fk);
     }
     return result;
 }
