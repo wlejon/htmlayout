@@ -5,6 +5,7 @@
 #include "layout/text_parts.h"
 #include "../from_chars_compat.h"
 #include "layout/block.h"
+#include "layout/containment.h"
 #include "layout/inline.h"
 #include "layout/long_flow.h"
 #include "layout/math/math_layout.h"
@@ -160,15 +161,6 @@ Edges resolveBorders(const LayoutNode* node, float referenceWidth, float fontSiz
         if (styleVal(node, styleProps[i]) != "none")
             *out[i] = resolveLength(styleVal(node, widthProps[i]), referenceWidth, fontSize);
     return e;
-}
-
-// Parse contain property to check for specific containment types.
-bool hasContainment(const LayoutNode* node, const std::string& type) {
-    const std::string& val = styleVal(node, Prop::Contain);
-    if (val.empty() || val == "none") return false;
-    if (val == "strict") return true; // strict = size layout paint style
-    if (val == "content") return type != "size"; // content = layout paint style
-    return val.find(type) != std::string::npos;
 }
 
 static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics& metrics);
@@ -346,25 +338,16 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
         return;
     }
 
-    // CSS Containment L2: content-visibility: hidden acts like display:none
-    // but preserves the element's box (it still occupies space per explicit size).
-    const std::string& contentVis = styleVal(node, Prop::ContentVisibility);
-    if (contentVis == "hidden") {
+    const float presetHeight = node->box.contentRect.height;
+
+    // The box is laid out as any other, with no children (getLayoutChildren).
+    const bool skips = skipsContents(node);
+    if (skips) {
         dropFlowMemo(node);
-        // Skip layout of children but keep the element's own box.
-        // Use explicit size if set, otherwise 0.
-        float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-        if (fontSize <= 0.0f) fontSize = 16.0f;
-        node->box.margin = resolveEdges(node, kMarginProps, availableWidth, fontSize);
-        node->box.padding = resolveEdges(node, kPaddingProps, availableWidth, fontSize);
-        float specW = resolveLength(styleVal(node, Prop::Width), availableWidth, fontSize);
-        float specH = resolveLength(styleVal(node, Prop::Height), 0, fontSize);
-        node->box.contentRect.width = (specW > 0) ? specW : 0;
-        node->box.contentRect.height = (specH > 0) ? specH : 0;
-        return;
+        clearSkippedContents(node);
     }
 
-    if (math::isMathRoot(node)) {
+    if (!skips && math::isMathRoot(node)) {
         dropFlowMemo(node);
         math::layoutMath(node, availableWidth, metrics);
         node->clearedPass = currentLayoutPass();   // it wrote its descendants' boxes
@@ -391,6 +374,16 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
         layoutBlock(node, availableWidth, metrics);
     }
 
+    // Items are stretched and aligned in the height the box takes.
+    if (applySizeContainment(node, presetHeight, availableWidth, metrics)) {
+        const float height = node->box.contentRect.height;
+        const bool flex = display == "flex" || display == "inline-flex";
+        if (flex) layoutFlex(node, availableWidth, metrics);
+        else if (display == "grid" || display == "inline-grid") layoutGrid(node, availableWidth, metrics);
+        applySizeContainment(node, height, availableWidth, metrics);
+        node->box.contentRect.height = height;
+    }
+
     // The legend of a fieldset laid out as flex or grid stands in its border,
     // above the items.
     if (display == "flex" || display == "grid" || display == "inline-flex" || display == "inline-grid") {
@@ -399,26 +392,8 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
             for (auto* child : getLayoutChildren(node))
                 if (child != legend) child->box.contentRect.y += push;
             const std::string& h = styleVal(node, Prop::Height);
-            if (h.empty() || h == "auto") node->box.contentRect.height += push;
+            if ((h.empty() || h == "auto") && !containmentOf(node).size) node->box.contentRect.height += push;
             node->box.naturalHeight += push;
-        }
-    }
-
-    // CSS Containment L2: contain: size — override content-based sizing
-    // with explicit dimensions only. If no explicit size, use 0.
-    if (hasContainment(node, "size")) {
-        float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-        if (fontSize <= 0.0f) fontSize = 16.0f;
-        const std::string& wVal = styleVal(node, Prop::Width);
-        const std::string& hVal = styleVal(node, Prop::Height);
-        if (wVal == "auto" || wVal.empty()) {
-            // size containment with auto width: content width is already set by layout,
-            // but for true size containment it should be 0 unless explicit
-            // In practice, keep the layout width (block fills available) since that's
-            // what browsers do for block-level elements with contain:size
-        }
-        if (hVal == "auto" || hVal.empty()) {
-            node->box.contentRect.height = 0;
         }
     }
 }

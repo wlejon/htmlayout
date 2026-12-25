@@ -60,6 +60,11 @@ bool tryParseColor(const std::string& value, Color& out,
                    const Color& currentColor = Color{0, 0, 0, 255});
 bool tryParseColor(const std::string& value, Color& out, const ColorContext& context);
 
+// As tryParseColor, but nothing rounded or brought into sRGB: r, g, b and a as
+// sRGB-encoded numbers, those of a colour sRGB does not have (or brighter than
+// white) below 0 or above 1. Alpha is within 0..1.
+bool tryParseColorUnclipped(const std::string& value, float (&rgba)[4], const ColorContext& context = {});
+
 // The used colour scheme of an element from its computed `color-scheme` value
 // and the user's preference (MediaContext::colorScheme): `normal`, or a list
 // naming neither `light` nor `dark`, is light; otherwise the preference when

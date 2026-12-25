@@ -821,6 +821,20 @@ bool tryParseColor(const std::string& value, Color& out, const ColorContext& con
     return true;
 }
 
+bool tryParseColorUnclipped(const std::string& value, float (&rgba)[4], const ColorContext& context) {
+    std::string lower = value;
+    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    Ctx ctx;
+    ctx.current = context.currentColor;
+    ctx.dark = context.scheme == ColorScheme::Dark;
+    const auto v = parseColorVal(lower, ctx, 0);
+    if (!v) return false;
+    const ColorVal s = colorspace::convert(*v, Space::SRGB);
+    for (int i = 0; i < 3; i++) rgba[i] = s.missing[i] || !std::isfinite(s.c[i]) ? 0.0f : static_cast<float>(s.c[i]);
+    rgba[3] = v->alphaMissing || !std::isfinite(v->alpha) ? 0.0f : static_cast<float>(std::clamp(v->alpha, 0.0, 1.0));
+    return true;
+}
+
 bool tryParseColor(const std::string& value, Color& out, const Color& currentColor) {
     return tryParseColor(value, out, ColorContext{currentColor, ColorScheme::Light});
 }

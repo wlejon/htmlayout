@@ -1,5 +1,6 @@
 #include "css/canonical_value.h"
 #include "css/calc_text.h"
+#include "css/declaration_text.h"
 #include "css/serialize.h"
 #include "css/value_functions.h"
 
@@ -220,11 +221,11 @@ std::string canonicalValue(std::string_view property, std::string_view value) {
     value = trimmed(value);
     if (isPlain(value) || property.starts_with("--") || property == "unicode-range" || hasValueFunctions(value))
         return std::string(value);
-    for (const std::string_view wide : {"inherit", "initial", "unset", "revert", "revert-layer"})
+    for (const std::string_view wide : {"inherit", "initial", "unset", "revert", "revert-layer", "revert-rule"})
         if (equalsLowered(value, wide)) return std::string(wide);
-    if (value.find('(') == std::string_view::npos) return Writer(value).run();
     std::string text(value);
-    simplifyCalculations(text);
+    lowerValue(property, text);
+    if (text.find('(') != std::string::npos) simplifyCalculations(text);
     return Writer(text).run();
 }
 

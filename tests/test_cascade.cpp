@@ -24,6 +24,7 @@ static void testBasicResolve() {
     check(style["color"] == "red", "cascade: color resolved to red");
     check(style["font-size"] == "20px", "cascade: font-size resolved to 20px");
     check(sv(style, "display") == "inline", "cascade: display gets initial value 'inline'");
+    check(cascade.resolve(div, "opacity: 45%")["opacity"] == "0.45", "cascade: a percentage opacity is a number");
 }
 
 // The viewer's adjustments (user_style.h): absolute sizes scaled once, a

@@ -19,6 +19,7 @@ namespace htmlayout::layout {
 // by hand, so this list cannot quietly fall behind the code that uses it.
 #define HTMLAYOUT_LAYOUT_PROPS(X) \
     X(XFlowCollapse,       "-x-flow-collapse")      \
+    X(WasInline,           "-hl-was-inline")        \
     X(WebkitBoxOrient,     "-webkit-box-orient")    \
     X(WebkitLineClamp,     "-webkit-line-clamp")    \
     X(AlignContent,        "align-content")         \
@@ -54,6 +55,8 @@ namespace htmlayout::layout {
     X(ColumnWidth,         "column-width")          \
     X(Contain,             "contain")               \
     X(ContainerType,       "container-type")        \
+    X(ContainIntrinsicWidth, "contain-intrinsic-width") \
+    X(ContainIntrinsicHeight, "contain-intrinsic-height") \
     X(Continue,            "continue")              \
     X(ContentVisibility,   "content-visibility")    \
     X(Direction,           "direction")             \
@@ -112,6 +115,7 @@ namespace htmlayout::layout {
     X(LetterSpacing,       "letter-spacing")        \
     X(LineBreak,           "line-break")            \
     X(LineHeight,          "line-height")           \
+    X(ListStyleImage,      "list-style-image")      \
     X(ListStylePosition,   "list-style-position")   \
     X(ListStyleType,       "list-style-type")       \
     X(MarginBottom,        "margin-bottom")         \

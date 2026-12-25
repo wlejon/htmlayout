@@ -10,10 +10,12 @@ constexpr std::string_view kBoxes[] = {"margin-", "padding-", "border-", "inset-
 // "min-inline-size" as {"min-", "inline"}; the axis is empty for no size.
 std::pair<std::string_view, std::string_view> sizeAxis(std::string_view property) {
     std::string_view head, rest = property;
-    if (rest.starts_with("min-") || rest.starts_with("max-")) {
-        head = rest.substr(0, 4);
-        rest.remove_prefix(4);
-    }
+    for (const std::string_view of : {std::string_view("min-"), std::string_view("max-"), std::string_view("contain-intrinsic-")})
+        if (rest.starts_with(of)) {
+            head = rest.substr(0, of.size());
+            rest.remove_prefix(of.size());
+            break;
+        }
     if (rest == "inline-size") return {head, "inline"};
     if (rest == "block-size") return {head, "block"};
     return {};

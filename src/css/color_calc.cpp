@@ -1,5 +1,6 @@
 #include "css/color_calc.h"
 #include "../from_chars_compat.h"
+#include "css/math_functions.h"
 #include <cmath>
 #include <limits>
 #include <string>
@@ -182,6 +183,11 @@ struct Parser {
 
     std::optional<Value> function(std::string_view name) {
         if (++depth > 32) return std::nullopt;
+        std::string_view keyword;   // round()'s strategy
+        if (name == "round" && at(Tok::Ident) && p + 1 < t.size() && t[p + 1].kind == Tok::Comma) {
+            keyword = t[p].s;
+            p += 2;
+        }
         auto a = args();
         --depth;
         if (!a || a->empty()) return std::nullopt;
@@ -211,7 +217,13 @@ struct Parser {
             double x = v[0].v;
             return Value{x > 0 ? 1.0 : x < 0 ? -1.0 : x, Type::Number};
         }
-        return std::nullopt;
+        // The rest (round(), pow(), sin(), ...) as everywhere else.
+        std::vector<MathValue> in;
+        for (const Value& x : v)
+            in.push_back({x.v, x.type == Type::Percent ? "%" : x.type == Type::Angle ? "deg" : ""});
+        MathValue r;
+        if (!applyMathFunction(name, keyword, in, /*lenient=*/false, r)) return std::nullopt;
+        return Value{r.v, r.unit == "%" ? Type::Percent : r.unit == "deg" ? Type::Angle : Type::Number};
     }
 
     std::optional<Value> term() {
@@ -254,8 +266,7 @@ struct Parser {
 } // namespace
 
 bool isMathFunction(std::string_view name) {
-    return name == "calc" || name == "min" || name == "max" || name == "clamp" ||
-           name == "abs" || name == "sign";
+    return isMathFunctionName(name);
 }
 
 std::optional<Value> evaluate(std::string_view name, std::string_view inner,

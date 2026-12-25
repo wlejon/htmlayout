@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <initializer_list>
+#include <string>
 
 namespace htmlayout::css {
 
@@ -25,8 +27,8 @@ bool isDeclarationSupported(std::string prop, std::string value) {
     prop = trim(prop);
     value = trim(value);
     toLower(prop);
+    if (prop.rfind("--", 0) == 0) return checkDeclaration(prop, value) == DeclarationProblem::None;
     if (prop.empty() || value.empty()) return false;
-    if (prop.rfind("--", 0) == 0) return true; // custom property declaration
 
     if (!isReadProperty(prop)) return false;
     if (checkDeclaration(prop, value) != DeclarationProblem::None) return false;
@@ -38,7 +40,7 @@ bool isDeclarationSupported(std::string prop, std::string value) {
 }
 
 // @supports condition evaluator (CSS Conditional Rules Level 3):
-//   cond          := 'not' in-parens | in-parens (('and'|'or') in-parens)*
+//   cond          := 'not' in-parens | in-parens ('and' in-parens)* | in-parens ('or' in-parens)*
 //   in-parens     := '(' cond ')' | '(' declaration ')' | func '(' any ')'
 // Unknown/unparseable constructs evaluate to false, per spec.
 struct SupportsEvaluator {
@@ -56,7 +58,8 @@ struct SupportsEvaluator {
             if (std::tolower((unsigned char)s[pos + i]) != w[i]) return false;
         if (pos + len < s.size()) {
             char c = s[pos + len];
-            if (std::isalnum((unsigned char)c) || c == '-') return false;
+            // (`not(` is a function's name.)
+            if (std::isalnum((unsigned char)c) || c == '-' || c == '_' || c == '(') return false;
         }
         pos += len;
         return true;
@@ -79,18 +82,12 @@ struct SupportsEvaluator {
         bool acc;
         if (!parseInParens(acc)) return false;
         ws();
-        while (pos < s.size()) {
-            if (keyword("and")) {
-                bool r;
-                if (!parseInParens(r)) return false;
-                acc = acc && r;
-            } else if (keyword("or")) {
-                bool r;
-                if (!parseInParens(r)) return false;
-                acc = acc || r;
-            } else {
-                break;
-            }
+        // `and` and `or` never mix at one level without parentheses.
+        const bool all = peekKeyword("and");
+        while (pos < s.size() && keyword(all ? "and" : "or")) {
+            bool r;
+            if (!parseInParens(r)) return false;
+            acc = all ? acc && r : acc || r;
             ws();
         }
         ok = acc;
@@ -103,32 +100,18 @@ struct SupportsEvaluator {
         struct Guard { int& d; ~Guard() { --d; } } guard{depth_};
         ws();
         if (pos < s.size() && s[pos] == '(') {
-            pos++; // '('
-            ws();
-            // Nested condition? ('(' or 'not' at cursor)
-            size_t save = pos;
-            if ((pos < s.size() && s[pos] == '(') || peekKeyword("not")) {
-                if (parseCondition(ok)) {
-                    ws();
-                    if (pos < s.size() && s[pos] == ')') { pos++; return true; }
-                }
-                pos = save;
+            const size_t open = pos++;
+            // A condition of its own, or a declaration.
+            if (parseCondition(ok)) {
+                ws();
+                if (pos < s.size() && s[pos] == ')') { pos++; return true; }
             }
-            // Declaration: prop : value (up to the matching ')')
-            int depth = 1;
-            size_t start = pos;
-            while (pos < s.size() && depth > 0) {
-                if (s[pos] == '(') depth++;
-                else if (s[pos] == ')') depth--;
-                if (depth > 0) pos++;
-            }
-            if (pos >= s.size()) return false;
-            std::string inner = s.substr(start, pos - start);
-            pos++; // ')'
-            auto colon = inner.find(':');
-            if (colon == std::string::npos) { ok = false; return true; }
-            ok = isDeclarationSupported(inner.substr(0, colon),
-                                        inner.substr(colon + 1));
+            pos = open;
+            std::string inner;
+            if (!block(inner)) return false;
+            const auto colon = inner.find(':');
+            ok = colon != std::string::npos &&
+                 isDeclarationSupported(inner.substr(0, colon), withoutImportant(inner.substr(colon + 1)));
             return true;
         }
         // Function form, e.g. selector(...) — skip the balanced body.
@@ -139,23 +122,55 @@ struct SupportsEvaluator {
             std::string func = s.substr(start, pos - start);
             std::transform(func.begin(), func.end(), func.begin(),
                            [](unsigned char c) { return (char)std::tolower(c); });
-            int depth = 0;
-            const size_t open = pos;
-            size_t close = s.size();
-            char quote = 0;
-            while (pos < s.size()) {
-                const char c = s[pos];
-                if (c == '\\') { pos = std::min(pos + 2, s.size()); continue; }
-                if (quote) { if (c == quote) quote = 0; }
-                else if (c == '"' || c == '\'') quote = c;
-                else if (c == '(') depth++;
-                else if (c == ')' && --depth == 0) { close = pos++; break; }
-                pos++;
-            }
-            // Functions other than selector() are unknown: false.
-            ok = func == "selector" && supportsSelector(s.substr(open + 1, close - open - 1));
+            std::string inner;
+            if (!block(inner)) return false;
+            // Any other function is unknown: false.
+            ok = func == "selector" ? supportsSelector(inner) : supportsFont(func, inner);
             return true;
         }
+        return false;
+    }
+
+    // What is between the '(' at `pos` and its ')', past which it goes.
+    bool block(std::string& inner) {
+        const size_t open = pos;
+        int depth = 0;
+        char quote = 0;
+        for (; pos < s.size(); pos++) {
+            const char c = s[pos];
+            if (c == '\\') pos++;
+            else if (quote) { if (c == quote) quote = 0; }
+            else if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) {
+                inner = s.substr(open + 1, pos++ - open - 1);
+                return true;
+            }
+        }
+        pos = s.size();
+        return false;
+    }
+
+    // `red !important` is `red` here.
+    static std::string withoutImportant(std::string value) {
+        value = trim(value);
+        const size_t bang = value.rfind('!');
+        if (bang == std::string::npos) return value;
+        std::string word = trim(value.substr(bang + 1));
+        std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return word == "important" ? value.substr(0, bang) : value;
+    }
+
+    // font-format() and font-tech(): what the consumer's fonts are read from.
+    static bool supportsFont(const std::string& func, std::string name) {
+        name = trim(name);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        const auto among = [&](std::initializer_list<const char*> list) {
+            return std::any_of(list.begin(), list.end(), [&](const char* n) { return name == n; });
+        };
+        if (func == "font-format") return among({"woff2", "woff", "truetype", "opentype", "collection"});
+        if (func == "font-tech")
+            return among({"features-opentype", "variations", "palettes", "color-colrv0", "color-colrv1", "color-sbix", "color-cbdt"});
         return false;
     }
 
@@ -174,7 +189,8 @@ bool evaluateSupportsCondition(const std::string& condition) {
     SupportsEvaluator ev(condition);
     bool ok = false;
     if (!ev.parseCondition(ok)) return false;
-    return ok;
+    ev.ws();
+    return ok && ev.pos == condition.size();   // (nothing may follow it)
 }
 
 bool supportsDeclaration(const std::string& property, const std::string& value) {

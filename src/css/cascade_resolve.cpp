@@ -202,6 +202,11 @@ void blockify(ComputedStyle& style, const ComputedStyle* parentStyle) {
         else if (d == "inline-grid") style["display"] = "grid";
         else if (d == "-webkit-inline-box") style["display"] = "-webkit-box";
         else if (d == "math" || d == "inline math") style["display"] = "block math";
+        // An out-of-flow box's static position is where its own display would
+        // have put it: in the line, for an inline-level one.
+        if (d.starts_with("inline"))
+            if (const std::string pos = own("position", "static"); pos == "absolute" || pos == "fixed")
+                style["-hl-was-inline"] = "1";
     }
 }
 
@@ -652,6 +657,13 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
                 }
             }
         }
+    }
+
+    // 8d. A percentage opacity computes to the number (CSS Color 4 §3.3).
+    if (const auto op = style.find("opacity"); op != style.end() && op->second.ends_with('%')) {
+        char* endp = nullptr;
+        const double pct = std::strtod(op->second.c_str(), &endp);
+        if (endp && *endp == '%') op->second = cssNumber(pct / 100.0);
     }
 
     // 9. Blockification (CSS Display §2.7). Inline-level display values compute

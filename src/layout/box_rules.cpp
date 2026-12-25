@@ -1,4 +1,5 @@
 #include "layout/box_rules.h"
+#include "layout/containment.h"
 #include "layout/style_cache.h"
 #include <cctype>
 #include <string>
@@ -63,11 +64,8 @@ bool establishesFixedContainingBlock(const LayoutNode* node) {
         for (const char* later : {"transform", "translate", "rotate", "scale", "offset-path", "filter", "perspective"})
             if (w.find(later) != std::string::npos) return true;
     }
-    const std::string& c = styleVal(node, Prop::Contain);
-    return c.find("paint") != std::string::npos ||
-           c.find("layout") != std::string::npos ||
-           c.find("strict") != std::string::npos ||
-           c.find("content") != std::string::npos;
+    const Containment c = containmentOf(node);
+    return c.layout || c.paint;
 }
 
 }  // namespace htmlayout::layout

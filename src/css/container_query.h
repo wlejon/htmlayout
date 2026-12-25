@@ -12,10 +12,10 @@
 //
 // A condition is parsed once and evaluated per element against its query
 // container, in three-valued logic: a feature the container cannot answer
-// (a block-axis size on an inline-size container, a length unit with no
-// context, a general-enclosed term, a style() test of a standard property)
-// is unknown, `not unknown` is unknown, and a query that ends unknown does
-// not match.
+// (a block-axis size on an inline-size container, a general-enclosed term, a
+// style() test of a standard property) is unknown, `not unknown` is unknown,
+// and a query that ends unknown does not match. Lengths are of the container's
+// font, and of the root's font and the viewport css/length.h was told.
 
 #include <functional>
 #include <memory>
@@ -33,8 +33,8 @@ inline constexpr std::string_view kScrollStatePrefix = "-hl-scroll-state-";
 
 // What one query container offers the evaluator.
 struct ContainerQueryEnv {
-    float inlineSize = 0;
-    float blockSize = 0;
+    float inlineSize = 0;         // the width of its content box
+    float blockSize = 0;          // and the height, whatever its writing mode
     bool hasInlineAxis = false;   // container-type: inline-size or size
     bool hasBlockAxis = false;    // container-type: size
     // The container's computed value of `property` (a custom property such
@@ -58,17 +58,17 @@ public:
     // True only when the condition evaluates to true (not unknown).
     bool matches(const ContainerQueryEnv& env) const;
 
-    enum class Kind { Not, And, Or, Size, Style, ScrollState, Unknown };
+    enum class Kind { Not, And, Or, Size, Style, StyleRange, ScrollState, Unknown };
     enum class Cmp { Lt, Le, Gt, Ge, Eq };
     enum class Feature { Width, Height, InlineSize, BlockSize, AspectRatio, Orientation };
     struct Value {
-        // A length (`unit` "px", "em", ... or "" for a unitless 0), a ratio
-        // (num / den), or an orientation keyword.
+        // A length in px (`num`) or, when `text` is not empty, one that takes
+        // the container to know (`20em`, `calc(10rem + 5px)`); a ratio
+        // (num / den); or an orientation keyword.
         double num = 0;
         double den = 1;
-        std::string unit;
+        std::string text;
         std::string keyword;
-        bool isRatio = false;
     };
     struct Node {
         Kind kind = Kind::Unknown;
@@ -85,6 +85,10 @@ public:
         std::string property;
         std::string value;
         bool hasValue = false;
+        // StyleRange (`10px < --x <= 5em`): the two or three things compared,
+        // and how each compares with the next.
+        std::vector<std::string> operands;
+        std::vector<Cmp> cmps;
     };
 
 private:

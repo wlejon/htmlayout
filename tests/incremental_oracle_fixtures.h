@@ -588,6 +588,40 @@ inline std::unique_ptr<OracleNode> buildTableSpansTree() {
     return root;
 }
 
+// Boxes sized without their contents, and one whose contents are skipped.
+inline std::unique_ptr<OracleNode> buildContainedTree() {
+    auto root = makeElem("con_root", "div", "block");
+    root->style["width"] = "500px";
+    root->style["position"] = "relative";
+
+    auto row = makeElem("con_row", "div", "flex");
+    row->style["contain"] = "size";
+    row->style["contain-intrinsic-height"] = "80px";
+    row->style["align-items"] = "center";
+    auto item = makeElem("con_item", "div", "block");
+    item->style["contain"] = "inline-size";
+    item->style["contain-intrinsic-width"] = "auto 90px";
+    item->addChild(makeTextNode("con_item_t", "wraps in what width it is given"));
+    row->addChild(std::move(item));
+    root->addChild(std::move(row));
+
+    auto skipped = makeElem("con_skip", "div", "block");
+    skipped->style["content-visibility"] = "hidden";
+    skipped->style["contain-intrinsic-height"] = "40px";
+    skipped->addChild(makeTextNode("con_skip_t", "not seen"));
+    auto placed = makeElem("con_abs", "div", "block");
+    placed->style["position"] = "absolute";
+    placed->style["top"] = "5px";
+    placed->addChild(makeTextNode("con_abs_t", "nor this"));
+    skipped->addChild(std::move(placed));
+    root->addChild(std::move(skipped));
+
+    auto after = makeElem("con_after", "div", "block");
+    after->addChild(makeTextNode("con_after_t", "below them"));
+    root->addChild(std::move(after));
+    return root;
+}
+
 inline std::unique_ptr<OracleNode> buildMixedAbsTree() {
     auto root = makeElem("mix_root", "div", "block");
     root->style["width"] = "500px";

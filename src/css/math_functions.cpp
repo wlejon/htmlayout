@@ -232,7 +232,8 @@ bool foldMath(std::string& value) {
 std::string scaleLengths(const std::string& value, double k) {
     static constexpr std::string_view kScaled[] = {
         "px", "cm", "mm", "q", "in", "pt", "pc", "rem", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb",
-        "lvw", "lvh", "lvi", "lvb", "dvw", "dvh", "dvi", "dvb", "svmin", "svmax", "lvmin", "lvmax", "dvmin", "dvmax"};
+        "lvw", "lvh", "lvi", "lvb", "dvw", "dvh", "dvi", "dvb", "svmin", "svmax", "lvmin", "lvmax", "dvmin", "dvmax",
+        "rlh", "rcap", "ric", "rex", "rch", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"};
     std::string out;
     size_t i = 0;
     while (i < value.size()) {

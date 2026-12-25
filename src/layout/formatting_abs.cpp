@@ -2,6 +2,7 @@
 #include "layout/abs_internal.h"
 #include "layout/anchor.h"
 #include "layout/box_rules.h"
+#include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/grid_place.h"
 #include "layout/long_flow.h"
@@ -429,7 +430,7 @@ AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& vie
 // long run of block children, only those where it can: long_flow.h.)
 bool layoutAbsoluteElementsRecursive(LayoutNode* node, const Viewport& viewport,
                                      TextMetrics& metrics, std::vector<LayoutNode*>& anchored) {
-    if (node->subtreeHasPositioned == 0) return false;
+    if (node->subtreeHasPositioned == 0 || skipsContents(node)) return false;
     int8_t worst = 0;
     // What the child's subtree holds, itself included.
     const auto visit = [&](LayoutNode* child) -> int8_t {

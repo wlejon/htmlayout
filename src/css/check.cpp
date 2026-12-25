@@ -12,6 +12,7 @@
 #include "css/ratio.h"
 #include "css/shorthand_internal.h"
 #include "css/text_values.h"
+#include "css/units.h"
 #include "css/value_functions.h"
 
 #include <algorithm>
@@ -30,7 +31,7 @@ using Words = std::vector<std::string_view>;
 
 // What painting and the engine read that knownProperties() has no default for.
 constexpr std::string_view kAlsoRead[] = {
-    "backdrop-filter", "caret-color", "scrollbar-color", "scrollbar-width", "background-attachment", "list-style-image",
+    "backdrop-filter", "caret-color", "scrollbar-color", "scrollbar-width", "background-attachment",
     "color-interpolation-filters", "flood-color", "flood-opacity", "lighting-color",
 };
 // Properties of CSS whose absence nobody sees: hints, printing, and what
@@ -72,7 +73,7 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
                           "searchfield slider-horizontal square-button textarea textfield base-select");
         put("scroll-snap-stop", "normal always");
         put("position", "static relative absolute fixed sticky");
-        put("float", "none left right inline-start inline-end footnote");
+        put("float", "none left right inline-start inline-end footnote top bottom snap-block");
         put("clear", "none left right both inline-start inline-end");
         put("visibility", "visible hidden collapse");
         put("overflow-x overflow-y", "visible hidden clip scroll auto overlay");
@@ -478,14 +479,7 @@ bool isWideKeyword(std::string_view v) {
 
 }  // namespace
 
-bool isLengthUnit(std::string_view unit) {
-    static const std::unordered_set<std::string_view> units = {
-        // Those css/length.cpp resolves.
-        "%", "px", "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin",
-        "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cm", "mm",
-        "q", "in", "pc", "pt"};
-    return units.count(unit) != 0;
-}
+bool isLengthUnit(std::string_view unit) { return unit == "%" || isLengthUnitName(unit); }
 
 bool isReadProperty(std::string_view p) {
     return find(p) && std::find(std::begin(kMissedByNobody), std::end(kMissedByNobody), p) == std::end(kMissedByNobody);
@@ -545,6 +539,7 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
                 if (++count > known->mostWords || !longhandTakes(*known->each, word)) return DeclarationProblem::BadValue;
             }
         }
+        if (isLineShorthand(p) && !v.empty() && !lineShorthandTakes(p, v, isColor)) return DeclarationProblem::BadValue;
         if ((p == "line-clamp" || isFlexShorthand(p) || isGridShorthand(p)) && !v.empty() && expandShorthand(p, v).empty())
             return DeclarationProblem::BadValue;
         return DeclarationProblem::None;

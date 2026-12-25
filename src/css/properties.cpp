@@ -184,6 +184,7 @@ const std::vector<PropertyDef>& knownProperties() {
         // List
         {"list-style-type",   "disc",   true},
         {"list-style-position","outside",true},
+        {"list-style-image",  "none",   true},
 
         // Generated content
         {"content",           "normal",  false},
@@ -416,6 +417,8 @@ const std::vector<PropertyDef>& knownProperties() {
         {"view-transition-group", "normal", false},
         {"contain",          "none",       false},
         {"content-visibility", "visible",   false},
+        {"contain-intrinsic-width",  "none", false},
+        {"contain-intrinsic-height", "none", false},
 
         // Container queries
         {"container-type",    "normal",     false},
@@ -439,6 +442,8 @@ const std::vector<PropertyDef>& knownProperties() {
         {"min-block-size",    "0",          false},
         {"max-inline-size",   "none",       false},
         {"max-block-size",    "none",       false},
+        {"contain-intrinsic-inline-size", "none", false},
+        {"contain-intrinsic-block-size",  "none", false},
         {"margin-inline-start",  "0",       false},
         {"margin-inline-end",    "0",       false},
         {"margin-block-start",   "0",       false},
@@ -606,6 +611,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
         "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
         "corner-shape", "overscroll-behavior", "interest-delay", "mask-border",
+        "contain-intrinsic-size", "contain-intrinsic-inline-size", "contain-intrinsic-block-size",
         "position-try",
         "mask", "-webkit-mask", "-webkit-text-stroke", "white-space", "text-wrap", "text-spacing",
         "text-box", "text-emphasis", "scroll-padding", "scroll-margin", "font-variant", "font-synthesis",

@@ -270,6 +270,8 @@ public:
     // pass — consumers should re-resolve styles once after layout when this
     // is set.
     bool usesContainerQueries() const { return usesContainers_; }
+    // The consumer computed a cqw or its like, which needs that size too.
+    void noteContainerUnits() { usesContainers_ = true; }
     // True if one of them asks scroll-state(): a scroll can change what matches.
     bool usesScrollState() const { return usesScrollState_; }
 

@@ -44,6 +44,7 @@ add_library(htmlayout_layout STATIC
     bidi_line.cpp
     multicol.cpp
     replaced_size.cpp
+    containment.cpp
     flow_axes.cpp
     formatting_context.cpp
     formatting_intrinsic.cpp

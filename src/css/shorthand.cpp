@@ -1,7 +1,9 @@
 #include "css/font_variants.h"
+#include "css/length.h"
 #include "css/properties.h"
 #include "css/shorthand_internal.h"
 #include "css/text_values.h"
+#include "css/units.h"
 #include "css/value_functions.h"
 #include <algorithm>
 #include <cctype>
@@ -114,14 +116,59 @@ void expandBorderBoxShorthand(const std::string& suffix,
     out.push_back({"border-left-" + suffix, bv.left});
 }
 
-bool isBorderStyle(const std::string& v) {
+std::string asciiLower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool isWideKeyword(const std::string& v) {
+    return v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer" || v == "revert-rule";
+}
+
+// The first of `c` in `v` that stands in no parentheses and no string.
+size_t findOutside(const std::string& v, char c) {
+    int depth = 0;
+    char quote = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (quote) {
+            if (v[i] == quote) quote = 0;
+        } else if (v[i] == '"' || v[i] == '\'') {
+            quote = v[i];
+        } else if (v[i] == '(') {
+            ++depth;
+        } else if (v[i] == ')') {
+            --depth;
+        } else if (v[i] == c && depth == 0) {
+            return i;
+        }
+    }
+    return std::string::npos;
+}
+
+// The value of a place-* property that starts at parts[i]: one word, or two
+// (`first baseline`, `safe center`, `legacy left`). Leaves i after it.
+std::string takeAlignment(const std::vector<std::string>& parts, size_t& i) {
+    std::string out = parts[i++];
+    if (i >= parts.size()) return out;
+    const std::string first = asciiLower(out), next = asciiLower(parts[i]);
+    const auto side = [](const std::string& s) { return s == "left" || s == "right" || s == "center"; };
+    if (first == "first" || first == "last" || first == "safe" || first == "unsafe" ||
+        (first == "legacy" && side(next)) ||
+        (next == "legacy" && side(first) && !(i + 1 < parts.size() && side(asciiLower(parts[i + 1])))))
+        out += " " + parts[i++];
+    return out;
+}
+
+bool isBorderStyle(const std::string& value) {
+    const std::string v = asciiLower(value);
     return v == "none" || v == "hidden" || v == "dotted" || v == "dashed" ||
            v == "solid" || v == "double" || v == "groove" || v == "ridge" ||
            v == "inset" || v == "outset";
 }
 
-bool isBorderWidth(const std::string& v) {
-    if (v == "thin" || v == "medium" || v == "thick") return true;
+bool isBorderWidth(const std::string& value) {
+    const std::string v = asciiLower(value);
+    if (v == "thin" || v == "medium" || v == "thick" || isLengthMathFunction(v)) return true;
     if (v.empty()) return false;
     size_t i = 0;
     if (v[i] == '-' || v[i] == '+') i++;
@@ -131,9 +178,12 @@ bool isBorderWidth(const std::string& v) {
         i++;
     }
     if (!hasDigit) return false;
-    std::string unit = v.substr(i);
-    return unit.empty() || unit == "px" || unit == "em" || unit == "rem" ||
-           unit == "pt" || unit == "%" || unit == "vw" || unit == "vh";
+    if (v[i] == 'e' && i + 1 < v.size() &&
+        (std::isdigit(static_cast<unsigned char>(v[i + 1])) || ((v[i + 1] == '-' || v[i + 1] == '+') && i + 2 < v.size()))) {
+        for (i += 2; i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]));) ++i;
+    }
+    const std::string unit = v.substr(i);
+    return unit.empty() || unit == "%" || isLengthUnitName(unit);
 }
 
 enum class BorderPart { Width, Style, Color };
@@ -156,7 +206,7 @@ BorderComponents parseBorderTokens(const std::vector<std::string>& parts) {
     for (auto& p : parts) {
         switch (classifyBorderToken(p)) {
             case BorderPart::Width: bc.width = p; break;
-            case BorderPart::Style: bc.style = p; break;
+            case BorderPart::Style: bc.style = asciiLower(p); break;
             case BorderPart::Color: bc.color = p; break;
         }
     }
@@ -273,24 +323,22 @@ void expandBorderSide(const std::string& side,
 
 bool isFontWeight(const std::string& v) {
     if (v == "normal" || v == "bold" || v == "bolder" || v == "lighter") return true;
-    if (v.size() <= 3) {
-        bool allDigit = true;
-        for (char c : v) if (!std::isdigit(static_cast<unsigned char>(c))) allDigit = false;
-        if (allDigit && !v.empty()) {
-            int n = safeStoi(v);
-            return n >= 100 && n <= 900;
-        }
-    }
-    return false;
+    if (v.empty() || v.size() > 4) return false;
+    for (char c : v) if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+    const int n = safeStoi(v);
+    return n >= 1 && n <= 1000;
 }
 
 bool isFontStyle(const std::string& v) {
     return v == "italic" || v == "oblique";
 }
 
-std::string asciiLower(std::string s) {
-    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
+bool isAngle(const std::string& v) {
+    if (v.empty() || (!std::isdigit(static_cast<unsigned char>(v[0])) && v[0] != '.' && v[0] != '-' && v[0] != '+' && v.back() != ')'))
+        return false;
+    for (const char* unit : {"deg", "rad", "turn"})   // (rad: grad too)
+        if (v.find(unit) != std::string::npos) return true;
+    return false;
 }
 
 // line-clamp (CSS Overflow 4):
@@ -351,6 +399,8 @@ void expandLineClamp(const std::vector<std::string>& parts, std::vector<Expanded
          legacy ? "-webkit-legacy" : "collapse");
 }
 
+std::vector<ExpandedDecl> expandValue(const std::string& property, const std::string& value);
+
 } // anonymous namespace
 
 std::vector<ExpandedDecl> expandShorthand(const std::string& property,
@@ -358,7 +408,17 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (!isShorthandProperty(property))
         return {{property, value}};
     if (const std::string_view now = aliasedProperty(property); !now.empty()) return expandShorthand(std::string(now), value);
+    std::vector<ExpandedDecl> out = expandValue(property, value);
+    // A CSS-wide keyword sets every longhand to itself (CSS Cascade 4 §7.3).
+    if (value.size() <= 12)
+        if (std::string kw = asciiLower(value); isWideKeyword(kw))
+            for (ExpandedDecl& d : out) d.value = kw;
+    return out;
+}
 
+namespace {
+
+std::vector<ExpandedDecl> expandValue(const std::string& property, const std::string& value) {
     if (isPaintShorthand(property)) return expandPaintShorthand(property, value);
     if (property == "position-try") return expandPositionTryShorthand(value);
 
@@ -503,7 +563,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
             if (isFontStyle(kw)) {
                 fontStyle = kw;
                 // oblique <angle>
-                if (kw == "oblique" && i + 2 < parts.size() && asciiLower(parts[i + 1]).find("deg") != std::string::npos)
+                if (kw == "oblique" && i + 2 < parts.size() && isAngle(asciiLower(parts[i + 1])))
                     fontStyle += " " + parts[++i];
                 continue;
             }
@@ -518,7 +578,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
             // size, then an optional line-height written `14px/1.5`,
             // `14px / 1.5`, `14px /1.5` or `14px/ 1.5`.
             const std::string sizeStr = parts[i++];
-            auto slashPos = sizeStr.find('/');
+            const size_t slashPos = findOutside(sizeStr, '/');
             if (slashPos != std::string::npos) {
                 fontSize = sizeStr.substr(0, slashPos);
                 lineHeight = sizeStr.substr(slashPos + 1);
@@ -535,6 +595,12 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         for (; i < parts.size(); i++) {
             if (!fontFamily.empty()) fontFamily += " ";
             fontFamily += parts[i];
+        }
+        // The fonts of the system's own controls, each one word for them all.
+        if (const std::string kw = parts.size() == 1 ? asciiLower(parts[0]) : std::string();
+            kw == "caption" || kw == "icon" || kw == "menu" || kw == "message-box" || kw == "small-caption" || kw == "status-bar") {
+            fontSize = "13.3333px";
+            fontFamily = "system-ui";
         }
         if (fontFamily.empty()) fontFamily = "sans-serif";
 
@@ -561,14 +627,19 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (property == "marker") return {{"marker-start", value}, {"marker-mid", value}, {"marker-end", value}};
 
     if (property == "list-style") {
-        std::string type = "disc", position = "outside";
+        std::string type, position = "outside", image;
+        bool none = false;
         for (auto& p : parts) {
-            if (p == "inside" || p == "outside")
-                position = p;
-            else
-                type = p;
+            const std::string lw = asciiLower(p);
+            if (lw == "inside" || lw == "outside") position = lw;
+            else if (lw == "none") none = true;
+            else if (p[0] != '"' && p[0] != '\'' && lw.back() == ')' && lw.rfind("symbols(", 0) != 0) image = p;
+            else type = p;
         }
-        return {{"list-style-type", type}, {"list-style-position", position}};
+        // `none` is whichever of the two is not given, or both.
+        if (type.empty()) type = none ? "none" : "disc";
+        if (image.empty()) image = "none";
+        return {{"list-style-type", type}, {"list-style-position", position}, {"list-style-image", image}};
     }
 
     if (property == "overflow") {
@@ -580,23 +651,19 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     // border-radius shorthand: 1-4 values -> individual corners
     if (property == "border-radius") {
-        std::vector<ExpandedDecl> out;
-        // Split on '/' for horizontal/vertical radii
-        auto slashPos = value.find('/');
-        if (slashPos == std::string::npos) {
-            auto bv = resolveBoxValues(parts);
-            out.push_back({"border-top-left-radius", bv.top});
-            out.push_back({"border-top-right-radius", bv.right});
-            out.push_back({"border-bottom-right-radius", bv.bottom});
-            out.push_back({"border-bottom-left-radius", bv.left});
-        } else {
-            // For now, just store the full value on each corner
-            out.push_back({"border-top-left-radius", value});
-            out.push_back({"border-top-right-radius", value});
-            out.push_back({"border-bottom-right-radius", value});
-            out.push_back({"border-bottom-left-radius", value});
-        }
-        return out;
+        // Each corner has its horizontal radius, and its vertical one (after
+        // the '/') where that is another.
+        const size_t slash = findOutside(value, '/');
+        const std::vector<std::string> across = splitValue(value.substr(0, slash));
+        const std::vector<std::string> down =
+            slash == std::string::npos ? std::vector<std::string>{} : splitValue(value.substr(slash + 1));
+        if (across.empty()) return {};
+        const BoxValues h = resolveBoxValues(across), v = resolveBoxValues(down.empty() ? across : down);
+        const auto corner = [](const std::string& x, const std::string& y) { return x == y ? x : x + " " + y; };
+        return {{"border-top-left-radius", corner(h.top, v.top)},
+                {"border-top-right-radius", corner(h.right, v.right)},
+                {"border-bottom-right-radius", corner(h.bottom, v.bottom)},
+                {"border-bottom-left-radius", corner(h.left, v.left)}};
     }
 
     // outline shorthand
@@ -604,7 +671,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         std::vector<ExpandedDecl> out;
         std::string width = "medium", style = "none", color = "currentcolor";
         for (auto& p : parts) {
-            if (isBorderStyle(p)) style = p;
+            if (const std::string lw = asciiLower(p); lw == "auto" || isBorderStyle(lw)) style = lw;
             else if (isBorderWidth(p)) width = p;
             else color = p;
         }
@@ -702,7 +769,6 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     if (isGridShorthand(property)) return expandGridShorthand(property, value);
 
-    // grid-template shorthand — just store sub-properties
     // grid-template: none | <rows> / <columns> | [ <names>? "areas" <size>?
     // <names>? ]+ [ / <columns> ]? — a row with no size is auto.
     if (property == "grid-template") {
@@ -744,28 +810,16 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                 {"grid-template-areas", areas.empty() ? "none" : areas}};
     }
 
-    // place-items shorthand: align-items justify-items
-    if (property == "place-items") {
-        std::vector<ExpandedDecl> out;
-        out.push_back({"align-items", parts[0]});
-        out.push_back({"justify-items", parts.size() > 1 ? parts[1] : parts[0]});
-        return out;
-    }
-
-    // place-content shorthand: align-content justify-content
-    if (property == "place-content") {
-        std::vector<ExpandedDecl> out;
-        out.push_back({"align-content", parts[0]});
-        out.push_back({"justify-content", parts.size() > 1 ? parts[1] : parts[0]});
-        return out;
-    }
-
-    // place-self shorthand: align-self justify-self
-    if (property == "place-self") {
-        std::vector<ExpandedDecl> out;
-        out.push_back({"align-self", parts[0]});
-        out.push_back({"justify-self", parts.size() > 1 ? parts[1] : parts[0]});
-        return out;
+    // place-items, place-content, place-self: the align-* value, then the
+    // justify-* one where it is another.
+    if (property == "place-items" || property == "place-content" || property == "place-self") {
+        const std::string of = property.substr(6);
+        size_t i = 0;
+        const std::string align = takeAlignment(parts, i);
+        std::string justify = i < parts.size() ? takeAlignment(parts, i) : align;
+        // Content has no baseline to stand on along its line.
+        if (of == "content" && justify.ends_with("baseline")) justify = "start";
+        return {{"align-" + of, align}, {"justify-" + of, justify}};
     }
 
     // column-rule shorthand
@@ -931,5 +985,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     return {{property, value}};
 }
+
+} // anonymous namespace
 
 } // namespace htmlayout::css

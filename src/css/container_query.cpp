@@ -1,5 +1,8 @@
 #include "css/container_query.h"
+#include "css/calc_text.h"
+#include "css/length.h"
 #include "css/tokenizer.h"
+#include "css/units.h"
 #include "from_chars_compat.h"
 
 #include <algorithm>
@@ -123,7 +126,7 @@ private:
     void markUses(int i) {
         const Node& n = c_.nodes_[static_cast<size_t>(i)];
         if (n.kind == Kind::Size) c_.usesSize_ = true;
-        if (n.kind == Kind::Style) c_.usesStyle_ = true;
+        if (n.kind == Kind::Style || n.kind == Kind::StyleRange) c_.usesStyle_ = true;
         if (n.kind == Kind::ScrollState) c_.usesScrollState_ = true;
         for (int k : n.kids) markUses(k);
     }
@@ -231,7 +234,10 @@ private:
     // not something this engine answers (nor do browsers): unknown.
     int parseStyleFeature(size_t b, size_t e) {
         auto L = significant(b, e);
-        if (L.empty() || t_[L[0]].type != TokenType::Ident) return -1;
+        if (L.empty()) return -1;
+        if (!scrollState_ && (L.size() < 2 || t_[L[1]].type != TokenType::Colon))
+            if (const auto ops = comparisons(L); !ops.empty()) return parseStyleRange(L, ops);
+        if (t_[L[0]].type != TokenType::Ident) return -1;
         if (scrollState_) return parseScrollState(L, e);
         const std::string& name = t_[L[0]].value;
         const bool custom = name.size() > 2 && name[0] == '-' && name[1] == '-';
@@ -286,29 +292,92 @@ private:
             v.keyword = lower(a.value);
             return v.keyword == "portrait" || v.keyword == "landscape";
         }
+        // How many of L[k, j) are one value: a token, or a function to its ')'.
+        const auto length = [&](size_t k) -> size_t {
+            if (k >= j) return 0;
+            if (t_[L[k]].type != TokenType::Function) return 1;
+            const size_t close = matchClose(L[k], L[j - 1] + 1);
+            size_t end = k;
+            while (end < j && L[end] < close) end++;
+            return end < j ? end + 1 - k : 0;
+        };
+        // One calculation over L[k, k + n) of the type wanted, simplified.
+        const auto calculation = [&](size_t k, size_t n, CalcType want, std::string& text) {
+            text = joinTokens(t_, L[k], L[k + n - 1] + 1);
+            std::vector<CalcType> types;
+            return simplifyCalculations(text, &types) == CalcState::Good && types.size() == 1 && types[0] == want;
+        };
         if (f == Feature::AspectRatio) {
-            if (a.type != TokenType::Number || a.numeric < 0) return false;
-            v.isRatio = true;
-            v.num = a.numeric;
-            v.den = 1;
-            if (j - i == 1) return true;
-            if (j - i != 3 || !isDelim(t_[L[i + 1]], '/')) return false;
-            const Token& d = t_[L[i + 2]];
-            if (d.type != TokenType::Number || d.numeric < 0) return false;
-            v.den = d.numeric;
-            return true;
+            const auto number = [&](size_t k, size_t n, double& out) {
+                if (n == 0) return false;
+                if (t_[L[k]].type == TokenType::Function) {
+                    std::string text;
+                    if (!calculation(k, n, CalcType::Number, text)) return false;
+                    out = std::max(0.0f, evalLengthCalc(text, 0, 16));
+                    return true;
+                }
+                out = t_[L[k]].numeric;
+                return t_[L[k]].type == TokenType::Number && out >= 0;
+            };
+            const size_t n = length(i);
+            if (!number(i, n, v.num)) return false;
+            if (i + n == j) return true;
+            if (!isDelim(t_[L[i + n]], '/')) return false;
+            const size_t d = i + n + 1, m = length(d);
+            return number(d, m, v.den) && d + m == j;
         }
-        if (j - i != 1) return false;
+        if (length(i) != j - i) return false;
+        if (a.type == TokenType::Function) return calculation(i, j - i, CalcType::Length, v.text);
         if (a.type == TokenType::Dimension) {
+            const std::string unit = lower(a.unit);
+            if (!isLengthUnitName(unit)) return false;
             v.num = a.numeric;
-            v.unit = lower(a.unit);
+            if (unit != "px") v.text = tokenText(a);
             return true;
         }
-        if (a.type == TokenType::Number && a.numeric == 0) {
-            v.num = 0;
-            return true;
+        return a.type == TokenType::Number && a.numeric == 0;
+    }
+
+    // The comparison operators among L.
+    struct Op { Cmp cmp; size_t at; size_t len; };
+    std::vector<Op> comparisons(const std::vector<size_t>& L) const {
+        std::vector<Op> ops;
+        for (size_t k = 0; k < L.size(); k++) {
+            const Token& t = t_[L[k]];
+            if (isDelim(t, '<') || isDelim(t, '>')) {
+                const bool lt = t.value[0] == '<';
+                // `<=` / `>=`: the '=' must follow with no space between.
+                const bool eq = k + 1 < L.size() && L[k + 1] == L[k] + 1 && isDelim(t_[L[k + 1]], '=');
+                ops.push_back({lt ? (eq ? Cmp::Le : Cmp::Lt) : (eq ? Cmp::Ge : Cmp::Gt), k, eq ? 2u : 1u});
+                if (eq) k++;
+            } else if (isDelim(t, '=')) {
+                ops.push_back({Cmp::Eq, k, 1});
+            }
         }
-        return false;
+        return ops;
+    }
+
+    // `a < b < c` or `a > b > c`, never mixed, never `=`.
+    static bool sameWay(Cmp a, Cmp b) {
+        const auto lessish = [](Cmp x) { return x == Cmp::Lt || x == Cmp::Le; };
+        return a != Cmp::Eq && b != Cmp::Eq && lessish(a) == lessish(b);
+    }
+
+    // `--x > 10px`, `1em <= --x < --y`.
+    int parseStyleRange(const std::vector<size_t>& L, const std::vector<Op>& ops) {
+        if (ops.size() > 2 || (ops.size() == 2 && !sameWay(ops[0].cmp, ops[1].cmp))) return -1;
+        Node n;
+        n.kind = Kind::StyleRange;
+        size_t from = 0;
+        for (size_t k = 0; k <= ops.size(); k++) {
+            const size_t to = k < ops.size() ? ops[k].at : L.size();
+            if (from >= to) return -1;
+            n.operands.push_back(joinTokens(t_, L[from], L[to - 1] + 1));
+            if (k == ops.size()) break;
+            n.cmps.push_back(ops[k].cmp);
+            from = ops[k].at + ops[k].len;
+        }
+        return add(std::move(n));
     }
 
     int parseSizeFeature(size_t b, size_t e) {
@@ -339,22 +408,7 @@ private:
         }
 
         // Range forms: split at the comparison operators.
-        struct Op { Cmp cmp; size_t at; size_t len; };
-        std::vector<Op> ops;
-        for (size_t k = 0; k < L.size(); k++) {
-            const Token& t = t_[L[k]];
-            if (isDelim(t, '<') || isDelim(t, '>')) {
-                const bool lt = t.value[0] == '<';
-                // `<=` / `>=`: the '=' must follow with no space between.
-                const bool eq = k + 1 < L.size() && L[k + 1] == L[k] + 1 &&
-                                isDelim(t_[L[k + 1]], '=');
-                ops.push_back({lt ? (eq ? Cmp::Le : Cmp::Lt) : (eq ? Cmp::Ge : Cmp::Gt), k,
-                               eq ? 2u : 1u});
-                if (eq) k++;
-            } else if (isDelim(t, '=')) {
-                ops.push_back({Cmp::Eq, k, 1});
-            }
-        }
+        const std::vector<Op> ops = comparisons(L);
         if (ops.empty() || ops.size() > 2) return -1;
         auto isName = [&](size_t i, size_t j, Feature& f) {
             return j - i == 1 && t_[L[i]].type == TokenType::Ident &&
@@ -373,13 +427,9 @@ private:
                 return -1;
             }
         } else {
-            // `v1 < name < v2` or `v1 > name > v2`, never mixed, never `=`.
             const Op& a = ops[0];
             const Op& c = ops[1];
-            auto lessish = [](Cmp x) { return x == Cmp::Lt || x == Cmp::Le; };
-            auto greaterish = [](Cmp x) { return x == Cmp::Gt || x == Cmp::Ge; };
-            if (!((lessish(a.cmp) && lessish(c.cmp)) || (greaterish(a.cmp) && greaterish(c.cmp))))
-                return -1;
+            if (!sameWay(a.cmp, c.cmp)) return -1;
             if (!isName(a.at + a.len, c.at, n.feature)) return -1;
             Value v1, v2;
             if (!parseValue(L, 0, a.at, n.feature, v1)) return -1;
@@ -433,42 +483,38 @@ double containerFontSize(const ContainerQueryEnv& env) {
     return v;
 }
 
-// A length in px, or false when its unit has no meaning here (viewport and
-// container-relative units, percentages).
-bool lengthPx(const ContainerCondition::Value& v, const ContainerQueryEnv& env, double& out) {
-    const std::string& u = v.unit;
-    double k;
-    if (u.empty() || u == "px") k = 1;
-    else if (u == "em") k = containerFontSize(env);
-    else if (u == "ex" || u == "ch") k = containerFontSize(env) * 0.5;
-    else if (u == "rem") k = 16;
-    else if (u == "in") k = 96;
-    else if (u == "cm") k = 96.0 / 2.54;
-    else if (u == "mm") k = 96.0 / 25.4;
-    else if (u == "q") k = 96.0 / 101.6;
-    else if (u == "pt") k = 96.0 / 72.0;
-    else if (u == "pc") k = 16;
-    else return false;
-    out = v.num * k;
-    return true;
+// `text`, one length or calculation, in px of the container's font; the root's
+// font and the viewport are the ones css/length.h was told.
+double inPx(const std::string& text, const ContainerQueryEnv& env) {
+    setLengthFontMetrics(0, 0);   // (of whatever element was laid out last)
+    const float em = static_cast<float>(containerFontSize(env));
+    return isLengthMathFunction(text) ? evalLengthCalc(text, 0, em) : resolveSingleLength(text, 0, em);
+}
+
+double lengthPx(const ContainerCondition::Value& v, const ContainerQueryEnv& env) {
+    return v.text.empty() ? v.num : inPx(v.text, env);
 }
 
 Tri evalSize(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
     using Feature = ContainerCondition::Feature;
     if (!n.featureValid) return Tri::Unknown;
     const double w = env.inlineSize, h = env.blockSize;
+    // Where the container's lines run down the page, its inline size is its height.
+    std::string mode;
+    const bool vertical = env.styleValue && env.styleValue("writing-mode", mode) &&
+                          (mode.starts_with("vertical") || mode.starts_with("sideways"));
     double val = 0;
     switch (n.feature) {
         case Feature::Width:
-        case Feature::InlineSize:
-            if (!env.hasInlineAxis) return Tri::Unknown;
-            val = w;
-            break;
         case Feature::Height:
-        case Feature::BlockSize:
-            if (!env.hasBlockAxis) return Tri::Unknown;
-            val = h;
+        case Feature::InlineSize:
+        case Feature::BlockSize: {
+            const bool logical = n.feature == Feature::InlineSize || n.feature == Feature::BlockSize;
+            const bool isInline = logical ? n.feature == Feature::InlineSize : (n.feature == Feature::Width) != vertical;
+            if (!(isInline ? env.hasInlineAxis : env.hasBlockAxis)) return Tri::Unknown;
+            val = isInline != vertical ? w : h;
             break;
+        }
         case Feature::AspectRatio:
         case Feature::Orientation:
             if (!env.hasInlineAxis || !env.hasBlockAxis) return Tri::Unknown;
@@ -489,8 +535,7 @@ Tri evalSize(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
             const double lhs = w * t.value.den, rhs = h * t.value.num;
             ok = t.valueFirst ? compare(rhs, t.cmp, lhs) : compare(lhs, t.cmp, rhs);
         } else {
-            double px;
-            if (!lengthPx(t.value, env, px)) return Tri::Unknown;
+            const double px = lengthPx(t.value, env);
             ok = t.valueFirst ? compare(px, t.cmp, val) : compare(val, t.cmp, px);
         }
         if (!ok) return Tri::False;
@@ -501,10 +546,42 @@ Tri evalSize(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
 Tri evalStyle(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
     std::string cv;
     if (!env.styleValue || !env.styleValue(n.property, cv)) return Tri::Unknown;
-    const std::string norm = normalizeStyleValue(cv);
-    // An unset custom property holds the guaranteed-invalid value (empty).
-    if (!n.hasValue) return norm.empty() ? Tri::False : Tri::True;
-    return norm == n.value ? Tri::True : Tri::False;
+    // An unset custom property holds the guaranteed-invalid value (empty); one
+    // declared with nothing in it holds a space.
+    if (!n.hasValue) return cv.empty() ? Tri::False : Tri::True;
+    if (lower(n.value) == "initial") return cv.empty() ? Tri::True : Tri::False;
+    return !cv.empty() && normalizeStyleValue(cv) == n.value ? Tri::True : Tri::False;
+}
+
+// A number, percentage, length, angle, time, ... of a style range, and which.
+bool measureOf(std::string text, const ContainerQueryEnv& env, CalcType& type, double& out) {
+    if (text.starts_with("--")) {
+        std::string held;
+        if (!env.styleValue || !env.styleValue(text, held)) return false;
+        text = std::move(held);
+    }
+    text = "calc(" + text + ")";
+    std::vector<CalcType> types;
+    if (simplifyCalculations(text, &types) != CalcState::Good || types.size() != 1) return false;
+    type = types[0];
+    if (type == CalcType::LengthPercent || type == CalcType::AnglePercent || type == CalcType::TimePercent) return false;
+    setLengthFontMetrics(0, 0);
+    out = evalLengthCalc(text, 100, static_cast<float>(containerFontSize(env)));
+    return true;
+}
+
+Tri evalStyleRange(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
+    CalcType type = CalcType::Number;
+    double value = 0;
+    if (!measureOf(n.operands[0], env, type, value)) return Tri::False;
+    for (size_t i = 0; i < n.cmps.size(); i++) {
+        CalcType nextType = CalcType::Number;
+        double next = 0;
+        if (!measureOf(n.operands[i + 1], env, nextType, next) || nextType != type) return Tri::False;
+        if (!compare(value, n.cmps[i], next)) return Tri::False;
+        value = next;
+    }
+    return Tri::True;
 }
 
 // The container says every word its state answers to ("top block-start y block").
@@ -542,6 +619,7 @@ Tri evalNode(const std::vector<ContainerCondition::Node>& nodes, int i,
         }
         case Kind::Size: return evalSize(n, env);
         case Kind::Style: return evalStyle(n, env);
+        case Kind::StyleRange: return evalStyleRange(n, env);
         case Kind::ScrollState: return evalScrollState(n, env);
         case Kind::Unknown: return Tri::Unknown;
     }

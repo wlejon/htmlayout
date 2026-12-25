@@ -63,6 +63,7 @@ PropTable propTable(FlowMode m) {
     swap(Prop::MinWidth, Prop::MinHeight);
     swap(Prop::MaxWidth, Prop::MaxHeight);
     swap(Prop::OverflowX, Prop::OverflowY);
+    swap(Prop::ContainIntrinsicWidth, Prop::ContainIntrinsicHeight);
     return t;
 }
 

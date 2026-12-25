@@ -146,6 +146,9 @@ constexpr StyleMutation kStyleMutations[] = {
     {"order=3", "order", "3"},
     {"font-size=22px", "font-size", "22px"},
     {"writing-mode=vertical-rl", "writing-mode", "vertical-rl"},
+    {"contain=size", "contain", "size"},
+    {"content-visibility=hidden", "content-visibility", "hidden"},
+    {"content-visibility=visible", "content-visibility", "visible"},
 };
 
 struct XorShift64 {
@@ -217,6 +220,7 @@ int main() {
         {"multicol", buildMulticolTree},
         {"table", buildTableTree},
         {"table_spans", buildTableSpansTree},
+        {"contained", buildContainedTree},
         {"mixed_abs", buildMixedAbsTree},
         {"anchored", buildAnchoredTree},
     };

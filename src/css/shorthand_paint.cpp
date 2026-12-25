@@ -1,5 +1,6 @@
 // The shorthands of painting: `background`, `mask` and its prefixed names,
-// `corner-shape`; and `overscroll-behavior` and `interest-delay`.
+// `corner-shape`; and `overscroll-behavior`, `interest-delay` and
+// `contain-intrinsic-size`.
 
 #include "css/math_functions.h"
 #include "css/shorthand_internal.h"
@@ -183,7 +184,8 @@ std::vector<ExpandedDecl> expandBackgroundShorthand(const std::string& value) {
 
 bool isPaintShorthand(std::string_view p) {
     return p == "background" || p == "mask" || p == "corner-shape" || p == "overscroll-behavior" ||
-           p == "interest-delay" || p.starts_with("-webkit-mask");
+           p == "interest-delay" || p == "contain-intrinsic-size" || p == "contain-intrinsic-inline-size" ||
+           p == "contain-intrinsic-block-size" || p.starts_with("-webkit-mask");
 }
 
 std::vector<ExpandedDecl> expandPaintShorthand(const std::string& property, const std::string& value) {
@@ -192,6 +194,8 @@ std::vector<ExpandedDecl> expandPaintShorthand(const std::string& property, cons
     if (property == "-webkit-mask-composite") return {{"mask-composite", compositeOf(value)}};
     // The other prefixed longhands: the plain name, the value as written.
     if (property.starts_with("-webkit-mask-")) return {{property.substr(8), value}};
+    if (property == "contain-intrinsic-inline-size") return {{"contain-intrinsic-width", value}};
+    if (property == "contain-intrinsic-block-size") return {{"contain-intrinsic-height", value}};
 
     std::vector<std::string> words;
     for (const std::string_view w : topLevelParts(value, ' '))
@@ -204,6 +208,17 @@ std::vector<ExpandedDecl> expandPaintShorthand(const std::string& property, cons
     if (property == "interest-delay") {
         if (words.size() > 2) return {};
         return {{"interest-delay-start", words[0]}, {"interest-delay-end", words.back()}};
+    }
+    if (property == "contain-intrinsic-size") {
+        // [ auto? [ none | <length> ] ]{1,2}: the width, then the height.
+        std::vector<std::string> sizes;
+        for (size_t i = 0; i < words.size(); ++i) {
+            if (words[i] != "auto") sizes.push_back(words[i]);
+            else if (++i < words.size() && words[i] != "auto") sizes.push_back("auto " + words[i]);
+            else return {};
+        }
+        if (sizes.size() > 2) return {};
+        return {{"contain-intrinsic-width", sizes[0]}, {"contain-intrinsic-height", sizes.back()}};
     }
     // corner-shape: the corners as border-radius counts them.
     if (words.size() > 4) return {};

@@ -1254,6 +1254,25 @@ static void testStaticPositionAfterText() {
     check(approx(abs.box.contentRect.x, 0.0f), "static pos (text): x = 0");
     check(abs.box.contentRect.y > 0.0f,
           "static pos (text): y below the text line");
+
+    // One the cascade made a block of an inline: where the text ends.
+    abs.style["-hl-was-inline"] = "1";
+    markDirty(&abs);
+    layoutTree(&root, 800.0f, metrics);
+    const auto& runs = text.box.textRuns;
+    check(!runs.empty() && approx(abs.box.contentRect.x, runs.back().x + runs.back().width) && runs.back().width > 0.0f,
+          "static pos (text): an inline-level box after the text");
+    check(approx(abs.box.contentRect.y, 0.0f), "static pos (text): and on its line");
+
+    // Beside a block, the text is an anonymous block's.
+    MockLayoutNode below;
+    initBlock(below);
+    below.setHeight("20px");
+    root.addChild(&below);
+    markDirty(&root);
+    layoutTree(&root, 800.0f, metrics);
+    check(!runs.empty() && approx(abs.box.contentRect.x, runs.back().x + runs.back().width) && approx(abs.box.contentRect.y, 0.0f),
+          "static pos (text): the same in an anonymous block");
 }
 
 static void testStaticPositionFixedDropdown() {

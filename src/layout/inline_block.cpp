@@ -415,9 +415,11 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                 if (childPos == "absolute" || childPos == "fixed") {
                     // Out of flow: record the static position it would have
                     // had (LayoutNode::staticPosX). A block-level box breaks
-                    // the line, so it starts below whatever is on this one.
-                    child->staticPosX = 0.0f;
-                    child->staticPosY = cursorY + (cursorX > 0 ? lineMaxH : 0.0f);
+                    // the line, so it starts below whatever is on this one; an
+                    // inline-level one starts after it.
+                    const bool inLine = !isRtl && styleVal(child, Prop::WasInline) == "1";
+                    child->staticPosX = inLine ? cursorX : 0.0f;
+                    child->staticPosY = cursorY + (cursorX > 0 && !inLine ? lineMaxH : 0.0f);
                     child->staticPosPass = currentLayoutPass();
                     continue;
                 }

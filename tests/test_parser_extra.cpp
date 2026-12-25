@@ -394,10 +394,10 @@ static void testContainerConditionLogic() {
     check(containerApplies("(block-size < 3in)", box), "absolute units: 3in = 288px");
 
     // Unknown is neither true nor false: `not` of it is still unknown.
-    check(!containerApplies("(width > 50vw)", box), "viewport unit: unknown");
-    check(!containerApplies("not (width > 50vw)", box), "not unknown is unknown");
-    check(containerApplies("(width > 50vw) or (width > 1px)", box), "unknown or true = true");
-    check(!containerApplies("(width > 50vw) and (width > 1px)", box), "unknown and true = unknown");
+    check(!containerApplies("(width > 50foo)", box), "a unit nobody knows: unknown");
+    check(!containerApplies("not (width > 50foo)", box), "not unknown is unknown");
+    check(containerApplies("(width > 50foo) or (width > 1px)", box), "unknown or true = true");
+    check(!containerApplies("(width > 50foo) and (width > 1px)", box), "unknown and true = unknown");
     check(!containerApplies("(foo: bar)", box), "unknown feature: general-enclosed");
     check(!containerApplies("not (foo: bar)", box), "not general-enclosed is unknown");
     check(containerApplies("(foo: bar) or (width > 1px)", box), "general-enclosed or true");

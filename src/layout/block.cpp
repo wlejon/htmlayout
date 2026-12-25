@@ -327,10 +327,6 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Helper: flush accumulated inline children as an anonymous line box
     std::vector<LayoutNode*> pendingInline;
-    // Out-of-flow children seen while an inline run was open. Their static
-    // position is only known once the run has been placed, so it is assigned
-    // at the end of the flush. See LayoutNode::staticPosX.
-    std::vector<LayoutNode*> pendingStatic;
     auto flushInlineRun = [&]() {
         if (!pendingInline.empty()) {
             // The run is an anonymous block box's inline formatting context
@@ -364,17 +360,6 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             layoutInlineRun(node, childAvailable, fontSize, metrics, cursorY, env);
             pendingInline.clear();
         }
-        // Out-of-flow boxes that appeared inside this run take their static
-        // position from where the flow stands now — below the lines that
-        // preceded them. A block-level hypothetical box would have broken the
-        // line anyway; an inline-level one keeps the line's left edge rather
-        // than its inline cursor, which is the one simplification here.
-        for (LayoutNode* oof : pendingStatic) {
-            oof->staticPosX = 0.0f;
-            oof->staticPosY = cursorY;
-            oof->staticPosPass = currentLayoutPass();
-        }
-        pendingStatic.clear();
     };
 
     LayoutNode* fieldsetLegend = layoutFieldsetLegend(node, childAvailable, metrics, cursorY);
@@ -422,8 +407,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 child->staticPosY = cursorY;
                 child->staticPosPass = currentLayoutPass();
             } else {
-                // Mid-run: the lines above it have not been placed yet.
-                pendingStatic.push_back(child);
+                // Mid-run: the lines it is among, once they are placed, give it
+                // its static position (block_inline.cpp).
+                pendingInline.push_back(child);
             }
             continue;
         }

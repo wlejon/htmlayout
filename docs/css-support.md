@@ -78,7 +78,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 ### Sizing, Positioning & Interaction
 
-- **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` and their `s`, `l` and `d` forms (`dvh`: the one viewport there is), `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `Q`, `in`, `pc`.
+- **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` and their `s`, `l` and `d` forms (`dvh`: the one viewport there is), `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `Q`, `in`, `pc`, in any letter case. `lh`, `rlh`, `cap`, `rcap`, `ic`, `ric`, `rex`, `rch` and the container's `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` take the element, its container and its font to know: a consumer puts them in px when it computes a style (`rewriteUnits()` in css/units.h); where one does not, they go by a font's usual proportions and the viewport.
 - **`calc()`**: basic math (`+`, `-`, `*`, `/`) with nested parentheses.
 - **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`, and `calc-size()` over any of them or `auto`.
 - **Replaced elements**: an element with a natural size and ratio keeps the ratio under `min-`/`max-width` and `-height` (CSS 2.1 §10.4) in block, inline, flex, grid and absolute layout alike.

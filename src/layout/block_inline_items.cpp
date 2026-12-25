@@ -58,7 +58,9 @@ float insideMarkerInlineSize(LayoutNode* node, float fontSize, TextMetrics& metr
     if (styleVal(node, Prop::Display) != "list-item") return 0.0f;
     if (styleVal(node, Prop::ListStylePosition) != "inside") return 0.0f;
     std::string type = styleVal(node, Prop::ListStyleType);
-    if (type.empty()) type = "disc";
+    // (A picture is drawn in the place of a bullet.)
+    const std::string& image = styleVal(node, Prop::ListStyleImage);
+    if (type.empty() || (!image.empty() && image != "none")) type = "disc";
     if (type == "none") return 0.0f;
     const std::string& fam = styleVal(node, Prop::FontFamily);
     const std::string& wt = styleVal(node, Prop::FontWeight);

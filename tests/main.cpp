@@ -37,7 +37,9 @@
 #include "test_position.h"
 #include "test_table_sizing.h"
 #include "test_tables.h"
+#include "test_media_query.h"
 #include "test_writing_modes.h"
+#include "test_containment.h"
 #include <cstdio>
 #include <cstring>
 
@@ -93,7 +95,9 @@ constexpr Suite kSuites[] = {
     {"position", testPosition, true},
     {"table_sizing", testTableSizing, true},
     {"tables", testTables, true},
+    {"media_query", testMediaQueries, true},
     {"writing_modes", testWritingModes, true},
+    {"containment", testContainment, true},
 };
 
 } // namespace

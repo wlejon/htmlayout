@@ -173,6 +173,14 @@ struct MediaContext {
     std::string contrast = "no-preference"; // "more", "less", "custom" — (prefers-contrast)
     bool forcedColors = false;         // the viewer's palette replaces the page's — (forced-colors)
     bool reducedTransparency = false;  // (prefers-reduced-transparency)
+    float deviceWidth = 0;             // the screen's, in CSS px; 0: the viewport's — (device-width)
+    float deviceHeight = 0;
+    std::string pointer = "fine";      // the main one: "none", "coarse", "fine" — (pointer)
+    bool hover = true;                 // it can rest over a thing — (hover)
+    bool touch = false;                // there is a touch screen too — (any-pointer: coarse)
+    std::string displayMode = "browser";
+    std::string colorGamut = "srgb";   // "srgb", "p3", "rec2020"
+    bool highDynamicRange = false;     // (dynamic-range: high)
 };
 
 // Evaluate whether a @media condition string matches the given context

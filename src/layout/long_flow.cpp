@@ -1,4 +1,5 @@
 #include "layout/long_flow.h"
+#include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/flow_memo.h"
 #include "layout/formatting_context.h"
@@ -414,7 +415,7 @@ void setLongFlowThreshold(size_t children) { g_threshold = children; }
 
 bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& metrics, float& cursorY) {
     const std::span<LayoutNode* const> kids = node->children();
-    if (!containerQualifies(node, kids.size())) {
+    if (skipsContents(node) || !containerQualifies(node, kids.size())) {
         dropFlowMemo(node);
         return false;
     }

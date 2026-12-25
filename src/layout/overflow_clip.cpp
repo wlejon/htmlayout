@@ -1,6 +1,7 @@
 // applyOverflowClipping(): cut every box to the padding box of a parent that
 // clips it, for a consumer that paints without clips of its own.
 #include "layout/box.h"
+#include "layout/containment.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 
@@ -67,13 +68,7 @@ void applyOverflowClippingRecursive(LayoutNode* node, bool parentClips, const La
     const std::string& overflow = styleVal(node, Prop::Overflow);
     bool thisClips = (overflow == "hidden" || overflow == "scroll" || overflow == "auto" || overflow == "clip");
     // CSS Containment L2: contain: paint clips children to padding box
-    if (!thisClips) {
-        const std::string& contain = styleVal(node, Prop::Contain);
-        if (!contain.empty() && contain != "none") {
-            thisClips = (contain == "strict" || contain == "content" ||
-                         contain.find("paint") != std::string::npos);
-        }
-    }
+    if (!thisClips) thisClips = containmentOf(node).paint;
 
     for (auto* child : node->children()) {
         applyOverflowClippingRecursive(child, thisClips, thisClips ? &node->box : nullptr);

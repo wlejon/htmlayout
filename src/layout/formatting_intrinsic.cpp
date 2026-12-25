@@ -1,4 +1,5 @@
 #include "layout/formatting_context.h"
+#include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/line_edges.h"
 #include "layout/text.h"
@@ -233,8 +234,11 @@ float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (crossesFlow(node)) return crossContentWidth(node, metrics);
     if (node->cachedMinContentW >= 0.0f) return node->cachedMinContentW;
-    float w = computeMinContentWidthImpl(node, metrics);
-    if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/false, metrics);
+    float w = containedWidth(node);
+    if (w < 0.0f) {
+        w = computeMinContentWidthImpl(node, metrics);
+        if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/false, metrics);
+    }
     if (const float r = widthThroughRatio(node); r >= 0.0f)
         w = hasAutomaticMinimum(node, Prop::MinWidth) ? std::max(w, r) : r;
     node->cachedMinContentW = w;
@@ -245,9 +249,12 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (crossesFlow(node)) return crossContentWidth(node, metrics);
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
-    float w = computeMaxContentWidthImpl(node, metrics);
-    if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
-    if (w > 0.0f) w += spacesInMaxContent(node, metrics);
+    float w = containedWidth(node);
+    if (w < 0.0f) {
+        w = computeMaxContentWidthImpl(node, metrics);
+        if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
+        if (w > 0.0f) w += spacesInMaxContent(node, metrics);
+    }
     if (widthThroughRatio(node) >= 0.0f) w = computeMinContentWidth(node, metrics);
     node->cachedMaxContentW = w;
     return w;

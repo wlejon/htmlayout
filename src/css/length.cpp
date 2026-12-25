@@ -2,6 +2,7 @@
 #include "../from_chars_compat.h"
 #include "css/math_functions.h"
 #include "css/math_parser.h"
+#include "css/units.h"
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -43,6 +44,27 @@ void setLengthRootFontSize(float px) {
 void setLengthFontMetrics(float chPx, float exPx) {
     g_chPx = chPx;
     g_exPx = exPx;
+}
+
+// The units of the element's line, font and query container, for a value they
+// were not taken out of when its style was computed (css/units.h): by the
+// usual proportions of a font, and with the viewport for the container.
+static float elementUnitInPx(float num, std::string_view unit, float vw, float vh, float fontSize) {
+    if (unit.size() > 2 && (unit[0] == 'c' || unit[0] == 'C') && (unit[1] == 'q' || unit[1] == 'Q')) {
+        const char axis = static_cast<char>(unit[2] | 0x20);
+        if (unit.size() == 3) return num * (axis == 'w' || axis == 'i' ? vw : vh) / 100.0f;
+        return num * ((unit[3] | 0x20) == 'i' ? std::min(vw, vh) : std::max(vw, vh)) / 100.0f;
+    }
+    if (unit.size() > 2 && (unit[0] == 'r' || unit[0] == 'R')) {
+        unit.remove_prefix(1);
+        fontSize = g_rootFontSize;
+    }
+    switch (unit[0] | 0x20) {
+        case 'l': return num * fontSize * 1.2f;
+        case 'i': return num * fontSize;
+        case 'c': return num * fontSize * ((unit[1] | 0x20) == 'a' ? 0.7f : 0.5f);
+        default: return num * fontSize * 0.5f;
+    }
 }
 
 // `num` of `unit`, in px; a unit it does not know leaves the number as it is.
@@ -90,6 +112,15 @@ static float lengthInPx(float num, std::string_view unit, float referenceSize, f
         break;
     }
 
+    // Rare from here on: a unit written in capitals, or one of the element's.
+    const bool capitals = std::any_of(unit.begin(), unit.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    if (capitals && unit.size() <= 6) {
+        char small[6];
+        std::transform(unit.begin(), unit.end(), small,
+                       [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+        return lengthInPx(num, std::string_view(small, unit.size()), referenceSize, fontSize);
+    }
+    if (isElementUnit(unit)) return elementUnitInPx(num, unit, vwRef(), vhRef(), fontSize);
     return num;
 }
 

@@ -58,7 +58,7 @@ static void testBorderRadius() {
     // With slash
     r = expandShorthand("border-radius", "10px / 5px");
     check(r.size() == 4, "border-radius with slash 4 corners");
-    check(r[0].value.find('/') != std::string::npos, "slash preserved");
+    check(r[0].value == "10px 5px", "the two radii of a corner");
 }
 
 static void testOutline() {

@@ -1,6 +1,7 @@
 #include "css/custom_rules.h"
 #include "css/color.h"
 #include "css/math_functions.h"
+#include "css/units.h"
 #include "css/value_functions.h"
 #include "from_chars_compat.h"
 
@@ -25,11 +26,6 @@ constexpr std::string_view kTypes[] = {
 
 bool oneOf(std::string_view s, std::initializer_list<std::string_view> list) {
     return std::find(list.begin(), list.end(), s) != list.end();
-}
-
-bool isLengthUnit(std::string_view u) {
-    if (u.size() >= 3 && (u[0] == 's' || u[0] == 'l' || u[0] == 'd') && u[1] == 'v') u.remove_prefix(1);
-    return oneOf(u, {"px", "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "cm", "mm", "q", "in", "pc", "pt"});
 }
 
 bool isName(std::string_view s) {
@@ -66,8 +62,8 @@ bool isNumeric(std::string_view v, std::string_view type) {
     if (type == "number") return unit.empty();
     if (type == "integer") return unit.empty() && n == std::floor(n);
     if (type == "percentage") return unit == "%";
-    if (type == "length") return unit.empty() ? n == 0 : isLengthUnit(unit);
-    if (type == "length-percentage") return unit.empty() ? n == 0 : unit == "%" || isLengthUnit(unit);
+    if (type == "length") return unit.empty() ? n == 0 : isLengthUnitName(unit);
+    if (type == "length-percentage") return unit.empty() ? n == 0 : unit == "%" || isLengthUnitName(unit);
     if (type == "angle") return oneOf(unit, {"deg", "rad", "grad", "turn"});
     if (type == "time") return oneOf(unit, {"s", "ms"});
     return type == "resolution" && oneOf(unit, {"dppx", "dpi", "dpcm", "x"});

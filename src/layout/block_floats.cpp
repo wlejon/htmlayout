@@ -1,5 +1,6 @@
 #include "layout/block.h"
 #include "layout/block_internal.h"
+#include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "../from_chars_compat.h"
@@ -59,17 +60,7 @@ bool nodeEstablishesBFC(LayoutNode* node) {
     if ((!mcCount.empty() && mcCount != "auto") ||
         (!mcWidth.empty() && mcWidth != "auto"))
         return true;
-    // Layout containment makes the box an independent formatting context
-    // (css-contain §2). container-type: size / inline-size implies it.
-    const std::string& ctype = styleVal(node, Prop::ContainerType);
-    if (ctype.find("size") != std::string::npos)
-        return true;
-    const std::string& contain = styleVal(node, Prop::Contain);
-    if (contain.find("layout") != std::string::npos ||
-        contain.find("paint") != std::string::npos ||
-        contain == "strict" || contain == "content")
-        return true;
-    return false;
+    return containmentOf(node).independent;
 }
 
 // Get available width at a given Y position accounting for floats.

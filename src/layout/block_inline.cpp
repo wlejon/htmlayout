@@ -535,18 +535,6 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             continue;
         }
 
-        // Any out-of-flow child that sat before this line's last item starts
-        // here as far as the flow is concerned: a block-level hypothetical box
-        // would have broken the line, and an inline-level one keeps the line's
-        // left edge.
-        for (auto& ps : pendingStatic) {
-            if (ps.node && ps.itemIndex < line.end) {
-                ps.node->staticPosX = 0.0f;
-                ps.node->staticPosY = cursorY;
-                ps.node->staticPosPass = currentLayoutPass();
-                ps.itemIndex = static_cast<size_t>(-1);   // placed
-            }
-        }
         const std::string& align =
             lineIdx + 1 == lines.size() || line.endsWithBreak ? lastAlign : innerAlign;
         // Preserved white space ending the line hangs: it takes no part in
@@ -755,6 +743,30 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             if (gap != 0 && plan.items[i - line.start].after) cursorX += gap;
         }
         placeRubyText(items, line.start, line.end);
+
+        // The out-of-flow children among this line's items. An inline-level
+        // one starts where the next item does, or at the end of the last line;
+        // a block-level one would have broken the line, and starts below what
+        // is before it.
+        const bool endsHere = lineIdx + 1 == lines.size() && !line.endsWithBreak;
+        for (auto& ps : pendingStatic) {
+            if (ps.itemIndex == static_cast<size_t>(-1)) continue;
+            const bool inLine = !rtlBase && styleVal(ps.node, Prop::WasInline) == "1";
+            if (ps.itemIndex >= line.end && !(inLine && endsHere)) continue;
+            size_t at = std::max(ps.itemIndex, line.start);
+            float x = 0.0f, y = cursorY;
+            if (inLine) {
+                while (at < line.end && items[at].isFloat) ++at;
+                x = at < line.end ? items[at].placedX : cursorX;
+            } else {
+                while (at > line.start && (!isContent(at - 1) || items[at - 1].dropped)) --at;
+                if (at > line.start) y += line.maxHeight;
+            }
+            ps.node->staticPosX = x;
+            ps.node->staticPosY = y;
+            ps.node->staticPosPass = currentLayoutPass();
+            ps.itemIndex = static_cast<size_t>(-1);   // placed
+        }
         node->box.lineBoxes.push_back(
             {cursorY, line.maxHeight, line.left + indent, line.avail - indent});
         cursorY += line.maxHeight;

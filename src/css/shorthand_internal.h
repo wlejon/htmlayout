@@ -33,6 +33,10 @@ bool isFlexLonghand(std::string_view property);
 bool flexLonghandTakes(std::string_view property, std::string_view value);
 // A flex factor (not negative), or an integer.
 bool isFlexNumber(std::string_view value, bool integer);
+// border, border-top and its like, outline, column-rule and border-radius, and
+// whether one takes a value, in lower case (shorthand_border.cpp).
+bool isLineShorthand(std::string_view property);
+bool lineShorthandTakes(std::string_view property, std::string_view value, bool (*isColor)(std::string_view));
 // cover, contain, entry, exit,entry-crossing, exit-crossing, scroll
 bool isTimelineRangeName(std::string_view name);
 

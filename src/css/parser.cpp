@@ -1,4 +1,5 @@
 #include "css/parser.h"
+#include "css/declaration_text.h"
 #include "css/math_functions.h"
 #include "css/nesting.h"
 #include "css/selector_text.h"
@@ -609,31 +610,12 @@ private:
 
         skipWhitespace();
 
-        // Parse optional layer and/or media qualifiers before ';'
-        // Possible forms: layer, layer(name), supports(...), media condition
+        // `layer` or `layer(name)`, then supports(...), then the media condition.
         if (!atEnd() && peek().type != TokenType::Semicolon) {
             if (peek().type == TokenType::Ident && peek().value == "layer") {
                 advance(); // skip "layer"
                 rule.layered = true;
-                skipWhitespace();
-                if (!atEnd() && peek().type == TokenType::Function && peek().value == "layer") {
-                    // Shouldn't happen after ident, but handle gracefully
-                    advance();
-                } else if (!atEnd() && peek().type == TokenType::LeftParen) {
-                    // layer(name) — but tokenizer would emit Function token for "layer("
-                    // This branch handles if layer and ( are separate tokens
-                    advance(); // skip (
-                    skipWhitespace();
-                    std::string layerName;
-                    while (!atEnd() && peek().type != TokenType::RightParen) {
-                        layerName += peek().value;
-                        advance();
-                    }
-                    if (!atEnd()) advance(); // skip )
-                    rule.layer = trim(layerName);
-                } else {
-                    rule.layer = newAnonymousLayerName();  // anonymous layer import
-                }
+                rule.layer = newAnonymousLayerName();  // anonymous layer import
                 skipWhitespace();
             } else if (peek().type == TokenType::Function && peek().value == "layer") {
                 advance(); // skip layer(
@@ -650,6 +632,20 @@ private:
             }
         }
 
+        bool supported = true;
+        if (!atEnd() && peek().type == TokenType::Function && peek().value == "supports") {
+            advance();
+            std::string condition;
+            for (int depth = 1; !atEnd() && peek().type != TokenType::Semicolon;) {
+                const TokenType t = peek().type;
+                if (t == TokenType::LeftParen || t == TokenType::Function) ++depth;
+                else if (t == TokenType::RightParen && --depth == 0) { advance(); break; }
+                condition += tokenToString(advance());
+            }
+            supported = supportsCondition(condition);
+            skipWhitespace();
+        }
+
         // Remaining tokens before ';' are the media condition
         if (!atEnd() && peek().type != TokenType::Semicolon) {
             std::string media;
@@ -658,6 +654,7 @@ private:
             }
             rule.mediaCondition = trim(media);
         }
+        if (!supported) rule.mediaCondition = "not all";
 
         // Consume the semicolon
         if (!atEnd() && peek().type == TokenType::Semicolon) advance();
@@ -745,10 +742,11 @@ private:
             while (!atEnd() && peek().type != TokenType::LeftBrace) {
                 skipWhitespace();
                 if (peek().type == TokenType::Ident) {
-                    if (peek().value == "from") offsets.push_back({0.0f, {}});
-                    else if (peek().value == "to") offsets.push_back({1.0f, {}});
-                    else range = peek().value;
-                    advance();
+                    std::string at = advance().value;
+                    for (auto& ch : at) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    if (at == "from") offsets.push_back({0.0f, {}});
+                    else if (at == "to") offsets.push_back({1.0f, {}});
+                    else range = std::move(at);
                 } else if (peek().type == TokenType::Percentage || peek().type == TokenType::Number) {
                     // ("0" is taken without its %)
                     offsets.push_back({static_cast<float>(peek().numeric / 100.0), std::exchange(range, {})});
@@ -851,12 +849,7 @@ private:
         // Check for !important
         decl.important = checkAndStripImportant(value);
         decl.value = value;
-        // A custom property keeps its text; the rest is folded once, here.
-        if (!decl.property.starts_with("--")) foldMath(decl.value);
-        decl.problem = checkDeclaration(decl.property, decl.value);
-        if (decl.problem == DeclarationProblem::None && isTextProperty(decl.property) && !hasValueFunctions(decl.value))
-            if (auto canonical = textValue(decl.property, decl.value)) decl.value = std::move(*canonical);
-
+        settleDeclaration(decl);
         return decl;
     }
 

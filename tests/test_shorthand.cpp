@@ -6,8 +6,10 @@
 #include "css/font_features.h"
 
 #include <cctype>
+#include <initializer_list>
 #include <map>
 #include <string>
+#include <utility>
 
 using namespace htmlayout::css;
 
@@ -292,6 +294,54 @@ static void testListStyle() {
     check(r[1].property == "list-style-position" && r[1].value == "inside", "list-style: position=inside");
 }
 
+// `property: value` sets what `want` lists ("name: value; name: value"), among others.
+static void sets(const char* property, const char* value, std::initializer_list<std::pair<const char*, const char*>> want) {
+    std::map<std::string, std::string> m;
+    for (auto& d : expandShorthand(property, value)) m[d.property] = d.value;
+    for (const auto& [name, v] : want)
+        check(m[name] == v, (std::string(property) + ": " + value + " -> " + name + ": " + v + " (" + m[name] + ")").c_str());
+}
+
+static void testWholeGrammar() {
+    printf("--- Shorthand: every form of the values ---\n");
+    sets("border-radius", "10px / 5px", {{"border-top-left-radius", "10px 5px"}, {"border-bottom-left-radius", "10px 5px"}});
+    sets("border-radius", "1px 2px 3px 4px / 5px 6px",
+         {{"border-top-left-radius", "1px 5px"}, {"border-top-right-radius", "2px 6px"},
+          {"border-bottom-right-radius", "3px 5px"}, {"border-bottom-left-radius", "4px 6px"}});
+    sets("border-radius", "50%/50%", {{"border-top-left-radius", "50%"}});
+    sets("border-radius", "calc(10px / 2) 3px", {{"border-top-left-radius", "calc(10px / 2)"}, {"border-top-right-radius", "3px"}});
+
+    sets("border", "max(1px, 0.1em) solid red",
+         {{"border-top-width", "max(1px, 0.1em)"}, {"border-top-style", "solid"}, {"border-top-color", "red"}});
+    sets("border", "0.1cm DASHED", {{"border-left-width", "0.1cm"}, {"border-left-style", "dashed"}});
+    sets("border", "1ch solid", {{"border-left-width", "1ch"}, {"border-left-color", "currentcolor"}});
+    sets("border", "inherit", {{"border-top-width", "inherit"}, {"border-top-style", "inherit"}, {"border-top-color", "inherit"}});
+    sets("border-left", "UNSET", {{"border-left-width", "unset"}, {"border-left-style", "unset"}});
+    sets("outline", "inherit", {{"outline-width", "inherit"}, {"outline-style", "inherit"}});
+    sets("outline", "2px auto blue", {{"outline-width", "2px"}, {"outline-style", "auto"}, {"outline-color", "blue"}});
+
+    sets("list-style", "none", {{"list-style-type", "none"}, {"list-style-image", "none"}, {"list-style-position", "outside"}});
+    sets("list-style", "none inside", {{"list-style-type", "none"}, {"list-style-position", "inside"}});
+    sets("list-style", "url(a.png)", {{"list-style-type", "disc"}, {"list-style-image", "url(a.png)"}});
+    sets("list-style", "square url(a.png) INSIDE",
+         {{"list-style-type", "square"}, {"list-style-image", "url(a.png)"}, {"list-style-position", "inside"}});
+    sets("list-style", "none url(a.png)", {{"list-style-type", "none"}, {"list-style-image", "url(a.png)"}});
+    sets("list-style", "\"-\"", {{"list-style-type", "\"-\""}});
+    sets("list-style", "inherit", {{"list-style-type", "inherit"}, {"list-style-position", "inherit"}});
+
+    sets("place-content", "safe center", {{"align-content", "safe center"}, {"justify-content", "safe center"}});
+    sets("place-content", "last baseline", {{"align-content", "last baseline"}, {"justify-content", "start"}});
+    sets("place-items", "first baseline center", {{"align-items", "first baseline"}, {"justify-items", "center"}});
+    sets("place-items", "start legacy left", {{"align-items", "start"}, {"justify-items", "legacy left"}});
+    sets("place-self", "center unsafe end", {{"align-self", "center"}, {"justify-self", "unsafe end"}});
+
+    sets("font", "calc(1rem / 2)/2 serif", {{"font-size", "calc(1rem / 2)"}, {"line-height", "2"}, {"font-family", "serif"}});
+    sets("font", "950 12px serif", {{"font-weight", "950"}, {"font-size", "12px"}});
+    sets("font", "oblique 0.2rad 12px serif", {{"font-style", "oblique 0.2rad"}, {"font-size", "12px"}});
+    sets("font", "menu", {{"font-size", "13.3333px"}, {"font-family", "system-ui"}, {"font-weight", "normal"}});
+    sets("columns", "inherit", {{"column-width", "inherit"}, {"column-count", "inherit"}});
+}
+
 static void testNotRecognized() {
     printf("--- Shorthand: non-shorthand passthrough ---\n");
     auto r = expandShorthand("color", "red");
@@ -379,6 +429,7 @@ void testShorthand() {
     testFont();
     testFontFeatures();
     testListStyle();
+    testWholeGrammar();
     testNotRecognized();
     testInCascade();
     testOverrideLonghand();

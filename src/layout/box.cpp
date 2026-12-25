@@ -5,6 +5,7 @@
 #include "css/zoom.h"
 #include "layout/anchor.h"
 #include "layout/box_rules.h"
+#include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/hit_3d.h"
@@ -198,10 +199,19 @@ bool pointInBox(const LayoutBox& box, float x, float y) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
-// Get z-index as integer (auto treated as 0 for ordering purposes)
+bool isPositionedNode(const LayoutNode* node);
+
+// Get z-index as integer (auto treated as 0 for ordering purposes). It is for
+// positioned boxes and the items of a flex or grid container.
 int getZIndex(const LayoutNode* node) {
     const std::string& z = styleVal(node, Prop::ZIndex);
     if (z.empty() || z == "auto") return 0;
+    if (!isPositionedNode(node)) {
+        const LayoutNode* parent = node->parent();
+        if (!parent) return 0;
+        const std::string& d = styleVal(parent, Prop::Display);
+        if (!d.ends_with("flex") && !d.ends_with("grid")) return 0;
+    }
     try { return std::stoi(z); } catch (...) { return 0; }
 }
 
@@ -857,6 +867,7 @@ static const std::vector<std::string_view>& layoutProperties() {
         "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-auto-flow", "grid-area",
         "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
         "aspect-ratio", "line-clamp", "-webkit-line-clamp",
+        "contain", "container-type", "content-visibility", "contain-intrinsic-width", "contain-intrinsic-height",
         "font-size", "font-family", "font-weight", "line-height",
         "font-feature-settings", "font-kerning", "font-variant-numeric", "font-variant-ligatures", "font-variant-caps",
         "font-variant-east-asian", "font-variant-position", "font-variant-alternates",
@@ -913,6 +924,7 @@ void collectLayoutChildren(LayoutNode* node, std::vector<LayoutNode*>& result, i
 
 std::vector<LayoutNode*> getLayoutChildren(LayoutNode* node) {
     std::vector<LayoutNode*> result;
+    if (node && skipsContents(node)) return result;
     collectLayoutChildren(node, result, 0);
     return result;
 }

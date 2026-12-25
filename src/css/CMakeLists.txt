@@ -29,6 +29,7 @@ add_library(htmlayout_css STATIC
     shorthand_paint.cpp
     shorthand_grid.cpp
     shorthand_flex.cpp
+    shorthand_border.cpp
     text_values.cpp
     property_alias.cpp
     font_design.cpp
@@ -45,6 +46,8 @@ add_library(htmlayout_css STATIC
     depth.cpp
     length.cpp
     ratio.cpp
+    units.cpp
+    declaration_text.cpp
 )
 target_include_directories(htmlayout_css
     PUBLIC

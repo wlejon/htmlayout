@@ -13,7 +13,9 @@ add_executable(htmlayout_test
     test_position.cpp
     test_table_sizing.cpp
     test_tables.cpp
+    test_media_query.cpp
     test_writing_modes.cpp
+    test_containment.cpp
     test_hittest.cpp
     test_calc.cpp
     test_grid.cpp
