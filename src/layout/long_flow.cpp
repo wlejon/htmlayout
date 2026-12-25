@@ -389,8 +389,9 @@ void takeReach(FlowMemo& m, uint32_t i, const LayoutNode* child) {
     e.reach = FlowReach{};
     addRect(e.reach.grow, child->box.hitBounds);
     addRect(e.reach.scroll, child->box.scrollBounds);
-    if (!e.reach.scroll.empty()) e.reach.right = std::max(0.0f, e.reach.scroll.maxX);
-    if (e.kind == Kind::Block || e.kind == Kind::Empty) {
+    const bool box = e.kind == Kind::Block || e.kind == Kind::Empty;
+    if (!e.reach.scroll.empty()) (box ? e.reach.spill : e.reach.right) = std::max(0.0f, e.reach.scroll.maxX);
+    if (box) {
         const Rect mb = child->box.marginBox();
         if (mb.width >= 0.0f) e.reach.right = std::max(e.reach.right, mb.x + mb.width);
     }

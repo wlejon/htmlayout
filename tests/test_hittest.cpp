@@ -459,6 +459,14 @@ static void testNaturalWidthWideChild() {
     check(std::abs(scroller.box.naturalWidth - 300.0f) < 0.5f,
           "content that fits leaves naturalWidth at contentRect.width");
 
+    // A negative margin takes the child into the padding, which has room for it.
+    wide.style["width"] = "310px"; wide.style["margin-right"] = "-15px";
+    markDirty(&wide);
+    layoutTree(&root, 800, m);
+    check(std::abs(scroller.box.naturalWidth - 305.0f) < 0.5f,
+          "a child in the right padding is overflow only past the padding's edge (5 + 310 - 10)");
+    wide.style["margin-right"] = "0";
+
     // Without a clip the wide child is the root's scrollable overflow too.
     wide.style["width"] = "2000px";
     scroller.style["overflow-x"] = "visible";

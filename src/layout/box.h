@@ -77,7 +77,8 @@ struct LayoutBox {
     // by a scroll container below this one, and the absolutely positioned boxes
     // whose containing block is this box or lies inside it (fixed boxes still
     // looking for the viewport are left out). Independent of this box's own
-    // scroll offset. For overflow:auto/scroll elements,
+    // scroll offset. What is not the flow itself counts only past the right
+    // padding, so that for overflow:auto/scroll elements
     // scrollWidth = naturalWidth + horizontal padding. Computed by the
     // post-order hit-bounds pass at the end of layoutTree(), so it covers every
     // layout mode (block, flex, grid, table) and the absolute pass.

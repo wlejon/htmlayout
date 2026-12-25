@@ -361,12 +361,16 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     // A long run of block children that did not all change folds itself.
     if (depth && node->flowMemo) node->flowMemo->hitsKnown = false;
     const FlowFold fold = depth ? FlowFold::None : foldFlowHitBounds(node, computeSubtreeHitBounds, reach);
+    // The flow has the end padding after it; what only sticks out of the flow
+    // (a negative margin, a positioned box, a child's own overflow) reaches into
+    // that padding first, and is overflow from the padding's edge on
+    // (css-overflow-3 §2.2).
     float contentRight = reach.right;
+    float spillRight = reach.spill;
     if (clips) reach = FlowReach{};
     const auto children = fold == FlowFold::Folded ? std::span<LayoutNode* const>{} : node->children();
-    auto reachRight = [&contentRight](const Rect& r) {
-        if (r.width < 0.0f) return;
-        contentRight = std::max(contentRight, r.x + r.width);
+    auto reachRight = [](float& to, const Rect& r) {
+        if (r.width >= 0.0f) to = std::max(to, r.x + r.width);
     };
     auto nonEmpty = [](const Rect& r) { return r.width > 0 || r.height > 0; };
 
@@ -416,11 +420,14 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         // positioned against this node, plus an in-flow child's margin box.
         // (A display:none child's bounds come back empty; only its stale
         // margin box needs keeping out.)
-        if (!fixedEscaping && nonEmpty(cs)) reachRight(cs);
-        reachRight(absorbed);
-        if (!outOfFlow && !child->isTextNode() && styleVal(child, Prop::Display) != "none")
-            reachRight(child->box.marginBox());
+        const std::string& display = styleVal(child, Prop::Display);
+        const bool inLine = !outOfFlow && (child->isTextNode() || display.starts_with("inline") || display == "contents");
+        if (!fixedEscaping && nonEmpty(cs)) reachRight(inLine ? contentRight : spillRight, cs);
+        reachRight(spillRight, absorbed);
+        if (!outOfFlow && !child->isTextNode() && display != "none")
+            reachRight(contentRight, child->box.marginBox());
     }
+    contentRight = std::max(contentRight, spillRight - node->box.padding.right);
 
     // Text an ellipsis cut short reached further before the cut.
     contentRight = std::max(contentRight, node->textOverflowReach);
