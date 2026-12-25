@@ -60,6 +60,10 @@ struct TextRun {
 // sized to its content is narrower or wider than the text it then holds.
 size_t letterSpacingSlots(const std::string& s);
 
+// How many word-spacing advances a string carries: one per space and per
+// no-break space (CSS Text's word-separator characters).
+size_t wordSpacingSlots(std::string_view s);
+
 // Text under CSS text-transform (text_case.h). Layout applies it before it
 // measures and breaks, so that it does both with the characters shown.
 std::string applyTextTransform(const std::string& text, const std::string& transform,
@@ -136,7 +140,7 @@ std::vector<TextRun> segmentPreservedText(const std::string& text,
                                           const TransformContext& context = {});
 
 // Measure `s` the way the text breaker measures a run: glyph advance plus one
-// letter-spacing slot per code point and word-spacing per space.
+// letter-spacing slot per code point and word-spacing per word separator.
 float measureRunWidth(const std::string& s, const std::string& fontFamily,
                       float fontSize, const std::string& fontWeight,
                       TextMetrics& metrics, float letterSpacing, float wordSpacing);

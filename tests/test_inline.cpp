@@ -452,6 +452,17 @@ static void testWordSpacing() {
                                   "normal", "normal", 0, 5.0f);
     check(runs.size() == 1, "word-spacing: single run");
     check(runs[0].width > 30, "word-spacing: wider than without spacing");
+    // A no-break space separates words too, in every way a text is measured.
+    const std::string held = "a\xC2\xA0" "b";
+    for (const char* ws : {"normal", "pre", "nowrap"}) {
+        const float plain = breakTextIntoRuns(held, 200, "serif", 16, "normal", ws, m)[0].width;
+        const float spaced = breakTextIntoRuns(held, 200, "serif", 16, "normal", ws, m, "normal", "normal", 0, 5.0f)[0].width;
+        check(approx(spaced, plain + 5, 0.01f), "word-spacing: a no-break space takes it");
+    }
+    float least = 0, most = 0;
+    measureWordModeIntrinsics(held + " c", "serif", 16, "normal", 0, 5.0f, "none", m, least, most);
+    check(approx(most, breakTextIntoRuns(held + " c", 500, "serif", 16, "normal", "nowrap", m, "normal", "normal", 0, 5.0f)[0].width, 0.01f),
+          "word-spacing: the widest a text wants is its width on one line");
 }
 
 static void testTextIndent() {

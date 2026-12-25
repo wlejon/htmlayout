@@ -68,6 +68,13 @@ size_t letterSpacingSlots(const std::string& s) {
     return utf8CodepointCount(s);
 }
 
+size_t wordSpacingSlots(std::string_view s) {
+    size_t count = 0;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] == ' ' || (s[i] == '\xC2' && i + 1 < s.size() && s[i + 1] == '\xA0')) ++count;
+    return count;
+}
+
 std::string applyTextTransform(const std::string& text,
                                const std::string& transform,
                                const TransformContext& context) {
@@ -100,6 +107,7 @@ void measureWordModeIntrinsics(const std::string& srcText,
         float w = metrics.measureWidth(s, fontFamily, fontSize, fontWeight);
         if (letterSpacing != 0 && !s.empty())
             w += letterSpacing * static_cast<float>(utf8CodepointCount(s));
+        if (wordSpacing != 0) w += wordSpacing * static_cast<float>(wordSpacingSlots(s));
         return w;
     };
     // Inter-word space advance — mirrors block.cpp's
@@ -186,15 +194,10 @@ static std::vector<TextRun> breakShownText(const std::string& text,
         if (letterSpacing != 0 && !s.empty()) {
             w += letterSpacing * static_cast<float>(utf8CodepointCount(s));
         }
-        // word-spacing widens every space the string carries INSIDE it —
-        // the nowrap / pre whole-line measurements; word-mode gaps get it
-        // via measureSpace instead (their words never contain spaces).
-        if (wordSpacing != 0 && !s.empty()) {
-            int nSpaces = 0;
-            for (char c : s)
-                if (c == ' ') ++nSpaces;
-            w += wordSpacing * static_cast<float>(nSpaces);
-        }
+        // word-spacing widens every separator the string carries INSIDE it:
+        // the nowrap / pre whole-line measurements, and a word's no-break
+        // spaces; word-mode gaps get it via measureSpace instead.
+        if (wordSpacing != 0) w += wordSpacing * static_cast<float>(wordSpacingSlots(s));
         return w;
     };
 
@@ -578,12 +581,7 @@ float measureRunWidth(const std::string& s, const std::string& fontFamily,
     float w = metrics.measureWidth(s, fontFamily, fontSize, fontWeight);
     if (letterSpacing != 0 && !s.empty())
         w += letterSpacing * static_cast<float>(utf8CodepointCount(s));
-    if (wordSpacing != 0) {
-        int nSpaces = 0;
-        for (char c : s)
-            if (c == ' ') ++nSpaces;
-        w += wordSpacing * static_cast<float>(nSpaces);
-    }
+    if (wordSpacing != 0) w += wordSpacing * static_cast<float>(wordSpacingSlots(s));
     return w;
 }
 

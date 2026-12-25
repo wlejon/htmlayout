@@ -120,20 +120,18 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
                                    TextMetrics& metrics,
                                    const TransformContext& context = {}) {
     std::string piece;
-    int spaceCount = 0;
     if (collapse) {
         bool lastSpace = false;
         for (char c : text) {
             if (std::isspace(static_cast<unsigned char>(c))) {
-                if (!lastSpace && !piece.empty()) { piece += ' '; lastSpace = true; ++spaceCount; }
+                if (!lastSpace && !piece.empty()) { piece += ' '; lastSpace = true; }
             } else {
                 piece += c; lastSpace = false;
             }
         }
-        if (!piece.empty() && piece.back() == ' ') { piece.pop_back(); --spaceCount; }
+        if (!piece.empty() && piece.back() == ' ') piece.pop_back();
     } else {
         piece.assign(text);
-        for (char c : piece) if (c == ' ') ++spaceCount;
     }
     piece = applyTextTransform(piece, textTransform, context);
     float w = metrics.measureWidth(piece, fontFamily, fontSize, fontWeight);
@@ -141,8 +139,8 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
     // breakTextIntoRuns gives the laid-out run.
     if (letterSpacing != 0 && !piece.empty())
         w += letterSpacing * static_cast<float>(letterSpacingSlots(piece));
-    if (wordSpacing != 0 && spaceCount > 0)
-        w += wordSpacing * static_cast<float>(spaceCount);
+    if (wordSpacing != 0)
+        w += wordSpacing * static_cast<float>(wordSpacingSlots(piece));
     return w;
 }
 
