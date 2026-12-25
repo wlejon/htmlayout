@@ -37,7 +37,10 @@ namespace htmlayout::layout {
     X(BorderTopStyle,      "border-top-style")      \
     X(BorderTopWidth,      "border-top-width")      \
     X(Bottom,              "bottom")                \
+    X(BoxDecorationBreak,  "box-decoration-break")  \
     X(BoxSizing,           "box-sizing")            \
+    X(Orphans,             "orphans")               \
+    X(Widows,              "widows")                \
     X(BreakAfter,          "break-after")           \
     X(BreakBefore,         "break-before")          \
     X(CaptionSide,         "caption-side")          \
@@ -100,6 +103,9 @@ namespace htmlayout::layout {
     X(MarginLeft,          "margin-left")           \
     X(MarginRight,         "margin-right")          \
     X(MarginTop,           "margin-top")            \
+    X(MathDepth,           "math-depth")            \
+    X(MathShift,           "math-shift")            \
+    X(MathStyle,           "math-style")            \
     X(MaxHeight,           "max-height")            \
     X(MaxLines,            "max-lines")             \
     X(MaxWidth,            "max-width")             \

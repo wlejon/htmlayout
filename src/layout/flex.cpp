@@ -927,6 +927,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     } else {
         naturalH = maxMainExtent;
     }
+    applyCalcSizeHeight(node, fontSize);
     node->box.naturalHeight = std::max(naturalH, node->box.contentRect.height);
 
     // Apply min/max-height constraints (same as block layout). A percentage

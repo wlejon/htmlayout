@@ -1,3 +1,4 @@
+#include "css/at_rules.h"
 #include "css/selector.h"
 #include <algorithm>
 #include <cctype>
@@ -49,6 +50,42 @@ bool equalsLowered(std::string_view tag, const std::string& lowered) {
     for (size_t i = 0; i < tag.size(); i++) {
         if (static_cast<char>(std::tolower(static_cast<unsigned char>(tag[i]))) != lowered[i])
             return false;
+    }
+    return true;
+}
+
+// The `lang` nearest the element, in lower case.
+std::string languageOf(const ElementRef& elem) {
+    for (const ElementRef* e = &elem; e; e = e->parent()) {
+        for (const char* attr : {"lang", "xml:lang"})
+            if (e->hasAttribute(attr)) return toLowerMatch(e->getAttribute(attr));
+    }
+    return {};
+}
+
+// RFC 4647 §3.3.2 extended filtering, both in lower case: the first subtags
+// agree, and each later one of the range is found further along the tag.
+bool isInLanguageRange(const std::string& tag, const std::string& range) {
+    if (range.empty() || tag.empty()) return range.empty() && tag.empty();
+    const auto subtags = [](const std::string& s) {
+        std::vector<std::string_view> out;
+        for (size_t at = 0;;) {
+            const size_t end = std::min(s.find('-', at), s.size());
+            out.push_back(std::string_view(s).substr(at, end - at));
+            if (end == s.size()) return out;
+            at = end + 1;
+        }
+    };
+    const auto have = subtags(tag), want = subtags(range);
+    if (want[0] != "*" && want[0] != have[0]) return false;
+    size_t h = 1;
+    for (size_t w = 1; w < want.size(); ++w) {
+        if (want[w] == "*") continue;
+        while (h < have.size() && have[h] != want[w]) {
+            if (have[h].size() == 1) return false;  // what follows is an extension's
+            ++h;
+        }
+        if (h++ >= have.size()) return false;
     }
     return true;
 }
@@ -271,10 +308,13 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
             if (name == "focus") return elem.isFocused();
             if (name == "active") return elem.isActive();
             if (name == "root") return elem.parent() == nullptr;
-            // The scoping root: the root element in a stylesheet (outside
-            // @scope, which is not implemented), the context element when a
-            // consumer answers querySelector() and friends (ElementRef).
-            if (name == "scope") return elem.isScopingRoot();
+            // The scoping root: the one the @scope rule being matched has, the
+            // root element in a stylesheet outside any, the context element
+            // when a consumer answers querySelector() and friends (ElementRef).
+            if (name == "scope") {
+                if (const ElementRef* root = matchingScopeRoot()) return &elem == root;
+                return elem.isScopingRoot();
+            }
             if (name == "empty")
                 return elem.children().empty() && !elem.hasTextChildren();
             if (name == "host") {
@@ -336,7 +376,19 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
                                    [&](const std::string& type) { return elem.hasViewTransitionType(type); });
             if (name == "open") {
                 const std::string_view tag = elem.tagName();
-                return (equalsLowered(tag, "details") || equalsLowered(tag, "dialog")) && elem.hasAttribute("open");
+                return ((equalsLowered(tag, "details") || equalsLowered(tag, "dialog")) && elem.hasAttribute("open")) ||
+                       elem.isPickerOpen();
+            }
+            if (name == "default") return elem.isDefault();
+            if (name == "autofill" || name == "-webkit-autofill") return elem.isAutofilled();
+            if (name == "has-slotted") return elem.hasSlotted();
+            if (name == "dir")
+                return ss.identArgs.size() == 1 && (ss.identArgs[0] == "rtl" || ss.identArgs[0] == "ltr") &&
+                       elem.isRightToLeft() == (ss.identArgs[0] == "rtl");
+            if (name == "lang") {
+                const std::string language = languageOf(elem);
+                return std::any_of(ss.identArgs.begin(), ss.identArgs.end(),
+                                   [&](const std::string& range) { return isInLanguageRange(language, range); });
             }
             if (name == "not") {
                 for (auto& compound : ss.selectorListArg) {

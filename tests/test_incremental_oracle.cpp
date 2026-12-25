@@ -10,6 +10,7 @@
 // Shifts, Multicol, Box-Sizing, Display, and Structural DOM mutations.
 
 #include "incremental_oracle_fixtures.h"
+#include "long_list_fixtures.h"
 
 #include <cmath>
 #include <cstdint>
@@ -202,7 +203,10 @@ int main() {
         {"anchored", buildAnchoredTree},
     };
 
-    // 1. Exhaustive single-step style & text mutations on every node of every fixture tree.
+    // 1. Exhaustive single-step style & text mutations on every node of every fixture tree,
+    //    by the ordinary block path and with every block run remembered (long_flow.h).
+    for (const size_t threshold : {size_t{32}, size_t{1}}) {
+    setLongFlowThreshold(threshold);
     for (const auto& fx : fixtures) {
         auto base = fx.build();
         std::vector<OracleNode*> baseNodes;
@@ -244,6 +248,8 @@ int main() {
             }
         }
     }
+    }
+    // (The threshold stays at 1 for the chains below; long lists put it back.)
 
     // 2. Multi-step chained mutations + structural child insert/remove + viewport resize.
     for (const auto& fx : fixtures) {
@@ -663,6 +669,23 @@ int main() {
             }
         }
     }
+
+    // 2D. Long lists, against fresh layouts by either path.
+    checkLongLists(
+        metrics,
+        [&](const std::string& scenario, const OracleNode& root, const OracleNode& fresh) {
+            std::string diff;
+            ++totalChecks;
+            if (compareTreesExact(root, fresh, diff)) return;
+            if (failures < 30) tellFailure(scenario, diff);
+            ++failures;
+        },
+        [&](const std::string& what, bool ok) {
+            ++totalChecks;
+            if (ok) return;
+            if (failures < 30) tellFailure("long_list", what);
+            ++failures;
+        });
 
     // 3. Negative oracle sanity test: mutate a leaf's width WITHOUT calling markDirty() ->
     //    incremental layout MUST skip the clean subtree and our oracle MUST catch the discrepancy!

@@ -2,12 +2,14 @@
 #include "layout/block_internal.h"
 #include "layout/formatting_context.h"
 #include "layout/multicol.h"
+#include "layout/replaced_size.h"
 #include "../from_chars_compat.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
 #include "layout/bidi_line.h"
 #include "layout/line_clamp.h"
+#include "layout/long_flow.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -26,36 +28,8 @@ float resolveDimension(const std::string& value, float available, float fontSize
     if (value == "min-content") return SIZING_MIN_CONTENT;
     if (value == "max-content") return SIZING_MAX_CONTENT;
     if (value == "fit-content") return SIZING_FIT_CONTENT;
+    if (isCalcSize(value)) return SIZING_CALC_SIZE;
     return resolveLength(value, available, fontSize);
-}
-
-// Parse `aspect-ratio` value. Returns ratio = width/height as a positive float,
-// or -1.0f if value is auto/none/empty/invalid. Accepts forms like "16 / 9",
-// "1.5", or "auto 16/9" (auto prefix is ignored — fallback to ratio for
-// non-replaced elements).
-float parseAspectRatio(const std::string& value) {
-    if (value.empty() || value == "auto" || value == "none") return -1.0f;
-    const char* s = value.c_str();
-    // Skip leading "auto" (with optional whitespace) — replaced elements use
-    // intrinsic ratio when one is provided alongside, but for non-replaced
-    // boxes the explicit ratio still applies.
-    if (value.size() >= 4 && std::strncmp(s, "auto", 4) == 0 &&
-        (value.size() == 4 || std::isspace(static_cast<unsigned char>(s[4])))) {
-        s += 4;
-        while (*s && std::isspace(static_cast<unsigned char>(*s))) ++s;
-        if (!*s) return -1.0f;
-    }
-    char* end = nullptr;
-    double w = std::strtod(s, &end);
-    if (end == s || w <= 0) return -1.0f;
-    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-    if (*end != '/') return static_cast<float>(w);
-    ++end;
-    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-    char* end2 = nullptr;
-    double h = std::strtod(end, &end2);
-    if (end2 == end || h <= 0) return -1.0f;
-    return static_cast<float>(w / h);
 }
 
 } // anonymous namespace
@@ -94,6 +68,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->box.firstBaselineOffset = -1.0f;
     node->box.escapedFloats.clear();
     node->box.partBoxes.clear();
+    node->box.fragments.clear();
 
     // line-clamp / -webkit-line-clamp: resolved (and last pass's clamp undone)
     // before the children are laid out; applied once they are placed.
@@ -133,6 +108,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         float avail = availableWidth - marginH - paddingH - borderH;
         if (avail < 0.0f) avail = 0.0f;
         contentWidth = std::min(maxC, std::max(minC, avail));
+    } else if (specifiedWidth == SIZING_CALC_SIZE) {
+        contentWidth = intrinsicKeywordWidth(node, styleVal(node, Prop::Width),
+                                             availableWidth - marginH - paddingH - borderH, metrics);
     } else if (specifiedWidth >= 0.0f) {
         // Box-sizing
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
@@ -182,6 +160,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // are laid out against the flexed content width.
     if (node->overrideContentWidth >= 0.0f)
         contentWidth = node->overrideContentWidth;
+
+    ReplacedSize media;
+    const bool isMedia = replacedSize(node, availableWidth, fontSize, media);
+    if (isMedia) contentWidth = media.width;
 
     node->box.contentRect.width = contentWidth;
 
@@ -279,6 +261,21 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         earlyChildAvailableHeight = node->viewportHeight;
     }
 
+    // Shared state for both BFC and IFC paths
+    float cursorY = 0.0f;
+
+    // Many block children, followed by what changed of them (long_flow.h).
+    // What cuts lines below here edits the boxes of descendants it does not own.
+    const bool cutsLines = clampPass || textOverflowPass;
+    if (cutsLines) {
+        dropFlowMemo(node);
+        node->clearedPass = currentLayoutPass();
+    }
+    const bool longFlow = !cutsLines &&
+        layoutLongFlow(node, {childAvailable, earlyChildAvailableHeight, fontSize, earlyHeight < 0.0f,
+                              nodeEstablishesBFC(node)}, metrics, cursorY);
+
+    if (!longFlow) {
     // Propagate viewport height and available height to all children before layout
     for (auto* child : getLayoutChildren(node)) {
         if (!child->isTextNode()) {
@@ -286,9 +283,6 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             child->availableHeight = earlyChildAvailableHeight;
         }
     }
-
-    // Shared state for both BFC and IFC paths
-    float cursorY = 0.0f;
 
     // Determine if this block contains only inline-level content
     // (text nodes, inline, inline-block — no block children)
@@ -764,6 +758,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     }
 
     } // end BFC else block
+    } // end of the children not in a long flow
 
     if (clampPass) cursorY = applyLineClamp(node, lineClamp, cursorY, metrics);
     if (textOverflowPass) applyTextOverflow(node, textOverflowEllipsis, metrics);
@@ -771,7 +766,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Resolve height using available height from containing block
     float heightRef = node->availableHeight;
     float specifiedHeight = resolveDimension(styleVal(node, Prop::Height), heightRef, fontSize);
-    if (specifiedHeight >= 0.0f) {
+    if (isMedia && cursorY == 0.0f) {
+        node->box.contentRect.height = media.height;
+    } else if (specifiedHeight >= 0.0f) {
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
         if (boxSizing == "border-box") {
             float paddingV = node->box.padding.top + node->box.padding.bottom;
@@ -792,21 +789,13 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         float intrW = 0, intrH = 0;
         float ctW = node->box.contentRect.width;
         if (cursorY == 0.0f && node->intrinsicSize(intrW, intrH, ctW)) {
-            if (node->hasIntrinsicRatio() && intrW > 0.0f && intrH > 0.0f &&
-                ctW != intrW) {
-                // The used width was constrained away from intrinsic (max-width,
-                // min-width, or a specified width). A replaced element with a
-                // fixed intrinsic ratio scales its auto height to match, so the
-                // box keeps the media's aspect ratio (CSS2 §10.4) instead of
-                // squashing a 1120×240 canvas into 768×240.
-                node->box.contentRect.height = intrH * (ctW / intrW);
-            } else {
-                node->box.contentRect.height = intrH;
-            }
+            node->box.contentRect.height = intrH;
         } else {
             node->box.contentRect.height = cursorY;
         }
     }
+
+    applyCalcSizeHeight(node, fontSize);
 
     // Store natural height before clamping (for scroll extent calculation)
     node->box.naturalHeight = std::max(cursorY, node->box.contentRect.height);
@@ -848,18 +837,19 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         (!node->parent() || !node->parent()->parent())) {
         childAvailableHeight = node->box.contentRect.height;
     }
-    for (auto* child : getLayoutChildren(node)) {
-        if (!child->isTextNode()) {
-            auto& cs = child->computedStyle();
+    // (A long flow's children were given theirs as they were laid out, and
+    // are given it again by whoever lays them out next.)
+    if (!longFlow) {
+        for (auto* child : getLayoutChildren(node)) {
+            if (child->isTextNode()) continue;
             const std::string& cp = styleVal(child, Prop::Position);
-            if (cp != "absolute" && cp != "fixed") {
-                child->availableHeight = childAvailableHeight;
-            }
+            if (cp != "absolute" && cp != "fixed") child->availableHeight = childAvailableHeight;
         }
     }
 
     // Multi-column layout: redistribute children into columns if column-count or column-width is set
     bool hasMulticol = layoutMulticolIfNeeded(node, contentWidth, fontSize, specifiedHeight, metrics);
+    if (hasMulticol) node->clearedPass = currentLayoutPass();
 
     // A height: 32px "Save" button reads in its middle, as in browsers.
     if (!hasMulticol) centerButtonContent(node, cursorY);

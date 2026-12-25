@@ -1,6 +1,9 @@
 #include "layout/formatting_context.h"
 #include "layout/abs_internal.h"
 #include "layout/anchor.h"
+#include "layout/grid_place.h"
+#include "layout/long_flow.h"
+#include "layout/replaced_size.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -90,10 +93,12 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
 
     // Determine available width for layout
     // Shrink-wrap if width:auto and not both left+right set
-    bool shrinkWrap = (!specW && !intrinsicW && (shrinkX || !(left && right)));
-    bool stretchW = (!specW && !intrinsicW && !shrinkX && left && right);
+    // (An image has a size of its own, which nothing stretches: §10.3.8.)
+    const bool media = replacedRatio(child) > 0.0f;
+    bool shrinkWrap = (!media && !specW && !intrinsicW && (shrinkX || !(left && right)));
+    bool stretchW = (!media && !specW && !intrinsicW && !shrinkX && left && right);
 
-    bool stretchH = (!specH && !intrinsicH && !shrinkY && top && bottom);
+    bool stretchH = (!media && !specH && !intrinsicH && !shrinkY && top && bottom);
 
     // The width the inner layout runs at. Margins, padding and border all
     // resolve from the child's own style here rather than from child->box: the
@@ -252,9 +257,10 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     // the one from the pass that last laid that flow out still describes where
     // the box belongs, and it is expressed in the parent's coordinates, which
     // are re-derived below. Only a box the flow has never reached has none.
-    const bool haveStatic = child->staticPosPass != 0;
-    const float staticInCBX = child->staticPosX + domParentOffsetX - cbOriginOffsetX;
-    const float staticInCBY = child->staticPosY + domParentOffsetY - cbOriginOffsetY;
+    float staticX = child->staticPosX, staticY = child->staticPosY;
+    const bool haveStatic = staticInContainer(child, staticX, staticY) || child->staticPosPass != 0;
+    const float staticInCBX = staticX + domParentOffsetX - cbOriginOffsetX;
+    const float staticInCBY = staticY + domParentOffsetY - cbOriginOffsetY;
 
     float xInCB = (haveStatic ? staticInCBX : 0.0f) +
                   child->box.margin.left + child->box.padding.left + child->box.border.left;
@@ -310,6 +316,13 @@ AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& vie
     // The padding box of the positioned ancestor.
     const Offset pos = computeAbsolutePosition(cb);
     const Edges& pad = cb->box.padding;
+    // The box keeps its tracks when the element stops being a grid.
+    const std::string& display = styleVal(cb, Prop::Display);
+    if (cb->box.grid && (display == "grid" || display == "inline-grid")) {
+        // A grid container's is the grid area the box names (Grid §9.1).
+        const Rect area = gridAreaOf(child, cb->box, *cb->box.grid);
+        return {cb, pos.x - pad.left + area.x, pos.y - pad.top + area.y, area.width, area.height};
+    }
     return {cb, pos.x - pad.left, pos.y - pad.top,
             cb->box.contentRect.width + pad.left + pad.right,
             cb->box.contentRect.height + pad.top + pad.bottom};
@@ -320,35 +333,32 @@ AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& vie
 // before their descendant absolutes.
 //
 // Returns whether any positioned element lives strictly below `node`, and
-// caches it in node->subtreeHasPositioned so later passes skip branches with
-// none. Branches that do contain one are walked fully every pass — a
+// caches what kind in node->subtreeHasPositioned so later passes skip branches
+// with none. Branches that do contain one are walked fully every pass — a
 // positioned box must re-resolve against its containing block's current
-// geometry, which can move without anything in this branch being dirty.
+// geometry, which can move without anything in this branch being dirty. (Of a
+// long run of block children, only those where it can: long_flow.h.)
 bool layoutAbsoluteElementsRecursive(LayoutNode* node, const Viewport& viewport,
                                      TextMetrics& metrics, std::vector<LayoutNode*>& anchored) {
     if (node->subtreeHasPositioned == 0) return false;
-    bool any = false;
-    // ::before / ::after hang off the node outside children(); a positioned
-    // one (a divider rule, a badge dot) is laid out here like any child.
-    std::vector<LayoutNode*> kids;
-    if (auto* p = node->pseudoBefore()) kids.push_back(p);
-    for (auto* child : node->children()) kids.push_back(child);
-    if (auto* p = node->pseudoAfter()) kids.push_back(p);
-    for (auto* child : kids) {
-        if (!child || child->isTextNode()) continue;
+    int8_t worst = 0;
+    // What the child's subtree holds, itself included.
+    const auto visit = [&](LayoutNode* child) -> int8_t {
+        if (!child || child->isTextNode()) return 0;
 
         const std::string& display = styleVal(child, Prop::Display);
-        if (display == "none") continue;
+        if (display == "none") return 0;
 
         const std::string& pos = styleVal(child, Prop::Position);
 
+        int8_t code = 0;
         const bool fixed = pos == "fixed";
         if (fixed || pos == "absolute") {
-            any = true;
+            code = fixed ? 1 : 3;
             child->viewportHeight = viewport.height;
             if (isAnchored(child)) {
                 anchored.push_back(child);
-                continue;
+                return 1;
             }
             if (child->anchorState) {
                 // Held by an anchor until its style changed: its box was laid
@@ -362,18 +372,36 @@ bool layoutAbsoluteElementsRecursive(LayoutNode* node, const Viewport& viewport,
 
         // Recurse into children (including into absolute elements, which can
         // contain further absolute descendants)
-        if (layoutAbsoluteElementsRecursive(child, viewport, metrics, anchored)) any = true;
+        if (layoutAbsoluteElementsRecursive(child, viewport, metrics, anchored))
+            code = worsePositioned(code, child->subtreeHasPositioned);
 
         // A box on an offset-path sits by its containing block's geometry too:
         // its hit bounds are derived again each pass, as a positioned box's.
         const std::string& path = styleVal(child, Prop::OffsetPath);
         if (!path.empty() && path != "none") {
             child->subtreeHasPositioned = 1;
-            any = true;
+            code = 1;
         }
+        return code;
+    };
+    if (!walkFlowPositioned(node, visit, worst)) {
+        // ::before / ::after hang off the node outside children(); a positioned
+        // one (a divider rule, a badge dot) is laid out here like any child.
+        std::vector<LayoutNode*> kids;
+        if (auto* p = node->pseudoBefore()) kids.push_back(p);
+        for (auto* child : node->children()) kids.push_back(child);
+        if (auto* p = node->pseudoAfter()) kids.push_back(p);
+        worst = 0;
+        for (auto* child : kids) worst = worsePositioned(worst, visit(child));
     }
-    node->subtreeHasPositioned = any ? 1 : 0;
-    return any;
+    if (worst == 3 && isContainingBlock(node)) {
+        // One held by its transform may stop being without a layout.
+        const std::string& pos = styleVal(node, Prop::Position);
+        const bool byPosition = pos == "relative" || pos == "absolute" || pos == "fixed" || pos == "sticky";
+        worst = byPosition ? 2 : 1;
+    }
+    node->subtreeHasPositioned = worst;
+    return worst != 0;
 }
 
 void layoutAbsoluteElements(LayoutNode* root, const Viewport& viewport, TextMetrics& metrics) {

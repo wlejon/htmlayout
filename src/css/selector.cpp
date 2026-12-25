@@ -532,6 +532,27 @@ private:
                     return ss;
                 }
                 ss.hostArg = std::move(comp.simples);
+            } else if (ss.value == "dir") {
+                SelectorParser sub(trimmedArg);
+                if (!sub.canStartIdent()) { m_invalid = true; return ss; }
+                ss.identArgs.push_back(toLower(sub.consumeIdent()));
+                if (sub.m_invalid || sub.m_pos < trimmedArg.size()) m_invalid = true;
+            } else if (ss.value == "lang") {
+                // Language ranges, as identifiers or strings ("*-CH").
+                for (const std::string& raw : splitTopLevelCommas(trimmedArg)) {
+                    std::string range = toLower(trim(raw));
+                    if (range.size() >= 2 && (range[0] == '"' || range[0] == '\'') && range.back() == range[0]) {
+                        range = range.substr(1, range.size() - 2);
+                    } else {
+                        SelectorParser sub(range);
+                        if (!sub.canStartIdent()) { m_invalid = true; return ss; }
+                        const std::string name = sub.consumeIdent();
+                        if (sub.m_invalid || sub.m_pos < range.size()) { m_invalid = true; return ss; }
+                        range = name;
+                    }
+                    ss.identArgs.push_back(std::move(range));
+                }
+                if (ss.identArgs.empty()) m_invalid = true;
             } else if (ss.value == "active-view-transition-type") {
                 for (const std::string& raw : splitTopLevelCommas(trimmedArg)) {
                     const std::string part = trim(raw);
@@ -546,8 +567,8 @@ private:
                 ss.identArgs.push_back(sub.consumeIdent());
                 if (sub.m_invalid || sub.m_pos < trimmedArg.size()) m_invalid = true;
             }
-        } else if (ss.value == "state") {
-            m_invalid = true;  // it takes a name
+        } else if (ss.value == "state" || ss.value == "dir" || ss.value == "lang") {
+            m_invalid = true;  // these take a name
         }
         return ss;
     }

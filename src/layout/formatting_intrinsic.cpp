@@ -1,9 +1,11 @@
 #include "layout/formatting_context.h"
 #include "layout/text.h"
+#include "layout/math/math_layout.h"
 #include "layout/text_breaks.h"
 #include "layout/text_parts.h"
 #include "layout/table.h"
 #include "layout/grid.h"
+#include "layout/replaced_size.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -16,8 +18,49 @@ namespace htmlayout::layout {
 
 using layout::styleVal;
 
+// The first comma from `at` on that no parenthesis holds.
+static size_t topLevelComma(const std::string& v, size_t at) {
+    int depth = 0;
+    for (; at < v.size(); ++at) {
+        if (v[at] == '(') ++depth;
+        else if (v[at] == ')') --depth;
+        else if (v[at] == ',' && depth == 0) return at;
+    }
+    return std::string::npos;
+}
+
 bool isIntrinsicSizingKeyword(const std::string& value) {
-    return value == "min-content" || value == "max-content" || value == "fit-content";
+    return value == "min-content" || value == "max-content" || value == "fit-content" || isCalcSize(value);
+}
+
+bool isCalcSize(const std::string& value) { return value.starts_with("calc-size("); }
+
+float resolveCalcSize(const std::string& value, float content, float edges, bool borderBox, float reference,
+                      float fontSize) {
+    const size_t open = value.find('('), comma = topLevelComma(value, open + 1);
+    if (comma == std::string::npos || value.back() != ')') return content;
+    const std::string size = std::to_string(borderBox ? content + edges : content) + "px";
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '-' || c == '_'; };
+    std::string sum = "calc(";
+    for (size_t i = comma + 1; i < value.size();) {
+        const bool starts = value.compare(i, 4, "size") == 0 && !word(value[i - 1]) &&
+                            (i + 4 >= value.size() || !word(value[i + 4]));
+        if (starts) sum += size;
+        else sum += value[i];
+        i += starts ? 4 : 1;
+    }
+    const float out = resolveLength(sum, reference, fontSize);
+    return std::max(0.0f, borderBox ? out - edges : out);
+}
+
+void applyCalcSizeHeight(LayoutNode* node, float fontSize) {
+    const std::string& value = styleVal(node, Prop::Height);
+    if (!isCalcSize(value)) return;
+    LayoutBox& b = node->box;
+    b.contentRect.height = resolveCalcSize(value, b.contentRect.height,
+                                           b.padding.top + b.padding.bottom + b.border.top + b.border.bottom,
+                                           styleVal(node, Prop::BoxSizing) == "border-box",
+                                           std::max(0.0f, node->availableHeight), fontSize);
 }
 
 // The uncached walks. Callers go through the caching wrappers below — the
@@ -170,6 +213,20 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
 
 float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
                             float available, TextMetrics& metrics) {
+    if (isCalcSize(keyword)) {
+        // calc-size(<basis>, <sum of `size`>): the basis first.
+        std::string basis = keyword.substr(10, topLevelComma(keyword, 10) - 10);
+        while (!basis.empty() && basis.back() == ' ') basis.pop_back();
+        basis.erase(0, std::min(basis.find_first_not_of(' '), basis.size()));
+        float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
+        const bool fills = basis == "auto" || basis == "stretch" || basis == "any";
+        const float size = fills ? std::max(0.0f, available)
+            : isIntrinsicSizingKeyword(basis) ? intrinsicKeywordWidth(node, basis, available, metrics)
+                                              : resolveLength(basis, available, fs);
+        const LayoutBox& b = node->box;
+        return resolveCalcSize(keyword, size, b.padding.left + b.padding.right + b.border.left + b.border.right,
+                               styleVal(node, Prop::BoxSizing) == "border-box", available, fs);
+    }
     if (keyword == "min-content") return computeMinContentWidth(node, metrics);
     const float maxC = computeMaxContentWidth(node, metrics);
     if (keyword == "max-content") return maxC;
@@ -179,6 +236,7 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
 
 static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
+    if (math::isMathRoot(node)) return math::mathContentWidth(node, metrics);
 
     // Replaced elements (<input>, <canvas>, <svg>, etc.) report their content
     // size via intrinsicSize() rather than having children to measure. Without
@@ -197,10 +255,11 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         float iw = 0, ih = 0;
         if (node->intrinsicSize(iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
-            if (wVal.empty() || wVal == "auto") return iw;
             if (wVal.find('%') != std::string::npos) return 0.0f;
             float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
             if (fs <= 0.0f) fs = 16.0f;
+            if (wVal.empty() || wVal == "auto" || isIntrinsicSizingKeyword(wVal))
+                return replacedAutoWidth(node, iw, fs);
             return resolveLength(wVal, 0.0f, fs);
         }
     }
@@ -216,6 +275,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             computeTableIntrinsicWidths(node, metrics, minW, maxW);
             return minW;
         }
+        if (d == "grid" || d == "inline-grid") return gridIntrinsicWidth(node, metrics, false);
     }
 
     if (isOneUnbreakableLine(node)) return computeMaxContentWidth(node, metrics);
@@ -370,6 +430,8 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 float w = resolveLength(wVal, 0, childFontSize);
                 childMin = (styleVal(child, Prop::BoxSizing) == "border-box")
                     ? w + mh : w + ph + bh + mh;
+            } else if (isCompressible(child, Prop::Width, Prop::MaxWidth)) {
+                childMin = ph + bh + mh;
             } else {
                 childMin = computeMinContentWidth(child, metrics) + ph + bh + mh;
             }
@@ -410,6 +472,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
 
 static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
+    if (math::isMathRoot(node)) return math::mathContentWidth(node, metrics);
 
     // Replaced elements report their own content width via intrinsicSize().
     // See the same note in computeMinContentWidth above.
@@ -417,10 +480,11 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         float iw = 0, ih = 0;
         if (node->intrinsicSize(iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
-            if (wVal.empty() || wVal == "auto") return iw;
             if (wVal.find('%') != std::string::npos) return 0.0f;
             float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
             if (fs <= 0.0f) fs = 16.0f;
+            if (wVal.empty() || wVal == "auto" || isIntrinsicSizingKeyword(wVal))
+                return replacedAutoWidth(node, iw, fs);
             return resolveLength(wVal, 0.0f, fs);
         }
     }
@@ -437,7 +501,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         // below would collapse a fixed-track grid (auto-width items measure
         // 0) or undercount a multi-column one.
         if (d == "grid" || d == "inline-grid") {
-            return gridMaxContentWidth(node, metrics);
+            return gridIntrinsicWidth(node, metrics, true);
         }
     }
 

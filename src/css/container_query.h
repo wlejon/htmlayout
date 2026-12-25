@@ -25,6 +25,12 @@
 
 namespace htmlayout::css {
 
+// scroll-state() asks a container (ElementRef::computedStyleValue) for this
+// and the feature's name: "stuck", "snapped", "scrollable", "scrolled". The
+// answer is every value of the feature that holds, physical and logical ("top
+// block-start y block"), empty for none.
+inline constexpr std::string_view kScrollStatePrefix = "-hl-scroll-state-";
+
 // What one query container offers the evaluator.
 struct ContainerQueryEnv {
     float inlineSize = 0;
@@ -47,11 +53,12 @@ public:
     // needs a size container; a style query can be answered by any element.
     bool usesSize() const { return usesSize_; }
     bool usesStyle() const { return usesStyle_; }
+    bool usesScrollState() const { return usesScrollState_; }
 
     // True only when the condition evaluates to true (not unknown).
     bool matches(const ContainerQueryEnv& env) const;
 
-    enum class Kind { Not, And, Or, Size, Style, Unknown };
+    enum class Kind { Not, And, Or, Size, Style, ScrollState, Unknown };
     enum class Cmp { Lt, Le, Gt, Ge, Eq };
     enum class Feature { Width, Height, InlineSize, BlockSize, AspectRatio, Orientation };
     struct Value {
@@ -85,6 +92,7 @@ private:
     int root_ = -1;
     bool usesSize_ = false;
     bool usesStyle_ = false;
+    bool usesScrollState_ = false;
     friend class ContainerConditionParser;
 };
 

@@ -106,6 +106,9 @@ const std::vector<PropertyDef>& knownProperties() {
         {"hyphenate-character",       "auto",         true},
         {"hyphenate-limit-chars",     "auto",         true},
         {"line-break",                "auto",         true},
+        {"math-style",                "normal",       true},   // MathML Core (css/mathml.h)
+        {"math-shift",                "normal",       true},
+        {"math-depth",                "0",            true},
         {"initial-letter",            "normal",       false},
         {"-webkit-text-fill-color",   "currentcolor", true},
         {"-webkit-text-stroke-width", "0",            true},
@@ -242,6 +245,23 @@ const std::vector<PropertyDef>& knownProperties() {
         {"column-rule-color", "currentcolor", false},
         {"column-fill",       "balance",    false},
         {"column-span",       "none",       false},
+        // CSS Fragmentation, which the columns are broken by.
+        {"break-before",      "auto",       false},
+        {"break-after",       "auto",       false},
+        {"break-inside",      "auto",       false},
+        {"orphans",           "2",          true},
+        {"widows",            "2",          true},
+        {"box-decoration-break", "slice",   false},
+        // CSS Sizing 4 and Values 5: a control as large as what is in it, and
+        // whether auto and the content keywords interpolate with lengths.
+        {"field-sizing",      "fixed",      false},
+        {"interpolate-size",  "numeric-only", true},
+        // CSS Overflow 4 and 5.
+        {"scrollbar-gutter",  "auto",       false},
+        {"scroll-target-group", "none",     false},
+        {"scroll-marker-group", "none",     false},
+        // CSS Position 4: whether the element is kept in the top layer.
+        {"overlay",           "none",       false},
 
         // CSS Shapes (float exclusion geometry)
         {"shape-outside",     "none",       false},
@@ -302,6 +322,25 @@ const std::vector<PropertyDef>& knownProperties() {
         {"mask-size",         "auto",       false},
         {"mask-position",     "0% 0%",      false},
         {"mask-repeat",       "repeat",     false},
+        {"mask-origin",       "border-box", false},
+        {"mask-clip",         "border-box", false},
+        {"mask-composite",    "add",        false},
+        {"mask-mode",         "match-source", false},
+        {"mask-border-source", "none",      false},
+        {"mask-border-slice", "0",          false},
+        {"mask-border-width", "auto",       false},
+        {"mask-border-outset", "0",         false},
+        {"mask-border-repeat", "stretch",   false},
+        {"mask-border-mode",  "alpha",      false},
+        // CSS Borders 4: what a rounded corner's curve is.
+        {"corner-top-left-shape",     "round", false},
+        {"corner-top-right-shape",    "round", false},
+        {"corner-bottom-right-shape", "round", false},
+        {"corner-bottom-left-shape",  "round", false},
+        // Lengths come out of the cascade scaled by it (css/zoom.h).
+        {"zoom",              "1",          false},
+        {"overscroll-behavior-x", "auto",   false},
+        {"overscroll-behavior-y", "auto",   false},
         {"mix-blend-mode",    "normal",     false},
         {"isolation",         "auto",       false},
         // CSS Scroll Snap 1's insets for scrolling a box into view: the
@@ -415,6 +454,27 @@ const std::vector<PropertyDef>& knownProperties() {
         {"marker-start",       "none",      true},
         {"marker-mid",         "none",      true},
         {"marker-end",         "none",      true},
+        // The rest a shape, a filter primitive or a drawing hint takes.
+        {"vector-effect",      "none",      false},
+        {"transform-box",      "view-box",  false},
+        {"flood-color",        "black",     false},
+        {"flood-opacity",      "1",         false},
+        {"lighting-color",     "white",     false},
+        {"color-interpolation", "srgb",     true},
+        {"color-interpolation-filters", "linearrgb", true},
+        {"shape-rendering",    "auto",      true},
+        {"text-rendering",     "auto",      true},
+        // SVG 2 geometry properties. A shape's attributes of these names are
+        // not seeded (a path's `d` is long): who draws or reports the shape
+        // reads the attribute where the style has none.
+        {"cx",                 "0px",       false},
+        {"cy",                 "0px",       false},
+        {"r",                  "0px",       false},
+        {"rx",                 "auto",      false},
+        {"ry",                 "auto",      false},
+        {"x",                  "0px",       false},
+        {"y",                  "0px",       false},
+        {"d",                  "none",      false},
     };
     return props;
 }
@@ -478,7 +538,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "text-decoration",
         "list-style", "columns", "column-rule", "overflow", "container",
         "line-clamp",
-        "grid-area", "grid-column", "grid-row", "grid-template",
+        "grid", "grid-area", "grid-column", "grid-row", "grid-template",
         "place-content", "place-items", "place-self",
         // Logical properties (remapped to physical / logical longhands below).
         "block-size", "inline-size", "min-block-size", "min-inline-size",
@@ -502,6 +562,8 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
+        "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
+        "corner-shape", "overscroll-behavior", "mask-border",
         "position-try",
         "mask", "-webkit-mask", "-webkit-text-stroke", "text-wrap", "text-emphasis", "scroll-padding", "scroll-margin",
     };
@@ -735,225 +797,6 @@ std::vector<ExpandedDecl> expandTransitionShorthand(const std::string& value) {
     }
     for (int k = 0; k < 5; ++k) out.push_back({kLonghands[k], lists[k]});
     return out;
-}
-
-std::vector<ExpandedDecl> expandBackgroundShorthand(const std::string& value) {
-    // CSS spec: 'background' shorthand resets all sub-properties.
-    // Multi-layer: comma-separated layers. Only the final layer may
-    // carry <bg-color>; earlier layers are images (or a final layer
-    // may also be color-only).
-    std::vector<ExpandedDecl> result = {
-        {"background-color", "transparent"},
-        {"background-image", "none"},
-        {"background-position", "0% 0%"},
-        {"background-size", "auto"},
-        {"background-repeat", "repeat"},
-        {"background-clip", "border-box"},
-        {"background-origin", "padding-box"},
-    };
-
-    if (value.empty() || value == "none") return result;
-    if (value == "transparent") {
-        result[0].value = "transparent";
-        return result;
-    }
-
-    // Split top-level (paren/quote-aware) commas into layers.
-    std::vector<std::string> layers;
-    {
-        std::string cur;
-        int depth = 0;
-        bool inQ = false;
-        char qc = 0;
-        for (size_t i = 0; i < value.size(); ++i) {
-            char c = value[i];
-            if (inQ) { cur += c; if (c == qc) inQ = false; continue; }
-            if (c == '"' || c == '\'') { inQ = true; qc = c; cur += c; continue; }
-            if (c == '(') { ++depth; cur += c; continue; }
-            if (c == ')') { --depth; cur += c; continue; }
-            if (c == ',' && depth == 0) {
-                layers.push_back(cur);
-                cur.clear();
-                continue;
-            }
-            cur += c;
-        }
-        if (!cur.empty() || !layers.empty()) layers.push_back(cur);
-    }
-
-    auto trim = [](std::string& s) {
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
-    };
-
-    auto isPositionKeyword = [](const std::string& l) {
-        return l == "left" || l == "right" || l == "top" ||
-               l == "bottom" || l == "center";
-    };
-    auto isLengthOrPercent = [](const std::string& t) {
-        if (t.empty()) return false;
-        // A length/percent/calc value (or "0", or "auto" handled separately)
-        char c0 = t[0];
-        if (c0 == '-' || c0 == '+' || c0 == '.' || std::isdigit(static_cast<unsigned char>(c0))) return true;
-        if (t.size() >= 5 && t.substr(0, 5) == "calc(") return true;
-        return false;
-    };
-
-    // Per-layer values
-    std::vector<std::string> layerImages;
-    std::vector<std::string> layerPositions;
-    std::vector<std::string> layerSizes;
-    std::vector<std::string> layerRepeats;
-    std::vector<std::string> layerClips;
-    std::vector<std::string> layerOrigins;
-
-    std::string layerColor; // only legal on the last layer
-    size_t numLayers = layers.size();
-    for (size_t li = 0; li < numLayers; ++li) {
-        std::string layer = layers[li];
-        trim(layer);
-
-        // Tokenize this layer (whitespace, paren-aware)
-        std::vector<std::string> toks;
-        {
-            std::string t;
-            int depth = 0;
-            bool inQ = false;
-            char qc = 0;
-            for (size_t i = 0; i < layer.size(); ++i) {
-                char c = layer[i];
-                if (inQ) { t += c; if (c == qc) inQ = false; continue; }
-                if (c == '"' || c == '\'') { inQ = true; qc = c; t += c; continue; }
-                if (c == '(') { ++depth; t += c; continue; }
-                if (c == ')') { --depth; t += c; continue; }
-                if (depth == 0 && std::isspace(static_cast<unsigned char>(c))) {
-                    if (!t.empty()) { toks.push_back(t); t.clear(); }
-                    continue;
-                }
-                // The position/size separator '/' may be written without
-                // surrounding spaces (`center/contain`). Emit it as its own
-                // token so the slash handling below sees it. Only at depth 0
-                // (paths inside url(...) keep their slashes).
-                if (depth == 0 && c == '/') {
-                    if (!t.empty()) { toks.push_back(t); t.clear(); }
-                    toks.push_back("/");
-                    continue;
-                }
-                t += c;
-            }
-            if (!t.empty()) toks.push_back(t);
-        }
-
-        std::string image;
-        std::vector<std::string> positionToks;
-        std::vector<std::string> sizeToks;
-        std::string repeat;
-        std::string clip;
-        std::string origin;
-        std::string color;
-
-        // Walk tokens; '/' separates position from size.
-        bool sawSlash = false;
-        int boxKeywordCount = 0;
-        for (size_t ti = 0; ti < toks.size(); ++ti) {
-            const std::string& t = toks[ti];
-            std::string lower = t;
-            for (auto& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-
-            if (t == "/") { sawSlash = true; continue; }
-
-            if (lower.substr(0, 4) == "url(" ||
-                lower.substr(0, 16) == "linear-gradient(" ||
-                lower.substr(0, 16) == "radial-gradient(" ||
-                lower.substr(0, 15) == "conic-gradient(" ||
-                lower.substr(0, 26) == "repeating-linear-gradient(" ||
-                lower.substr(0, 26) == "repeating-radial-gradient(" ||
-                lower.substr(0, 25) == "repeating-conic-gradient(" ||
-                lower.substr(0, 6) == "image(" ||
-                lower == "none") {
-                image = (lower == "none") ? "none" : t;
-                continue;
-            }
-            if (lower == "repeat" || lower == "no-repeat" || lower == "repeat-x" ||
-                lower == "repeat-y" || lower == "space" || lower == "round") {
-                repeat = lower;
-                continue;
-            }
-            if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
-                // First box keyword sets origin (and clip), second sets clip.
-                if (boxKeywordCount == 0) { origin = lower; clip = lower; }
-                else clip = lower;
-                ++boxKeywordCount;
-                continue;
-            }
-            if (lower == "fixed" || lower == "scroll" || lower == "local") {
-                // background-attachment — not tracked separately yet, ignore.
-                continue;
-            }
-            if (sawSlash) {
-                if (lower == "auto" || lower == "cover" || lower == "contain" ||
-                    isLengthOrPercent(t)) {
-                    sizeToks.push_back(t);
-                    continue;
-                }
-            }
-            if (isPositionKeyword(lower) || isLengthOrPercent(t)) {
-                positionToks.push_back(t);
-                continue;
-            }
-            // Anything else: candidate color (only valid on last layer).
-            if (li + 1 == numLayers) {
-                if (color.empty()) color = t;
-                else color += " " + t; // e.g. rgb(...) already one token
-            }
-        }
-
-        if (image.empty()) image = "none";
-        std::string position;
-        if (positionToks.empty()) position = "0% 0%";
-        else if (positionToks.size() == 1) position = positionToks[0];
-        else {
-            position = positionToks[0];
-            for (size_t k = 1; k < positionToks.size(); ++k) position += " " + positionToks[k];
-        }
-        std::string size;
-        if (sizeToks.empty()) size = "auto";
-        else if (sizeToks.size() == 1) size = sizeToks[0];
-        else {
-            size = sizeToks[0];
-            for (size_t k = 1; k < sizeToks.size(); ++k) size += " " + sizeToks[k];
-        }
-        if (repeat.empty()) repeat = "repeat";
-        if (origin.empty()) origin = "padding-box";
-        if (clip.empty()) clip = "border-box";
-
-        layerImages.push_back(image);
-        layerPositions.push_back(position);
-        layerSizes.push_back(size);
-        layerRepeats.push_back(repeat);
-        layerOrigins.push_back(origin);
-        layerClips.push_back(clip);
-        if (li + 1 == numLayers) layerColor = color;
-    }
-
-    auto join = [](const std::vector<std::string>& v) {
-        std::string s;
-        for (size_t i = 0; i < v.size(); ++i) {
-            if (i) s += ", ";
-            s += v[i];
-        }
-        return s;
-    };
-
-    if (!layerColor.empty()) result[0].value = layerColor;
-    result[1].value = join(layerImages);
-    result[2].value = join(layerPositions);
-    result[3].value = join(layerSizes);
-    result[4].value = join(layerRepeats);
-    result[5].value = join(layerClips);
-    result[6].value = join(layerOrigins);
-
-    return result;
 }
 
 } // namespace htmlayout::css

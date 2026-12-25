@@ -1,8 +1,13 @@
 #include "css/cascade.h"
 #include "css/cascade_internal.h"
+#include "css/math_functions.h"
+#include "css/mathml.h"
 #include "css/properties.h"
+#include "css/value_functions.h"
+#include "css/zoom.h"
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <unordered_set>
@@ -19,135 +24,23 @@ bool isCustomProperty(const std::string& name) {
     return name.size() >= 2 && name[0] == '-' && name[1] == '-';
 }
 
-// Resolve var() references in a value string, using the current style and parent.
-// Supports var(--name) and var(--name, fallback).
-// Resolves nested var() in fallbacks.
-// Uses a visited set to detect cycles per CSS Variables L1 spec —
-// a cyclic reference produces the guaranteed-invalid value (empty string).
-// `invalid` is set when any reference substitutes the guaranteed-invalid value
-// (an unset or cyclic variable with no fallback): the declaration is then
-// invalid at computed-value time and acts as `unset`.
-constexpr int kMaxVarDepth = 64;
-constexpr size_t kMaxVarResultBytes = 128 * 1024;
-
-std::string resolveVarReferences(const std::string& value,
-                                  const ComputedStyle& style,
-                                  const ComputedStyle* parentStyle,
-                                  std::unordered_set<std::string>& visiting,
-                                  bool& invalid,
-                                  int depth,
-                                  size_t& budget) {
-    if (depth >= kMaxVarDepth || budget == 0) {
-        invalid = true;
-        return {};
+// A registered custom property after substitution: a value that is not of its
+// syntax is what `unset` makes of it (css-properties-values-api-1 §2.4).
+void computeRegistered(const std::string& name, std::string& value, const ComputedStyle& style,
+                       const ComputedStyle* parentStyle) {
+    if (!style.registered) return;
+    const auto syntax = style.registered->syntax.find(name);
+    if (syntax == style.registered->syntax.end()) return;
+    if (syntax->second != "*") foldMath(value);
+    if (!trimmed(value).empty() && matchesSyntax(value, syntax->second)) return;
+    value.clear();
+    const std::string* from = nullptr;
+    if (parentStyle && !style.registered->ownOnly.count(name)) from = parentStyle->customProperty(name);
+    if (!from) {
+        const auto initial = style.registered->initials.find(name);
+        if (initial != style.registered->initials.end()) from = &initial->second;
     }
-    std::string result;
-    // A nested resolution has already charged `budget` for every byte it
-    // produced (each byte is charged once, where it is copied from a value),
-    // so its result is appended as is; charging it again here would halve the
-    // limit for anything reached through var().
-    auto appendBounded = [&](const std::string& s) { result += s; };
-    size_t i = 0;
-    while (i < value.size() && !invalid) {
-        // Look for "var("
-        if (i + 3 < value.size() && value.compare(i, 4, "var(") == 0) {
-            i += 4; // skip "var("
-            // Find the matching closing paren, respecting nesting
-            int parenDepth = 1;
-            size_t argStart = i;
-            while (i < value.size() && parenDepth > 0) {
-                if (value[i] == '(') parenDepth++;
-                else if (value[i] == ')') parenDepth--;
-                if (parenDepth > 0) i++;
-            }
-            std::string args = value.substr(argStart, i - argStart);
-            if (i < value.size()) i++; // skip ')'
-
-            // Split args into variable name and optional fallback
-            // Find first comma not inside parens
-            std::string varName, fallback;
-            int pd = 0;
-            size_t commaPos = std::string::npos;
-            for (size_t j = 0; j < args.size(); j++) {
-                if (args[j] == '(') pd++;
-                else if (args[j] == ')') pd--;
-                else if (args[j] == ',' && pd == 0) {
-                    commaPos = j;
-                    break;
-                }
-            }
-            if (commaPos != std::string::npos) {
-                varName = args.substr(0, commaPos);
-                fallback = args.substr(commaPos + 1);
-                // Trim whitespace
-                while (!varName.empty() && varName.back() == ' ') varName.pop_back();
-                while (!fallback.empty() && fallback.front() == ' ') fallback.erase(fallback.begin());
-            } else {
-                varName = args;
-                while (!varName.empty() && varName.back() == ' ') varName.pop_back();
-            }
-            while (!varName.empty() && varName.front() == ' ') varName.erase(varName.begin());
-
-            // Cycle detection: if we're already resolving this variable, it's a cycle
-            if (visiting.count(varName)) {
-                // Guaranteed-invalid value per CSS Variables L1 spec
-                // Try fallback if available, otherwise empty
-                if (!fallback.empty()) {
-                    appendBounded(resolveVarReferences(fallback, style, parentStyle, visiting, invalid, depth + 1, budget));
-                } else {
-                    invalid = true;
-                }
-                continue;
-            }
-
-            // Look up the variable: the element's own declaration, then the
-            // inherited set it was handed (see ComputedStyle::customProperty),
-            // then — for a caller that supplied a parent style without wiring
-            // the inherited set — the parent's view of it.
-            std::string resolved;
-            if (const std::string* own = style.customProperty(varName); own && !own->empty()) {
-                resolved = *own;
-            } else if (parentStyle) {
-                if (const std::string* pv = parentStyle->customProperty(varName); pv && !pv->empty())
-                    resolved = *pv;
-            }
-
-            if (resolved.empty()) {
-                if (fallback.empty()) { invalid = true; continue; }
-                resolved = fallback;
-            }
-
-            // Recursively resolve any var() in the resolved value, tracking this variable
-            visiting.insert(varName);
-            appendBounded(resolveVarReferences(resolved, style, parentStyle, visiting, invalid, depth + 1, budget));
-            visiting.erase(varName);
-        } else {
-            if (budget == 0) {
-                invalid = true;
-                break;
-            }
-            result += value[i++];
-            --budget;
-        }
-    }
-    return invalid ? std::string{} : result;
-}
-
-// Convenience overload that creates a fresh visited set
-std::string resolveVarReferences(const std::string& value,
-                                  const ComputedStyle& style,
-                                  const ComputedStyle* parentStyle,
-                                  bool& invalid) {
-    std::unordered_set<std::string> visiting;
-    size_t budget = kMaxVarResultBytes;
-    return resolveVarReferences(value, style, parentStyle, visiting, invalid, 0, budget);
-}
-
-std::string resolveVarReferences(const std::string& value,
-                                  const ComputedStyle& style,
-                                  const ComputedStyle* parentStyle) {
-    bool invalid = false;
-    return resolveVarReferences(value, style, parentStyle, invalid);
+    if (from) value = *from;
 }
 
 // The value a property takes when its declaration is `unset`: the parent's
@@ -277,6 +170,7 @@ void blockify(ComputedStyle& style, const ComputedStyle* parentStyle) {
         else if (d == "inline-flex") style["display"] = "flex";
         else if (d == "inline-grid") style["display"] = "grid";
         else if (d == "-webkit-inline-box") style["display"] = "-webkit-box";
+        else if (d == "math" || d == "inline math") style["display"] = "block math";
     }
 }
 
@@ -317,7 +211,7 @@ void resolveInlineLogical(ComputedStyle& style) {
 
 std::string substituteVars(const std::string& value, const ComputedStyle& style, const ComputedStyle* parentStyle) {
     bool invalid = false;
-    const std::string out = resolveVarReferences(value, style, parentStyle, invalid);
+    const std::string out = resolveValueFunctions(value, {style, parentStyle, nullptr, nullptr, {}}, invalid);
     return invalid ? "unset" : out;
 }
 
@@ -377,14 +271,17 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         }
     }
 
-    // 1a. The matched rules' declarations, in source order.
+    // 1a. The matched rules' declarations, in the order matchRules() gave,
+    //     which is the last thing they are told apart by.
+    size_t position = 0;
     for (uint32_t ruleIdx : rules) {
         const auto& rule = rules_[ruleIdx];
+        ++position;
         for (auto& decl : rule.declarations) {
             if (decl.problem == DeclarationProblem::BadValue) continue;
             matched.push_back({
                 &decl.property, &decl.value, decl.important,
-                rule.selector.specificity, rule.order, false,
+                rule.selector.specificity, position, false,
                 rule.layerOrder < 0 ? -1 : layerRanks_[static_cast<size_t>(rule.layerOrder)],
                 rule.origin
             });
@@ -427,6 +324,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     // down, by pointer (see ComputedStyle). Wired before any declaration is
     // applied because shorthand substitution in 4b already resolves var().
     if (parentStyle) style.inheritedVars = parentStyle->varsForChildren();
+    style.registered = registeredVars();
     // 4a. Custom properties first — they never expand, and shorthand
     //     substitution in 4b needs their final values.
     for (auto& m : matched) {
@@ -467,9 +365,9 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         const std::string* valPtr = m.value;
         std::string substituted;
         bool wasSubstituted = false;
-        if (valPtr->find("var(") != std::string::npos) {
+        if (hasValueFunctions(*valPtr)) {
             bool invalid = false;
-            substituted = resolveVarReferences(*valPtr, style, parentStyle, invalid);
+            substituted = resolveValueFunctions(*valPtr, {style, parentStyle, &elem, this, *m.property}, invalid);
             // Invalid at computed-value time: the declaration acts as `unset`
             // (step 5 resolves it), not as the empty string it substituted to.
             if (invalid) substituted = "unset";
@@ -485,6 +383,11 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     }
 
     // 5. Resolve inherit/initial/unset/revert keywords
+    // (`inherit` on a registered property that does not inherit still takes
+    // the parent's value; `unset` and `revert` do not.)
+    auto inheritsHere = [&](const std::string& prop) {
+        return isInherited(prop) && !(style.registered && style.registered->ownOnly.count(prop));
+    };
     auto parentValueOf = [&](const std::string& prop, std::string& outVal) -> bool {
         if (!parentStyle) return false;
         if (isCustomProperty(prop)) {
@@ -501,10 +404,12 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         }
         return false;
     };
+    std::vector<std::string_view> fromParent;  // zoomed as the parent is (css/zoom.h)
     for (auto& [prop, val] : style) {
         if (val == "inherit") {
             // Force inheritance regardless of whether property normally inherits
             if (!parentValueOf(prop, val)) val = initialValue(prop);
+            else fromParent.push_back(prop);
         } else if (val == "initial") {
             val = initialValue(prop);
         } else if (val == "revert") {
@@ -512,15 +417,15 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             auto it = uaStyle.find(prop);
             if (it != uaStyle.end()) {
                 val = it->second;
-            } else if (isInherited(prop) && parentValueOf(prop, val)) {
-                // inherited from parent
+            } else if (inheritsHere(prop) && parentValueOf(prop, val)) {
+                fromParent.push_back(prop);
             } else {
                 val = initialValue(prop);
             }
         } else if (val == "unset") {
             // unset: if inherited property -> inherit, else -> initial
-            if (isInherited(prop) && parentValueOf(prop, val)) {
-                // inherited from parent
+            if (inheritsHere(prop) && parentValueOf(prop, val)) {
+                fromParent.push_back(prop);
             } else {
                 val = initialValue(prop);
             }
@@ -539,18 +444,23 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    a unitless non-zero number (e.g. --x:20 → width:var(--x)); "20" is not
     //    a valid <length>, so width falls back to its initial value (auto).
     for (auto& [prop, val] : style) {
-        bool hadVar = val.find("var(") != std::string::npos;
-        if (hadVar) {
+        const bool custom = isCustomProperty(prop);
+        if (hasValueFunctions(val)) {
             bool invalid = false;
-            val = resolveVarReferences(val, style, parentStyle, invalid);
-            if (invalid && !isCustomProperty(prop)) { val = unsetValue(prop, parentStyle); continue; }
+            std::string out = resolveValueFunctions(val, {style, parentStyle, &elem, this, prop}, invalid);
+            val = std::move(out);
+            if (custom) computeRegistered(prop, val, style, parentStyle);
+            if (invalid && !custom) { val = unsetValue(prop, parentStyle); continue; }
+        } else if (custom) {
+            computeRegistered(prop, val, style, parentStyle);
+            continue;
         }
         // Values substituted during shorthand application (4b) already lost
         // their var() marker but still need IACVT validation below.
         else if (std::find(substitutedProps.begin(), substitutedProps.end(),
                            std::string_view(prop)) == substitutedProps.end()) continue;
 
-        if (isCustomProperty(prop)) continue;
+        if (custom) continue;
         // Is the substituted value a bare non-zero number (no unit / percent)?
         // Only length-valued properties treat that as invalid — properties that
         // legitimately take unitless numbers (line-height, z-index, opacity,
@@ -575,6 +485,9 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         }
     }
 
+    // 7b. `zoom` scales the element's own lengths, and below what it inherits.
+    const double zoom = zoomDeclared(style, parentStyle, fromParent);
+
     // Whether this element itself carries a font-size declaration (as opposed
     // to inheriting one in step 8) — the monospace default-size quirk below
     // needs the distinction.
@@ -597,7 +510,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             if (style.find(name) == style.end()) {
                 auto it = parentStyle->find(name);
                 if (it != parentStyle->end()) {
-                    style[name] = it->second;
+                    style[name] = zoom == 1 ? it->second : scaleLengths(it->second, zoom);
                 }
             }
         }
@@ -642,7 +555,7 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
                 for (char& c : fam)
                     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
-            style["font-size"] = (fam == "monospace") ? "13px" : "16px";
+            style["font-size"] = cssNumber((fam == "monospace" ? 13 : 16) * totalZoom(&style)) + "px";
             fontSizeFresh = true;
         }
     }
@@ -695,6 +608,9 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
     //    do not apply — it collapses to a zero-size box instead of honouring
     //    its inset/size properties.
     blockify(style, parentStyle);
+    // An element of MathML has no contents to stand for it (MathML Core §4.1).
+    if (auto d = style.find("display"); d != style.end() && d->second == "contents" && isMathElement(elem.tagName()))
+        d->second = "none";
     if (elem.tagName() == "input" || elem.tagName() == "INPUT") keepNativeMark(style, elem);
 
     // 9c. The viewer's adjustments over the page's style (user_style.h):
@@ -780,6 +696,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     if (bucket == pseudoRules_.end()) return {};
     const TransitionPart part = named == std::string::npos ? TransitionPart{} : transitionPart(pseudoName, named);
 
+    int distance = INT_MAX;  // to the scoping root of the rule last asked about
     auto applies = [&](const ScopedRule& rule) {
         // Pseudo-elements have no starting style here.
         if (rule.startingStyle) return false;
@@ -789,7 +706,9 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
         // The selector with the pseudo-element already stripped from its
         // subject (classifyLastRule); an empty subject matches everything.
-        if (!rule.pseudoSelector.matches(elem)) return false;
+        distance = INT_MAX;
+        if (rule.limits ? !matchesInScope(*rule.limits, rule.pseudoSelector, elem, distance)
+                        : !rule.pseudoSelector.matches(elem)) return false;
         // A pseudo-element's query container is the nearest container among
         // its originating element and that element's ancestors.
         return containerQueriesHold(elem, rule.containerQueries, /*fromSelf=*/true, &elemStyle);
@@ -813,15 +732,24 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         if (!generatesBox) return {};
     }
 
-    std::vector<MatchedDecl> matched;
+    std::vector<uint32_t> applying;
+    std::vector<int> distances;
     for (size_t ruleIdx : bucket->second) {
+        if (!applies(rules_[ruleIdx])) continue;
+        applying.push_back(static_cast<uint32_t>(ruleIdx));
+        distances.push_back(distance);
+    }
+    if (usesScopes_) orderByScope(applying, distances);
+    std::vector<MatchedDecl> matched;
+    size_t position = 0;
+    for (uint32_t ruleIdx : applying) {
         const auto& rule = rules_[ruleIdx];
-        if (!applies(rule)) continue;
+        ++position;
         for (auto& decl : rule.declarations) {
             if (decl.problem == DeclarationProblem::BadValue) continue;
             matched.push_back({
                 &decl.property, &decl.value, decl.important,
-                rule.selector.specificity, rule.order,
+                rule.selector.specificity, position,
                 rule.layerOrder < 0 ? -1 : layerRanks_[static_cast<size_t>(rule.layerOrder)],
                 rule.origin
             });
@@ -842,18 +770,32 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     // `background: var(--rim)` on a ::after otherwise reached paint unparsed.
     ComputedStyle style;
     style.inheritedVars = elemStyle.varsForChildren();
+    style.registered = registeredVars();
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) style[*m.property] = *m.value;
     }
+    for (auto& [prop, val] : style) {
+        if (hasValueFunctions(val)) {
+            bool invalid = false;
+            std::string out = resolveValueFunctions(val, {style, &elemStyle, &elem, this, prop}, invalid);
+            val = std::move(out);
+        }
+        computeRegistered(prop, val, style, &elemStyle);
+    }
+    std::vector<std::string_view> fromElement;  // zoomed as the element is
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) continue;
-        if (m.value->find("var(") == std::string::npos) {
-            for (auto& e : expandShorthand(*m.property, *m.value))
-                style[e.property] = pseudoValue(e.property, e.value, elemStyle);
+        if (!hasValueFunctions(*m.value)) {
+            for (auto& e : expandShorthand(*m.property, *m.value)) {
+                const bool taken = e.value == "inherit" || (e.value == "unset" && isInherited(e.property));
+                const auto at = style.insert_or_assign(e.property, pseudoValue(e.property, e.value, elemStyle)).first;
+                std::erase(fromElement, std::string_view(at->first));
+                if (taken) fromElement.push_back(at->first);
+            }
             continue;
         }
         bool invalid = false;
-        std::string substituted = resolveVarReferences(*m.value, style, &elemStyle, invalid);
+        std::string substituted = resolveValueFunctions(*m.value, {style, &elemStyle, &elem, this, *m.property}, invalid);
         if (invalid) {
             // Invalid at computed-value time: `unset`, against the originating element.
             for (auto& e : expandShorthand(*m.property, "unset"))
@@ -862,6 +804,8 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         }
         for (auto& e : expandShorthand(*m.property, substituted)) style[e.property] = e.value;
     }
+
+    const double zoom = zoomDeclared(style, &elemStyle, fromElement);
 
     // Resolve inline-axis logical properties to physical sides before the
     // defaults-fill loop below stores every non-inherited property (which would
@@ -879,7 +823,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
             if (prop.inherited) {
                 auto it = elemStyle.find(prop.name);
                 if (it != elemStyle.end()) {
-                    style[prop.name] = it->second;
+                    style[prop.name] = zoom == 1 ? it->second : scaleLengths(it->second, zoom);
                 } else {
                     style[prop.name] = prop.initialValue;
                 }

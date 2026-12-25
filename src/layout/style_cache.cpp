@@ -49,10 +49,11 @@ void endStyleCachePass() { g_passActive = false; }
 // BFC; so to layout it is an inline-block. Every display read comes through
 // styleVal(), so mapping it here covers all of them. The consumer's
 // ComputedStyle keeps the authored value (line_clamp.cpp reads it there to
-// recognise the legacy -webkit-line-clamp box).
+// recognise the legacy -webkit-line-clamp box). `math` is inline-level too; a
+// `block math` is a block.
 static const std::string* layoutDisplay(const std::string* v) {
     static const std::string kInlineBlock = "inline-block";
-    return *v == "-webkit-inline-box" ? &kInlineBlock : v;
+    return *v == "-webkit-inline-box" || *v == "math" || *v == "inline math" ? &kInlineBlock : v;
 }
 
 const std::string& styleValLive(const LayoutNode* node, Prop p) {
@@ -112,8 +113,12 @@ void buildStyleCache(const LayoutNode* node) {
     // never set costs a read exactly what a set one does. That is what removes the
     // miss path — and 72% of layout's reads were misses, each paying a failed probe
     // and then a second hash lookup in the property registry to find this value.
-    const auto& initial = initialValues();
-    for (size_t i = 0; i < kPropCount; i++) cache->slot[i] = &initial[i];
+    static const auto initial = [] {
+        decltype(NodeStyleCache::slot) t{};
+        for (size_t i = 0; i < kPropCount; i++) t[i] = &initialValues()[i];
+        return t;
+    }();
+    cache->slot = initial;
 
     // Then point the ones it did set at the live value. This is the only hashing
     // this node's style costs for the entire pass: once per property it actually

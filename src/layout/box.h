@@ -1,5 +1,6 @@
 #pragma once
 #include "css/cascade.h"
+#include "layout/flow_memo.h"
 #include "layout/layout_stats.h"
 #include "layout/style_props.h"
 #include <string>
@@ -50,6 +51,11 @@ struct PlacedTextRun {
 
 struct AnchorPlacement;   // layout/anchor.h
 struct AnchorState;
+struct GridUsed;          // layout/grid_used.h
+namespace math {          // layout/math/math_font.h
+class MathFont;
+struct MathPaint;
+}
 
 // The output of layout: a positioned box with resolved geometry
 struct LayoutBox {
@@ -115,6 +121,10 @@ struct LayoutBox {
         Edges margin, padding, border;
     };
     std::vector<PartBox> partBoxes;
+
+    // The border box of a block divided over columns, in each of them, about
+    // the top left of its whole border box. Empty for a box in one piece.
+    std::vector<Rect> fragments;
 
     // Needs re-layout. Set by markDirty()/markSubtreeDirty() when the node's
     // style, content or structure changed; cleared by layoutNode() once the
@@ -195,6 +205,13 @@ struct LayoutBox {
     // paints, and whether it is hidden. Shared by every copy of the box, so
     // followAnchor() on the node moves the consumer's copy too.
     std::shared_ptr<AnchorPlacement> anchor;
+
+    // The marks of a MathML box that are not text (stretched operators,
+    // radicals, fraction bars), about the origin of its content area.
+    std::shared_ptr<const math::MathPaint> math;
+
+    // A grid container's tracks and lines as laid out; null for every other box.
+    std::shared_ptr<const GridUsed> grid;
 
     // Full box dimensions including padding + border
     float fullWidth() const { return contentRect.width + padding.left + padding.right + border.left + border.right; }
@@ -441,19 +458,6 @@ struct LayoutNode {
     // every real (non-reused) item layout.
     float flexNaturalCross = -1.0f;
 
-    // Grid measure cache. Before it can size auto tracks a grid container lays
-    // every item out once at a rough guess at the column width, and reads the
-    // laid-out outer size back as the item's track contribution. That guess is
-    // essentially never the column width the tracks then resolve to, so the
-    // measure could never hit the reuse cache — every item re-laid its whole
-    // subtree here, every pass, before the real layout re-laid it again. The
-    // measure is a pure function of (subtree, style, width), so cache its two
-    // outputs keyed by the width they were taken at. Invalidated by the
-    // markDirty()/markSubtreeDirty() walks, like the flex cache above.
-    float gridMeasuredAtW = std::numeric_limits<float>::quiet_NaN();
-    float gridMeasuredOuterW = -1.0f;
-    float gridMeasuredOuterH = -1.0f;
-
     // What this node contributed to its grid container's row sizing, and the
     // content height it had, when it was last actually laid out at its resolved
     // column width. Same reason flexNaturalCross exists: align-stretch writes
@@ -467,16 +471,26 @@ struct LayoutNode {
     float gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
     float gridNaturalContentW = std::numeric_limits<float>::quiet_NaN();
 
-    // Whether this subtree contains any absolute/fixed element (the node
-    // itself included). Lets layoutAbsoluteElements() skip whole clean
-    // branches instead of reading position/display on every node each pass.
-    // Positioned elements themselves are still re-laid every pass — their
-    // containing block can move without any signal reaching them — so this
-    // only prunes branches with none. Invalidated (-1) by the same
-    // markDirty()/markSubtreeDirty() walks that keep the caches above honest;
-    // a position/display change is a layout-affecting style change, so it
-    // always arrives through one of them.
+    // What out-of-flow boxes this subtree contains. Lets
+    // layoutAbsoluteElements() skip whole clean branches. 0: none. 2: absolute
+    // ones, each against a containing block in here, so that nothing outside
+    // reaches them. 3: absolute ones still looking for a block above. 1: any
+    // other (fixed, anchored, on an offset-path, against a transformed box),
+    // placed again every pass. Invalidated (-1) by the markDirty()/
+    // markSubtreeDirty() walks, as the caches above are.
     int8_t subtreeHasPositioned = -1;
+
+    // A long run of block children, remembered (layout/long_flow.h), and this
+    // node's index in its parent's. The caller's children() decide.
+    std::unique_ptr<FlowMemo> flowMemo;
+    uint32_t flowIndex = 0xFFFFFFFFu;
+
+    // The last pass that derived this box and those of its children again, and
+    // the last that wrote boxes below it without going to each (cleared a
+    // hidden subtree, cut lines). A consumer copying the boxes out need only
+    // descend where one of them is currentLayoutPass().
+    uint32_t changedPass = 0;
+    uint32_t clearedPass = 0;
 
     // Kept from pass to pass by a box an anchor holds; null for every other.
     std::shared_ptr<AnchorState> anchorState;
@@ -574,6 +588,11 @@ struct TextMetrics {
                                 float fontSize,
                                 std::string_view fontWeight) {
         return lineHeight(fontFamily, fontSize, fontWeight);
+    }
+    // The face as MathML layout asks about it: glyphs, and the OpenType MATH
+    // table. Null leaves MathML to widths and the specification's fallbacks.
+    virtual std::shared_ptr<const math::MathFont> mathFont(std::string_view, float, std::string_view) {
+        return nullptr;
     }
 
     // -----------------------------------------------------------------------
@@ -922,6 +941,10 @@ void markDirty(LayoutNode* node);
 // nodes: a fresh layout tree, a new stylesheet, a resize of something the
 // layout tree can't see.
 void markSubtreeDirty(LayoutNode* node);
+
+// Where a node is hit moved while its box did not (a transform): the next pass
+// derives its hit bounds, and its ancestors', again.
+void markHitBoundsDirty(LayoutNode* node);
 
 // Monotonic counter, bumped once per layoutTree() call. See LayoutNode::lastLayoutPass.
 uint32_t currentLayoutPass();

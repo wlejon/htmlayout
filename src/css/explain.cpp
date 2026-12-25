@@ -3,6 +3,7 @@
 #include "css/cascade.h"
 #include "css/cascade_internal.h"
 #include "css/properties.h"
+#include "css/value_functions.h"
 
 #include <algorithm>
 
@@ -54,7 +55,11 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
         if (decl.property != property && !isLogical) {
             if (!isShorthandProperty(decl.property)) return;
             std::string value = decl.value;
-            if (value.find("var(") != std::string::npos) value = substituteVars(value, computed, parentStyle);
+            if (hasValueFunctions(value)) {
+                bool invalid = false;
+                value = resolveValueFunctions(value, {computed, parentStyle, &elem, this, decl.property}, invalid);
+                if (invalid) value = "unset";
+            }
             bool says = false;
             for (const ExpandedDecl& e : expandShorthand(decl.property, value)) {
                 if (e.property != property && (logical.empty() || e.property != logical)) continue;
@@ -81,8 +86,10 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
     }
     std::vector<uint32_t> rules;
     matchRules(elem, parentStyle, /*startingStyle=*/false, rules);
+    size_t position = 0;
     for (const uint32_t i : rules) {
         const ScopedRule& rule = rules_[i];
+        ++position;
         for (const Declaration& decl : rule.declarations) {
             ExplainedDeclaration d;
             d.selector = rule.selector.raw;
@@ -93,7 +100,7 @@ std::vector<ExplainedDeclaration> Cascade::explain(const ElementRef& elem, const
                 d.layer = layerNames_[static_cast<size_t>(rule.layerOrder)];
                 if (const size_t nul = d.layer.find('\0'); nul != std::string::npos) d.layer.replace(nul, std::string::npos, "(anonymous)");
             }
-            add(decl, rule.selector.specificity, rule.order,
+            add(decl, rule.selector.specificity, position,
                 rule.layerOrder < 0 ? -1 : layerRanks_[static_cast<size_t>(rule.layerOrder)], rule.origin, std::move(d));
         }
     }

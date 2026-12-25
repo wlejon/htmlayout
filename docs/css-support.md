@@ -26,7 +26,10 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 ### At-Rules & CSS Nesting
 
 - **`@layer`**: cascade layers with spec-compliant priority ordering (including `!important` reversal).
-- **`@container`**: container queries with named containers and size containment.
+- **`@container`**: container queries with named containers and size containment, `style()` and `scroll-state()` (`stuck`, `snapped`, `scrollable`, `scrolled`; the consumer answers for them through `ElementRef::computedStyleValue`, see `kScrollStatePrefix`).
+- **`@scope`**: with a root and a limit, and proximity in the cascade.
+- **`@property`**: syntax, inheritance and initial value; also `Cascade::registerProperty`.
+- **`@function`**: custom functions with defaults and local custom properties.
 - **`@media`**: media query evaluation (`min/max-width`, `min/max-height`, `orientation`, `resolution`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, range syntax, logical `or`), each against the consumer's `MediaContext`.
 - **`@supports`**: feature queries.
 - **Checked declarations** (`css/check.h`): the parser marks a declaration whose property is unknown, or whose value the property cannot take (keywords, colours and lengths are checked; the rest passes). One with such a value takes no part in the cascade. `Cascade::setProblemSink` is told of each, with its sheet (`Stylesheet::file`) and line.
@@ -46,6 +49,8 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
   - Supports multi-layer `background` with `position / size` slash syntax.
   - Supports `border-image` with `source slice / width / outset repeat` slash syntax; `border-image-*` longhands are registered with spec initial values (rendering the nine-slice is the consumer's job).
 - **Custom properties**: CSS Variables (`var()`) with fallback and inheritance, substituted before shorthand expansion.
+- **Value functions**: `if()`, typed `attr()`, `sibling-index()`, `sibling-count()`, `random()`, `progress()`, and in every calculation `round()`, `mod()`, `rem()`, `abs()`, `sign()`, the trigonometric functions, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`.
+- **`zoom`**: lengths of the computed values are scaled by the zooms of the element and its ancestors (`totalZoom`).
 - **Colors**:
   - Named colors, hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`.
   - `color()` for sRGB, Display P3, A98 RGB, ProPhoto RGB, Rec.2020, and XYZ spaces, plus `color-mix()` in any of those spaces with hue interpolation methods.
@@ -69,13 +74,14 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Flexbox**: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-content`, baseline alignment, grow/shrink, `gap`, `order`.
 - **CSS Grid**: templates with `fr` units and `minmax()`, `grid-template-areas`, `span N`, 1-based line placement, `grid-auto-flow`, `grid-auto-columns`/`rows`, auto-placement, `gap`, `justify-items`, `align-items`, `justify-self`, `align-self`.
 - **Table layout**: `table-row`, `table-cell`, `table-caption`, one- or two-value `border-spacing`, `border-collapse`, `rowspan`, `colspan`, `caption-side`, `vertical-align`.
-- **Multi-column layout**: `column-count`, `column-width`, `column-gap`, `column-span: all`, `break-before`/`break-after`.
+- **Multi-column layout**: `column-count`, `column-width`, `column-gap`, `column-span: all`, `break-before`/`break-after`/`break-inside` (`avoid` too), `orphans` and `widows`. A block of lines with borders, padding or a background is divided over the columns: `LayoutBox::fragments` has its part in each, and `box-decoration-break: clone` gives every part its own edges. A block that holds blocks is not divided.
 
 ### Sizing, Positioning & Interaction
 
 - **Length units**: `px`, `em`, `%`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` and their `s`, `l` and `d` forms (`dvh`: the one viewport there is), `rem`, `ch`, `ex`, `pt`, `cm`, `mm`, `Q`, `in`, `pc`.
 - **`calc()`**: basic math (`+`, `-`, `*`, `/`) with nested parentheses.
-- **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`.
+- **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`, and `calc-size()` over any of them or `auto`.
+- **Replaced elements**: an element with a natural size and ratio keeps the ratio under `min-`/`max-width` and `-height` (CSS 2.1 §10.4) in block, inline, flex, grid and absolute layout alike.
 - **Display & positioning**: `display: contents` (children promoted into parent formatting context), `position: relative`, `absolute`, `fixed`, `sticky` (in flow; the host clamps it as it scrolls), and stacking contexts from `z-index`, `position`, `opacity`, `transform`, `filter`, and `isolation`.
 - **Anchor positioning**: `anchor-name`, `anchor-scope`, `position-anchor`, `anchor()` and `anchor-size()` (with fallbacks, inside `calc()`), `position-area`, `anchor-center`, `position-try-fallbacks` (`flip-block`, `flip-inline`, `flip-start`, `@position-try` rules, areas), `position-try-order` and `position-visibility`. The host supplies implicit anchors, `@position-try` rules and scroll offsets through `LayoutNode`; after a scroll `followAnchor()` moves a held box without a layout.
 - **Bidirectional text**: per-line reordering (UAX #9 rule L2) across inline element boundaries, `direction`/`unicode-bidi` isolates, and RTL-aware caret and selection geometry. Character-level resolution comes from the consumer's `TextMetrics::bidiLevels()`; without it, whole boxes are still reordered by their declared `direction`.
@@ -105,7 +111,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 ## Current Limitations
 
 - **Positioning**: `position: sticky` stays in flow in layout; the scroll-time clamp is the host's (`LayoutNode::stickyOffsetPx()`, which hit testing adds).
-- **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`Cascade::fontFaces()` / `Cascade::keyframes()`) for the consumer to act on, but the engine does no font loading or animation. `@scope` is not implemented.
+- **At-rules**: `@font-face` and `@keyframes` are parsed and exposed on `Cascade` (`Cascade::fontFaces()` / `Cascade::keyframes()`) for the consumer to act on, but the engine does no font loading or animation. The body of an `@function` takes no nested at-rules.
 - **Animations & transitions**: parsed, not executed; transitions and animations produce no time-varying values.
 - **Bidirectional text**: the engine reorders each line (rule L2) and honors `direction` isolates, but does not implement the UAX #9 W/N rules that assign character levels. Supply them from ICU (or equivalent) via `TextMetrics::bidiLevels()` / `bidiAware()`; the default reports one uniform level, reordering boxes but not characters inside a mixed-direction run.
 - **Color**: colors resolve to 8-bit sRGB (wide-gamut colors are gamut-mapped, not preserved). `light-dark()` is resolved by the consumer's `tryParseColor()` call using each element's used color scheme in `ColorContext`; the cascade leaves the function in the computed value.

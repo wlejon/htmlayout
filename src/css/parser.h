@@ -1,4 +1,5 @@
 #pragma once
+#include "css/at_rules.h"
 #include "css/check.h"
 #include "css/tokenizer.h"
 #include <string>
@@ -37,6 +38,8 @@ struct Rule {
     // argument), the style a transition runs from when the element has no
     // before-change style: its first style, or its first after display:none.
     bool startingStyle = false;
+    // The @scope the rule sits in; null when it is in none.
+    std::shared_ptr<const ScopeLimits> limits;
 };
 
 // A @media block: condition + contained rules
@@ -135,6 +138,8 @@ struct PositionTryRule {
 // A parsed stylesheet
 struct Stylesheet {
     std::vector<PositionTryRule> positionTries;
+    std::vector<PropertyRule> properties;
+    std::vector<FunctionRule> functions;
     std::vector<ImportRule> imports;
     std::vector<Rule> rules;
     std::vector<MediaBlock> mediaBlocks;

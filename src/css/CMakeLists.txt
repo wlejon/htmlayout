@@ -1,6 +1,12 @@
 add_library(htmlayout_css STATIC
     tokenizer.cpp
     parser.cpp
+    at_rules.cpp
+    custom_rules.cpp
+    math_functions.cpp
+    mathml.cpp
+    value_functions.cpp
+    zoom.cpp
     supports.cpp
     anchor.cpp
     check.cpp
@@ -15,6 +21,8 @@ add_library(htmlayout_css STATIC
     properties.cpp
     shorthand.cpp
     shorthand_motion.cpp
+    shorthand_paint.cpp
+    shorthand_grid.cpp
     property_alias.cpp
     font_features.cpp
     ua_stylesheet.cpp

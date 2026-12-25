@@ -35,9 +35,20 @@ void claimForParentFlow(LayoutNode* node);
 constexpr float SIZING_MIN_CONTENT = -10.0f;
 constexpr float SIZING_MAX_CONTENT = -20.0f;
 constexpr float SIZING_FIT_CONTENT = -30.0f;
+constexpr float SIZING_CALC_SIZE = -40.0f;
 
-// Check if a CSS value is an intrinsic sizing keyword
+// Check if a CSS value is an intrinsic sizing keyword, or a calc-size(), which
+// is worked out from one.
 bool isIntrinsicSizingKeyword(const std::string& value);
+bool isCalcSize(const std::string& value);
+
+// calc-size(<basis>, <sum>) as a content size, `content` being the basis's and
+// `edges` the padding and border, which `size` includes under border-box.
+float resolveCalcSize(const std::string& value, float content, float edges, bool borderBox, float reference,
+                      float fontSize);
+
+// The same for a calc-size() height, over the height the box took as auto.
+void applyCalcSizeHeight(LayoutNode* node, float fontSize);
 
 // Compute min-content width: the narrowest an element can be without overflow.
 // Each word goes on its own line.

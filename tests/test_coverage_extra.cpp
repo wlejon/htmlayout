@@ -355,6 +355,15 @@ static void testFontFaceRule() {
     check(!s4.fontFaces.empty() && s4.fontFaces[0].sources.size() == 2 &&
               s4.fontFaces[0].sources[1] == "c.ttf",
           "@font-face src list: usable sources kept in order");
+
+    auto s5 = parse("@font-face { font-family: D; src: url(a.woff2) format(woff2) tech(variations, color-COLRv1), "
+                    "url('b (1).woff2') format('woff2-variations'), url(c.woff2) format(\"woff2\") tech(incremental-patch), "
+                    "url(d.xyz) format('xyz'), url(data:font/woff2;base64,d09GMg==) format(woff2), "
+                    "url(\"data:font/ttf;base64,AAEA\"); }");
+    const std::vector<std::string> want = {"a.woff2", "b (1).woff2", "data:font/woff2;base64,d09GMg==",
+                                           "data:font/ttf;base64,AAEA"};
+    check(!s5.fontFaces.empty() && s5.fontFaces[0].sources == want,
+          "@font-face src list: format(), tech(), quoted parentheses and data: URLs");
 }
 
 static void testKeyframesRule() {
@@ -458,13 +467,23 @@ static void testCascadeSpecificity() {
 static void testGridShorthandExpansion() {
     printf("--- Shorthand: grid-row / grid-column / grid-area / grid-template ---\n");
     auto r = expandShorthand("grid-row", "1 / 3");
-    check(r.size() == 1 && r[0].property == "grid-row", "grid-row stored as-is");
+    check(r.size() == 2 && r[0].property == "grid-row-start" && r[0].value == "1" && r[1].value == "3",
+          "grid-row: start / end");
 
-    r = expandShorthand("grid-column", "2 / 5");
-    check(r.size() == 1 && r[0].property == "grid-column", "grid-column stored as-is");
+    r = expandShorthand("grid-column", "2 i span");
+    check(r.size() == 2 && r[0].value == "span 2 i" && r[1].value == "auto", "grid-column: a span, end auto");
 
     r = expandShorthand("grid-area", "header");
-    check(r.size() == 1 && r[0].property == "grid-area", "grid-area stored as-is");
+    check(r.size() == 4 && r[0].value == "header" && r[3].property == "grid-column-end" && r[3].value == "header",
+          "grid-area: a name fills all four lines");
+    check(expandShorthand("grid-area", "0").empty(), "grid-area: there is no line 0");
+
+    r = expandShorthand("grid", "150px 100px / 200px 300px");
+    check(r.size() == 6 && r[0].value == "150px 100px" && r[1].value == "200px 300px" && r[5].value == "row",
+          "grid: rows / columns");
+    r = expandShorthand("grid", "auto-flow dense 40px / 1fr");
+    check(r.size() == 6 && r[1].value == "1fr" && r[3].value == "40px" && r[5].value == "dense",
+          "grid: auto-flow rows");
 
     r = expandShorthand("grid-template", "100px 1fr / auto 200px");
     check(r.size() == 3 && r[0].value == "100px 1fr" && r[1].value == "auto 200px" && r[2].value == "none",

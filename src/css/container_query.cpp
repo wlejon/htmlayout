@@ -108,6 +108,7 @@ private:
     static constexpr int kMaxDepth = 64;
     ContainerCondition& c_;
     std::vector<Token> t_;
+    bool scrollState_ = false;   // inside scroll-state()
 
     int add(Node n) {
         c_.nodes_.push_back(std::move(n));
@@ -123,6 +124,7 @@ private:
         const Node& n = c_.nodes_[static_cast<size_t>(i)];
         if (n.kind == Kind::Size) c_.usesSize_ = true;
         if (n.kind == Kind::Style) c_.usesStyle_ = true;
+        if (n.kind == Kind::ScrollState) c_.usesScrollState_ = true;
         for (int k : n.kids) markUses(k);
     }
 
@@ -205,10 +207,12 @@ private:
             if (close == std::string::npos) return -1;
             size_t b = p + 1;
             p = close + 1;
-            if (!style && lower(t.value) == "style") {
+            const std::string name = lower(t.value);
+            if (!style && (name == "style" || name == "scroll-state")) {
+                scrollState_ = name == "scroll-state";
                 int n = parseCondition(b, close, /*style=*/true, depth + 1);
-                if (n >= 0) return n;
-                n = parseStyleFeature(b, close);
+                if (n < 0) n = parseStyleFeature(b, close);
+                scrollState_ = false;
                 if (n >= 0) return n;
             }
             return addKind(Kind::Unknown);  // <general-enclosed>
@@ -228,6 +232,7 @@ private:
     int parseStyleFeature(size_t b, size_t e) {
         auto L = significant(b, e);
         if (L.empty() || t_[L[0]].type != TokenType::Ident) return -1;
+        if (scrollState_) return parseScrollState(L, e);
         const std::string& name = t_[L[0]].value;
         const bool custom = name.size() > 2 && name[0] == '-' && name[1] == '-';
         Node n;
@@ -241,6 +246,22 @@ private:
         if (!custom) return addKind(Kind::Unknown);
         n.hasValue = true;
         n.value = joinTokens(t_, L[1] + 1, e);
+        return add(std::move(n));
+    }
+
+    // `stuck`, `snapped`, `scrollable` or `scrolled`, alone or with a value.
+    int parseScrollState(const std::vector<size_t>& L, size_t e) {
+        const std::string name = lower(t_[L[0]].value);
+        if (name != "stuck" && name != "snapped" && name != "scrollable" && name != "scrolled")
+            return addKind(Kind::Unknown);
+        Node n;
+        n.kind = Kind::ScrollState;
+        n.property = std::string(kScrollStatePrefix) + name;
+        if (L.size() > 1) {
+            if (L.size() != 3 || t_[L[1]].type != TokenType::Colon || t_[L[2]].type != TokenType::Ident) return -1;
+            n.hasValue = true;
+            n.value = lower(joinTokens(t_, L[1] + 1, e));
+        }
         return add(std::move(n));
     }
 
@@ -486,6 +507,15 @@ Tri evalStyle(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
     return norm == n.value ? Tri::True : Tri::False;
 }
 
+// The container says every word its state answers to ("top block-start y block").
+Tri evalScrollState(const ContainerCondition::Node& n, const ContainerQueryEnv& env) {
+    std::string state;
+    if (!env.styleValue || !env.styleValue(n.property, state)) return Tri::Unknown;
+    if (!n.hasValue) return state.empty() ? Tri::False : Tri::True;
+    if (n.value == "none") return state.empty() ? Tri::True : Tri::False;
+    return (" " + state + " ").find(" " + n.value + " ") != std::string::npos ? Tri::True : Tri::False;
+}
+
 Tri evalNode(const std::vector<ContainerCondition::Node>& nodes, int i,
              const ContainerQueryEnv& env) {
     using Kind = ContainerCondition::Kind;
@@ -512,6 +542,7 @@ Tri evalNode(const std::vector<ContainerCondition::Node>& nodes, int i,
         }
         case Kind::Size: return evalSize(n, env);
         case Kind::Style: return evalStyle(n, env);
+        case Kind::ScrollState: return evalScrollState(n, env);
         case Kind::Unknown: return Tri::Unknown;
     }
     return Tri::Unknown;

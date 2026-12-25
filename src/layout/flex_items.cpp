@@ -1,6 +1,7 @@
 #include "layout/flex_items.h"
 #include "layout/formatting_context.h"
 #include "layout/block_internal.h"
+#include "layout/replaced_size.h"
 #include "layout/text.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -18,6 +19,56 @@ namespace {
 float resolveFlexDim(const std::string& value, float available, float fontSize) {
     if (value.empty() || value == "auto" || value == "none" || isIntrinsicSizingKeyword(value)) return -1.0f;
     return resolveLength(value, available, fontSize);
+}
+
+// The flex base size of a replaced item with a ratio whose main size is auto
+// (CSS Flexbox §9.2 step 3B): its cross size through the ratio where that is
+// definite, stretched in a single line included, else its natural size within
+// the cross limits. An automatic minimum is the same size.
+void sizeMediaItem(LayoutNode* container, FlexItem& item, bool isRow, float ratio, float mainAvailable,
+                   float crossAvailable, float fontSize, bool minMainAuto) {
+    LayoutNode* n = item.node;
+    const Edges pad = resolveEdges(n, kPaddingProps, mainAvailable, fontSize);
+    const Edges bor = resolveBorders(n, mainAvailable, fontSize);
+    const Edges& margin = n->box.margin;
+    const float edgesH = pad.left + pad.right + bor.left + bor.right;
+    const float edgesV = pad.top + pad.bottom + bor.top + bor.bottom;
+    const float edgesCross = isRow ? edgesV : edgesH, edgesMain = isRow ? edgesH : edgesV;
+    const bool borderBox = styleVal(n, Prop::BoxSizing) == "border-box";
+    const auto cross = [&](Prop p) {
+        const std::string& v = styleVal(n, p);
+        if (crossAvailable <= 0.0f && v.find('%') != std::string::npos) return -1.0f;
+        const float px = resolveFlexDim(v, crossAvailable, fontSize);
+        return borderBox && px >= 0 ? std::max(0.0f, px - edgesCross) : px;
+    };
+    const float lo = std::max(0.0f, cross(isRow ? Prop::MinHeight : Prop::MinWidth));
+    float hi = cross(isRow ? Prop::MaxHeight : Prop::MaxWidth);
+    if (hi >= 0) hi = std::max(hi, lo);
+
+    float size = cross(isRow ? Prop::Height : Prop::Width);
+    if (size < 0 && crossAvailable > 0) {
+        const std::string& self = styleVal(n, Prop::AlignSelf);
+        const std::string& align = self.empty() || self == "auto" ? styleVal(container, Prop::AlignItems) : self;
+        const std::string& wrap = styleVal(container, Prop::FlexWrap);
+        const bool autoMargin = styleVal(n, isRow ? Prop::MarginTop : Prop::MarginLeft) == "auto" ||
+                                styleVal(n, isRow ? Prop::MarginBottom : Prop::MarginRight) == "auto";
+        if (!autoMargin && (align.empty() || align == "normal" || align == "stretch") &&
+            (wrap.empty() || wrap == "nowrap")) {
+            const float margins = isRow ? margin.top + margin.bottom : margin.left + margin.right;
+            size = std::max(0.0f, crossAvailable - margins - edgesCross);
+        }
+    }
+    if (size < 0) {
+        float w = 0, h = 0;
+        n->intrinsicSize(w, h, isRow ? mainAvailable : crossAvailable);
+        size = isRow ? w / ratio : w;
+    }
+    if (hi >= 0) size = std::min(size, hi);
+    size = std::max(size, lo);
+    item.flexBasis = (isRow ? size * ratio : size / ratio) + edgesMain;
+    if (!minMainAuto) return;
+    item.colAutoMinPending = false;
+    item.minMain = item.maxMain >= 0 ? std::min(item.flexBasis, item.maxMain) : item.flexBasis;
 }
 
 } // namespace
@@ -293,6 +344,13 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                 item.colAutoMinPending = true;
         }
         if (item.minMain < 0) item.minMain = 0;
+        if (item.flexBasis < 0) {
+            if (const float ratio = replacedRatio(child); ratio > 0) {
+                const float cross = !isRow ? containerMain
+                    : childAvailableHeight > 0 ? childAvailableHeight : node->box.contentRect.height;
+                sizeMediaItem(node, item, isRow, ratio, mainAvailable, cross, childFontSize, minMainAuto);
+            }
+        }
 
         items.push_back(item);
     }

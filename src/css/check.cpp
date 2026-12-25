@@ -3,6 +3,7 @@
 #include "../from_chars_compat.h"
 #include "css/color.h"
 #include "css/properties.h"
+#include "css/value_functions.h"
 
 #include <algorithm>
 #include <cctype>
@@ -27,9 +28,9 @@ constexpr std::string_view kAlsoRead[] = {
 constexpr std::string_view kMissedByNobody[] = {
     "all", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
     "font-smooth", "font-synthesis", "font-optical-sizing", "page", "page-break-before", "page-break-after",
-    "page-break-inside", "break-before", "break-after", "break-inside", "orphans", "widows", "zoom", "speak",
+    "page-break-inside", "speak",
     "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
-    "vector-effect", "color-rendering", "scrollbar-gutter", "interpolate-size",
+    "vector-effect", "color-rendering",
 };
 
 Words split(std::string_view s) {
@@ -76,6 +77,7 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("text-decoration-style", "solid double dotted dashed wavy");
         put("word-break", "normal break-all keep-all break-word auto-phrase manual");
         put("hyphens", "none manual auto");
+        put("math-style math-shift", "normal compact");
         put("line-break", "auto loose normal strict anywhere");
         put("text-decoration-skip-ink", "auto none all");
         put("overflow-wrap word-wrap","normal break-word anywhere");
@@ -97,11 +99,22 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("font-kerning", "auto normal none");
         put("column-fill", "auto balance balance-all");
         put("column-span", "none all auto");
+        put("break-before break-after",
+            "auto avoid always all avoid-page page left right recto verso avoid-column column avoid-region region");
+        put("break-inside", "auto avoid avoid-page avoid-column avoid-region");
+        put("box-decoration-break", "slice clone");
+        put("field-sizing", "fixed content");
+        put("interpolate-size", "numeric-only allow-keywords");
+        put("scrollbar-gutter", "auto stable");
+        put("scroll-target-group", "none auto");
+        put("scroll-marker-group", "none before after");
+        put("overlay", "none auto");
         put("image-rendering", "auto smooth high-quality crisp-edges pixelated optimizespeed optimizequality");
         put("content-visibility", "visible auto hidden");
         put("container-type", "normal size inline-size scroll-state");
         put("position-try-order", "normal most-width most-height most-block-size most-inline-size");
-        put("mask-type", "luminance alpha");
+        put("mask-type mask-border-mode", "luminance alpha");
+        put("overscroll-behavior-x overscroll-behavior-y", "auto contain none chain");
         put("text-anchor", "start middle end");
         put("fill-rule clip-rule", "nonzero evenodd");
         put("stroke-linecap", "butt round square");
@@ -238,6 +251,16 @@ bool longhandTakes(const Property& p, std::string_view v) {
     return true;
 }
 
+// math-depth: `auto-add`, an integer, or `add()` of one.
+bool isMathDepth(std::string_view v) {
+    if (v == "auto-add") return true;
+    if (v.starts_with("add(") && v.ends_with(")")) v = v.substr(4, v.size() - 5);
+    while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+    while (!v.empty() && v.back() == ' ') v.remove_suffix(1);
+    if (!v.empty() && (v.front() == '-' || v.front() == '+')) v.remove_prefix(1);
+    return !v.empty() && std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
 std::string lower(std::string_view s) {
     const size_t from = s.find_first_not_of(" \t\n\r\f");
     if (from == std::string_view::npos) return {};
@@ -290,15 +313,15 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
     const std::string p = lower(property);
     const Property* known = find(p);
     if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
-    if (known->takes == Property::Takes::Anything && !known->shorthand) return DeclarationProblem::None;
-    if (value.find("var(") != std::string_view::npos || value.find("env(") != std::string_view::npos ||
-        value.find("attr(") != std::string_view::npos)
-        return DeclarationProblem::None;
+    const bool mathDepth = p == "math-depth";
+    if (known->takes == Property::Takes::Anything && !known->shorthand && !mathDepth) return DeclarationProblem::None;
+    if (hasValueFunctions(value)) return DeclarationProblem::None;
     const std::string v = lower(value);
     if (v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
         return DeclarationProblem::None;
+    if (mathDepth) return isMathDepth(v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (known->shorthand) {
-        if (known->each && v.find('(') == std::string::npos) {
+        if (known->each &&v.find('(') == std::string::npos) {
             for (size_t i = 0; i < v.size();) {
                 const size_t end = std::min(v.find(' ', i), v.size());
                 if (!longhandTakes(*known->each, std::string_view(v).substr(i, end - i))) return DeclarationProblem::BadValue;

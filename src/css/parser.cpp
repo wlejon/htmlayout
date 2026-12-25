@@ -1,4 +1,5 @@
 #include "css/parser.h"
+#include "css/math_functions.h"
 #include "css/nesting.h"
 #include "css/container_query.h"
 #include "../from_chars_compat.h"
@@ -30,7 +31,8 @@ public:
             if (peek().type == TokenType::AtKeyword) {
                 const std::string& kw = peek().value;
                 if (kw == "media" || kw == "supports" || kw == "layer" || kw == "container" ||
-                    kw == "starting-style" || kw == "position-try") {
+                    kw == "starting-style" || kw == "position-try" || kw == "scope" || kw == "property" ||
+                    kw == "function") {
                     // @media blocks land in sheet.mediaBlocks, @layer in
                     // sheet.layerBlocks, @container in sheet.containerBlocks;
                     // a true @supports contributes its rules straight to
@@ -139,7 +141,14 @@ private:
         std::vector<ContainerQuery> containers;         // enclosing @container queries
         bool dead = false;                              // inside a false @supports
         bool startingStyle = false;                     // inside @starting-style
+        std::shared_ptr<const ScopeLimits> limits;      // the innermost @scope
     };
+
+    // What declarations written straight into an @scope apply to.
+    static const std::vector<std::string>& scopeSelf() {
+        static const std::vector<std::string> self{":where(:scope)"};
+        return self;
+    }
 
     // Parse a block body (the '{' consumed) into a new ContainerBlock whose
     // queries are `queries` (the last is the block's own) and whose media
@@ -163,6 +172,7 @@ private:
         inner.containers = std::move(queries);
         inner.dead = s.dead;
         inner.startingStyle = s.startingStyle;
+        inner.limits = s.limits;
         parseBody(inner, parents, selText);
         if (!cb.rules.empty()) m_sheet->containerBlocks.push_back(std::move(cb));
     }
@@ -175,6 +185,7 @@ private:
     void emit(Scope& s, Rule rule) {
         rule.sourcePos = m_nextSourcePos++;
         rule.startingStyle = s.startingStyle;
+        rule.limits = s.limits;
         s.rules->push_back(std::move(rule));
     }
 
@@ -373,6 +384,30 @@ private:
             if (rule.name.rfind("--", 0) == 0) m_sheet->positionTries.push_back(std::move(rule));
             return;
         }
+        if (name == "scope" && m_sheet && !s.dead) {
+            std::string prelude;
+            if (!collectPrelude(prelude)) return;
+            Scope inner = s;
+            inner.limits = parseScopeLimits(prelude, parents == &scopeSelf() ? nullptr : parents, s.limits);
+            if (!inner.limits) { skipBlockBody(); return; }
+            parseBody(inner, &scopeSelf(), scopeSelf()[0]);
+            return;
+        }
+        if ((name == "property" || name == "function") && m_sheet && !s.dead) {
+            std::string prelude;
+            if (!collectPrelude(prelude)) return;
+            Descriptors descriptors;
+            for (Declaration& d : parseBlockDeclarations()) descriptors.emplace_back(std::move(d.property), std::move(d.value));
+            if (PropertyRule p; name == "property" && parsePropertyRule(prelude, descriptors, p)) {
+                p.mediaConditions = s.mediaConds;
+                m_sheet->properties.push_back(std::move(p));
+            }
+            if (FunctionRule f; name == "function" && parseFunctionRule(prelude, descriptors, f)) {
+                f.mediaConditions = s.mediaConds;
+                m_sheet->functions.push_back(std::move(f));
+            }
+            return;
+        }
         // @layer / @container inside a false @supports, @charset, unknown
         // at-rules: skipped.
         consumeAtRule();
@@ -409,6 +444,7 @@ private:
         inner.inLayer = true;
         inner.layer = lb.name;
         inner.startingStyle = s.startingStyle;
+        inner.limits = s.limits;
         if (s.mediaConds.empty()) {
             parseBody(inner, parents, selText);
         } else {
@@ -443,6 +479,18 @@ private:
         advance(); // '{'
         std::vector<std::string> selectors;
         std::string selText;
+        if (parents == &scopeSelf()) {
+            // Straight inside an @scope: as at the top level, but that a
+            // relative selector starts from the scoping root.
+            parents = nullptr;
+            std::string anchored;
+            for (const std::string& one : nesting::splitSelectorList(prelude)) {
+                if (!anchored.empty()) anchored += ", ";
+                if (one[0] == '>' || one[0] == '+' || one[0] == '~') anchored += ":scope ";
+                anchored += one;
+            }
+            prelude = std::move(anchored);
+        }
         if (parents) {
             selectors = nesting::resolve(prelude, *parents);
             for (size_t i = 0; i < selectors.size(); i++) {
@@ -576,74 +624,6 @@ private:
         if (!atEnd() && peek().type == TokenType::Semicolon) advance();
 
         return rule;
-    }
-
-    // The url()s of a @font-face `src` list a font loader can use, in order:
-    // each comma-separated entry's url, skipping local() and an entry whose
-    // format() names one no browser engine reads any more ("embedded-opentype"
-    // for IE's .eot, "svg") — or, with no format(), whose file is .eot/.svg.
-    // 2048's Clear Sans lists eot, svg, then woff, and a browser takes the woff.
-    static std::vector<std::string> fontFaceSources(const std::string& value) {
-        std::vector<std::string> entries;
-        std::string cur;
-        int depth = 0;
-        char quote = 0;
-        for (char c : value) {
-            if (quote) {
-                if (c == quote) quote = 0;
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '(') {
-                ++depth;
-            } else if (c == ')') {
-                if (depth > 0) --depth;
-            } else if (c == ',' && depth == 0) {
-                entries.push_back(cur);
-                cur.clear();
-                continue;
-            }
-            cur += c;
-        }
-        entries.push_back(cur);
-        auto unquote = [](std::string v) {
-            while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(0, 1);
-            while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
-            if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front())
-                v = v.substr(1, v.size() - 2);
-            return v;
-        };
-        auto lower = [](std::string v) {
-            for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return v;
-        };
-        std::vector<std::string> out;
-        for (const std::string& e : entries) {
-            const size_t u = e.find("url(");
-            if (u == std::string::npos) continue;  // local(), or nothing usable
-            const size_t close = e.find(')', u + 4);
-            if (close == std::string::npos) continue;
-            const std::string url = unquote(e.substr(u + 4, close - u - 4));
-            if (url.empty()) continue;
-            const std::string rest = lower(e.substr(close + 1));
-            std::string format;
-            if (const size_t f = rest.find("format("); f != std::string::npos) {
-                const size_t fe = rest.find(')', f + 7);
-                format = unquote(rest.substr(f + 7, fe == std::string::npos ? std::string::npos : fe - f - 7));
-            }
-            if (format == "embedded-opentype" || format == "svg") continue;
-            if (format.empty()) {
-                std::string path = lower(url);
-                const size_t q = path.find_first_of("?#");
-                if (q != std::string::npos) path.erase(q);
-                auto endsWith = [&path](const char* ext) {
-                    const size_t n = std::strlen(ext);
-                    return path.size() >= n && path.compare(path.size() - n, n, ext) == 0;
-                };
-                if (endsWith(".eot") || endsWith(".svg") || endsWith(".svgz")) continue;
-            }
-            out.push_back(url);
-        }
-        return out;
     }
 
     // The declarations of a block whose '{' was consumed, its '}' consumed too.
@@ -819,9 +799,15 @@ private:
 
         skipWhitespace();
 
-        // Collect value tokens until ';' or '}' or EOF
+        // Collect value tokens until ';' or '}' or EOF. The ';'s of an if()
+        // are its own; any other '(' left open ends with the declaration.
         std::string value;
-        while (!atEnd() && peek().type != TokenType::Semicolon && peek().type != TokenType::RightBrace) {
+        int inIf = 0;
+        while (!atEnd() && peek().type != TokenType::RightBrace) {
+            const TokenType type = peek().type;
+            if (type == TokenType::Semicolon && inIf == 0) break;
+            if (type == TokenType::Function || type == TokenType::LeftParen) inIf += inIf > 0 || peek().value == "if";
+            else if (type == TokenType::RightParen && inIf > 0) --inIf;
             value += tokenToString(advance());
         }
 
@@ -835,6 +821,8 @@ private:
         // Check for !important
         decl.important = checkAndStripImportant(value);
         decl.value = value;
+        // A custom property keeps its text; the rest is folded once, here.
+        if (!decl.property.starts_with("--")) foldMath(decl.value);
         decl.problem = checkDeclaration(decl.property, decl.value);
 
         return decl;

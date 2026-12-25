@@ -1,5 +1,6 @@
 #pragma once
-#include "css/position_try.h"
+#include "css/computed_style.h"
+#include "css/custom_rules.h"
 #include "css/selector.h"
 #include "css/properties.h"
 #include "css/user_style.h"
@@ -13,92 +14,6 @@
 #include <vector>
 
 namespace htmlayout::css {
-
-// Computed style: the final resolved CSS properties for one element.
-//
-// Keyed heterogeneously (see SvHash/SvEq in properties.h): layout reads this map
-// hundreds of thousands of times per pass, almost always with a string literal,
-// and a plain std::string-keyed map would build — and for any name longer than
-// the 15-char small-string limit, heap-allocate — a key on every single read.
-using StyleMap = std::unordered_map<std::string, std::string, SvHash, SvEq>;
-
-// The map holds what the element itself computed: the properties its rules set
-// and the ordinary inherited values copied from its parent. Custom properties
-// (`--*`) are the exception. A design-token sheet declares a hundred of them on
-// :root and every element inherits all of them, and copying that set into every
-// element's map was the single largest cost of resolving a style — a hundred
-// string insertions, and a hundred destructions when the style was replaced,
-// per element, for values that are identical down the whole tree. So inherited
-// custom properties are not in the map. They are a flat set shared by pointer
-// (`inheritedVars`): an element that declares none hands its children the very
-// pointer it was handed, and only an element that declares some builds a new
-// set (its inherited set plus its own) — once, for all of its children.
-//
-// Two consequences for readers. `find("--x")` on the map answers only for an
-// element's OWN declarations; the value an element actually sees is
-// `customProperty("--x")`. And a change to an ancestor's custom properties
-// shows up on a descendant as a different `inheritedVars` pointer, which is
-// what a consumer's restyle scoping compares (the pointer is kept stable when
-// the set's contents do not change — see stableChildVarsFrom).
-class ComputedStyle : public StyleMap {
-public:
-    using StyleMap::StyleMap;
-    ComputedStyle() = default;
-    ComputedStyle(const StyleMap& m) : StyleMap(m) {}
-    ComputedStyle(StyleMap&& m) : StyleMap(std::move(m)) {}
-
-    // Custom properties inherited from ancestors (never this element's own).
-    std::shared_ptr<const StyleMap> inheritedVars;
-
-    static bool isCustom(std::string_view name) {
-        return name.size() >= 2 && name[0] == '-' && name[1] == '-';
-    }
-
-    // The custom property `name` as this element sees it: its own declaration
-    // first, then the inherited set. Null when neither defines it.
-    const std::string* customProperty(std::string_view name) const {
-        auto it = find(name);
-        if (it != end()) return &it->second;
-        if (inheritedVars) {
-            auto vit = inheritedVars->find(name);
-            if (vit != inheritedVars->end()) return &vit->second;
-        }
-        return nullptr;
-    }
-
-    // The set this element's children inherit: its own custom properties laid
-    // over the set it inherited. Built on first use and cached, so a parent
-    // with a hundred tokens builds the set once rather than per child; a parent
-    // with no custom properties of its own passes its inherited pointer through.
-    std::shared_ptr<const StyleMap> varsForChildren() const {
-        if (childVarsBuilt_) return childVars_;
-        childVarsBuilt_ = true;
-        bool own = false;
-        for (auto& kv : *this) if (isCustom(kv.first)) { own = true; break; }
-        if (!own) { childVars_ = inheritedVars; return childVars_; }
-        auto m = std::make_shared<StyleMap>();
-        if (inheritedVars) *m = *inheritedVars;
-        for (auto& kv : *this) if (isCustom(kv.first)) (*m)[kv.first] = kv.second;
-        childVars_ = m;
-        return childVars_;
-    }
-
-    // Keep the children's pointer stable across a re-resolve: if the set this
-    // style would hand down equals the one `previous` (the style it replaces)
-    // handed down, adopt that pointer, so descendants comparing pointers see
-    // no change when nothing changed.
-    void stableChildVarsFrom(const ComputedStyle& previous) {
-        if (!previous.childVarsBuilt_) return;
-        auto mine = varsForChildren();
-        auto theirs = previous.childVars_;
-        if (mine == theirs) return;
-        if (mine && theirs && *mine == *theirs) childVars_ = theirs;
-    }
-
-private:
-    mutable std::shared_ptr<const StyleMap> childVars_;
-    mutable bool childVarsBuilt_ = false;
-};
 
 // Stylesheet origin for the cascade (CSS Cascade 5 §6.2). The user origin is
 // the viewer's own sheet: it applies in every tree like the UA's, a page's
@@ -140,7 +55,7 @@ using BasedImportResolver = std::function<std::string(
 // A cascade context resolves which CSS rules apply to which elements.
 // It supports scoping for shadow DOM: rules in a shadow scope only match
 // elements in that same scope.
-class Cascade : public PositionTryRules {
+class Cascade : public CustomRules {
     // Rule indices, keyed by something an element must have to match them.
     // Heterogeneous (SvHash/SvEq): an element's classes and tag name are
     // string_views into the DOM, and a bucket probe must not allocate a
@@ -204,7 +119,8 @@ public:
     // resolve() in its two halves, for a consumer that caches styles.
     //
     // matchRules() is the selector half: the rules `elem` matches, as indices
-    // in source order (the same order resolve() applies them in), container
+    // in source order (the same order resolve() applies them in; @scope's
+    // after the others, the nearest scoping root last), container
     // queries and scope included. Everything a selector can observe (the
     // element's tag, id, classes, attributes, state, position, ancestors,
     // siblings) is decided here, so its output is the whole of what the
@@ -212,8 +128,9 @@ public:
     //
     // resolveMatched() is the value half: the computed style those rules give
     // with this inline style under this parent. Its result depends on nothing
-    // else about the element EXCEPT the attributes the cascade reads as style
-    // input (SVG presentation attributes, table span attributes), which
+    // else about the element EXCEPT what the cascade reads of it as style
+    // input (SVG presentation attributes, table span attributes, the ones
+    // attr() names, its place for sibling-index(), itself for random()), which
     // readsElementAttributes() reports. So two elements with equal rule lists,
     // equal inline style, parents whose inherited values are equal, and no
     // such attributes get equal computed styles: that is the contract a style
@@ -233,7 +150,7 @@ public:
     // so a sharing cache can key on them instead of leaving such elements out.
     // Two elements with equal outputs here (and equal everything else above)
     // get equal computed styles.
-    void styleAttributes(const ElementRef& elem, std::string& out) const;
+    void styleAttributes(const ElementRef& elem, std::string& out, std::string_view inlineStyle = {}) const;
 
     // What resolveMatched() reads of the PARENT style: the properties this
     // names (the inherited ones, the internal font-size keyword, `display` for
@@ -339,6 +256,8 @@ public:
     // pass — consumers should re-resolve styles once after layout when this
     // is set.
     bool usesContainerQueries() const { return usesContainers_; }
+    // True if one of them asks scroll-state(): a scroll can change what matches.
+    bool usesScrollState() const { return usesScrollState_; }
 
     // True if any rule forces `inherit` on a property that does not normally
     // inherit. Such a declaration ties a child's computed value to a parent
@@ -478,6 +397,7 @@ private:
         // From an @starting-style block: matches only in a starting-style
         // resolve (Rule::startingStyle).
         bool startingStyle = false;
+        std::shared_ptr<const ScopeLimits> limits;  // Rule::limits
         // Pre-classified selector type (avoids scanning simples per-element)
         bool isHostSelector = false;
         bool isSlottedSelector = false;
@@ -491,8 +411,11 @@ private:
         bool declaresContent = false;
     };
     // Does `rule` (its scope, and its selector) match `elem`? Starting-style
-    // and container-query gates are the caller's.
-    bool ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem) const;
+    // and container-query gates are the caller's. `distance`: how far up its
+    // scoping root is, for a rule in an @scope.
+    bool ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem, int& distance) const;
+    // Put rule indices matched in source order into the order they apply in.
+    static void orderByScope(std::vector<uint32_t>& rules, const std::vector<int>& distances);
 
     // Does this simple selector (or anything nested in its :not()/:is()/
     // :where()/:has()/:host() args) use the :hover pseudo-class?
@@ -561,7 +484,8 @@ private:
         if (s.type == SimpleSelectorType::PseudoClass) {
             static constexpr std::string_view kStructural[] = {
                 "first-child", "last-child", "only-child", "nth-child", "nth-last-child",
-                "first-of-type", "last-of-type", "only-of-type", "nth-of-type", "nth-last-of-type", "empty"};
+                "first-of-type", "last-of-type", "only-of-type", "nth-of-type", "nth-last-of-type", "empty",
+                "has-slotted"};
             for (std::string_view n : kStructural)
                 if (s.value == n) return true;
         }
@@ -662,7 +586,17 @@ private:
                 }
             }
         };
+        if (rule.selector.chain.entries.empty()) return;
         classifyChainQualifiers(classifyChainQualifiers, rule.selector.chain, rule.selector.chain.entries[0].compound);
+        // What an @scope's own selectors name decides matches below it too.
+        for (const ScopeLimits* l = rule.limits.get(); l; l = l->outer.get()) {
+            usesScopes_ = true;
+            for (const auto* list : {&l->start, &l->end})
+                for (const Selector& sel : *list)
+                    for (auto& entry : sel.chain.entries)
+                        for (auto& s : entry.compound.simples) collectClasses(s, ancestorClasses_);
+        }
+        for (auto& d : rule.declarations) noteValue(d.value);
         // :has(): a change below an element (a child added or removed, a
         // class, an attribute, focus or hover on a descendant) can change
         // what matches it. Record each compound that holds one: what it
@@ -899,8 +833,10 @@ private:
     bool usesValidity_ = false;  // see usesValidity()
     bool usesHover_ = false;  // any rule uses :hover (set in classifyLastRule)
     bool usesContainers_ = false; // any @container rule added
+    bool usesScrollState_ = false;
     bool usesStartingStyle_ = false; // any @starting-style rule added
     bool usesForcedInherit_ = false; // any `inherit` on a non-inherited property
+    bool usesScopes_ = false;        // any @scope rule added
     bool usesHas_ = false;           // any rule uses :has()
     bool usesStructuralQualifiers_ = false;  // see classifyLastRule
     bool usesFocusWithin_ = false;           // :focus-within anywhere

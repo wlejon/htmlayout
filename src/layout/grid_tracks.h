@@ -1,81 +1,48 @@
 #pragma once
+// grid-template-rows, -columns and -areas, read into tracks, named lines and
+// named areas.
 #include "layout/box.h"
+#include "layout/grid_used.h"
+#include <cstdint>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace htmlayout::layout {
 
 float resolveDim(const std::string& value, float available, float fontSize);
 
-// Parse a track size value: could be a length, fr, auto, min-content, max-content, minmax()
+struct TrackBreadth {
+    enum class Kind : uint8_t { Length, Fr, Auto, MinContent, MaxContent };
+    Kind kind = Kind::Auto;
+    float value = 0;         // px, or the flex factor
+};
+
 struct TrackSize {
-    enum Kind { Fixed, Fractional, Auto, MinContent, MaxContent };
-    Kind kind = Auto;
-    float value = 0;       // for Fixed: resolved px; for Fractional: fr value
-    float minValue = 0;    // for minmax: minimum
-    float maxValue = -1;   // for minmax: maximum (-1 = auto/intrinsic/fr)
-    bool isMinmax = false;
-    // The track's min sizing function is auto/min-content: a flexible track's
-    // base size then floors at its items' min-content contributions (Grid
-    // §11.8 - the "automatic minimum"). Plain `1fr` means minmax(auto, 1fr).
-    bool minIsAuto = false;
-    // The track's min sizing function in minmax() is max-content.
-    bool minIsMaxContent = false;
-    // fit-content(L): an Auto track whose growth limit is its max-content
-    // contribution capped at L (no less than its base); not stretched.
-    float fitLimit = -1;
+    TrackBreadth min, max;
+    float fitLimit = -1;     // fit-content()'s argument: the most `max: auto` grows to
 };
 
-// Named grid lines: maps line name to 1-based line indices.
-// Multiple lines can share a name (e.g., from repeat()).
-using NamedLines = std::unordered_map<std::string, std::vector<int>>;
+// The room a repeat(auto-fill | auto-fit) fills: a definite or maximum size,
+// else a minimum one, which it has to reach. Negative: none.
+struct RepeatRoom {
+    float most = -1, least = -1;
+};
 
-struct ParsedTrackList {
+struct ParsedTracks {
     std::vector<TrackSize> tracks;
-    NamedLines lineNames;
-    bool hasAutoFit = false;  // if auto-fit was used, empty tracks should collapse
-    int autoFitBegin = -1;    // track-index range produced by the auto-fit repeat
-    int autoFitEnd = -1;
+    std::vector<std::vector<std::string>> names;   // of each line: tracks.size() + 1
+    int autoBegin = -1, autoEnd = -1;              // the tracks of an auto-fit repeat
+    bool percent = false;                          // some track is a percentage
 };
 
-// Named grid area: 1-based line numbers
-struct GridArea {
-    int rowStart = 0, colStart = 0, rowEnd = 0, colEnd = 0;
+// `available` resolves percentages; negative is indefinite, which makes them auto.
+ParsedTracks parseTracks(const std::string& value, float available, float fontSize, float gap, RepeatRoom room);
+
+// The rows and columns of a valid grid-template-areas; no areas for another.
+struct ParsedAreas {
+    GridAreas areas;
+    int rows = 0, columns = 0;
 };
-
-// Parse grid-area value: "row-start / column-start / row-end / column-end"
-// or named area. Returns 1-based line numbers.
-struct GridPlacement {
-    int rowStart = 0;  // 0 = auto
-    int colStart = 0;
-    int rowEnd = 0;
-    int colEnd = 0;
-};
-
-TrackSize parseTrackSize(const std::string& token, float available, float fontSize);
-
-ParsedTrackList parseTrackListWithNames(const std::string& value, float available, float fontSize,
-                                        float gap = 0.0f);
-
-std::vector<TrackSize> parseTrackList(const std::string& value, float available, float fontSize);
-
-std::vector<float> resolveTrackSizes(
-    const std::vector<TrackSize>& tracks,
-    float available, float gap,
-    const std::vector<float>& contentMin,
-    const std::vector<float>& contentMax,
-    const std::vector<float>& minContributions = std::vector<float>());
-
-float itemMinContentContribution(LayoutNode* item, float parentFontSize, TextMetrics& metrics);
-float itemMaxContentContribution(LayoutNode* item, float parentFontSize, TextMetrics& metrics);
-
-std::unordered_map<std::string, GridArea> parseGridTemplateAreas(const std::string& value);
-
-GridPlacement parseGridPlacement(const LayoutNode* node,
-                                 const std::unordered_map<std::string, GridArea>& namedAreas,
-                                 const NamedLines& colLines,
-                                 const NamedLines& rowLines,
-                                 int explicitCols, int explicitRows);
+ParsedAreas parseAreas(const std::string& value);
 
 } // namespace htmlayout::layout

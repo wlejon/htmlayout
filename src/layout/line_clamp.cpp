@@ -1,6 +1,7 @@
 #include "layout/line_clamp.h"
 #include "layout/block.h"
 #include "layout/formatting_context.h"
+#include "layout/long_flow.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 #include "layout/text.h"
@@ -73,6 +74,7 @@ LineClampSpec resolveLineClamp(LayoutNode* node) {
 void markDescendantsDirty(LayoutNode* n) {
     auto mark = [](LayoutNode* c) {
         c->box.dirty = true;
+        dropFlowMemo(c);
         markDescendantsDirty(c);
     };
     for (auto* c : n->children()) mark(c);

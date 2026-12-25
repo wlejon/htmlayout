@@ -163,8 +163,6 @@ void moveLines(LayoutNode* const* kids, size_t count, const std::vector<LineGrou
     }
 }
 
-// Whether a block may be divided between columns: nothing but lines in it, and
-// no decoration of its own that would have to be divided too.
 // How far down a box its ::first-letter reaches; 0 without one.
 float letterBottom(const LayoutBox& b) {
     for (const auto& p : b.partBoxes)
@@ -173,29 +171,30 @@ float letterBottom(const LayoutBox& b) {
     return 0.0f;
 }
 
+// The least lines `prop` (orphans or widows) keeps together.
+size_t linesKept(const LayoutNode* n, Prop prop) {
+    const int v = std::atoi(styleVal(n, prop).c_str());
+    return v > 0 ? static_cast<size_t>(v) : 2;
+}
+
+// Whether a block may be divided between columns: nothing but lines in it, and
+// enough of them to leave its orphans and widows on either side.
 bool dividesByLine(LayoutNode* n) {
     const std::string& display = styleVal(n, Prop::Display);
     if (display != "block" && display != "list-item") return false;
     const std::string& inside = styleVal(n, Prop::BreakInside);
     if (inside == "avoid" || inside == "avoid-column") return false;
     const LayoutBox& b = n->box;
-    if (b.lineBoxes.size() < 4) return false;
+    if (b.lineBoxes.size() < linesKept(n, Prop::Orphans) + linesKept(n, Prop::Widows)) return false;
     // A dropped first letter moves with the first lines; other floats do not.
     if (!b.escapedFloats.empty() &&
         (b.escapedFloats.size() != 1 || letterBottom(b) <= 0 ||
          b.escapedFloats[0].y + b.escapedFloats[0].height > b.contentRect.height + 0.5f))
         return false;
-    if (b.padding.top + b.padding.bottom + b.border.top + b.border.bottom > 0) return false;
     const std::string& height = styleVal(n, Prop::Height);
     if (!height.empty() && height != "auto") return false;
     const std::string& overflow = styleVal(n, Prop::Overflow);
     if (!overflow.empty() && overflow != "visible") return false;
-    const auto& style = n->computedStyle();
-    const auto painted = [&](const char* prop, const char* none) {
-        const auto it = style.find(prop);
-        return it != style.end() && !it->second.empty() && it->second != none;
-    };
-    if (painted("background-color", "transparent") || painted("background-image", "none")) return false;
     float lines = 0;
     for (const auto& l : b.lineBoxes) lines += l.height;
     return std::abs(lines - b.contentRect.height) < 0.5f;   // no blocks among them
@@ -292,9 +291,9 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
             totalY += childFullH;
         } else {
             // Lay the segment out as a sequence of items no column divides: a
-            // block, or some lines of one that may be divided (its first two
-            // and last two stay together: orphans and widows), or a line of
-            // the container's own inline content.
+            // block, or some lines of one that may be divided (its orphans and
+            // its widows stay together), or a line of the container's own
+            // inline content.
             struct FragItem {
                 LayoutNode* node = nullptr;            // the block; null for the container's lines
                 size_t source = 0;                     // which entry of `divided` its lines are of
@@ -302,8 +301,13 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 float lineTop = 0;
                 float height = 0;                      // border-box / line height
                 float marginTop = 0, marginBottom = 0; // blocks only
+                float lead = 0;                        // padding and border of its block above its lines
+                float cloneTop = 0, cloneBottom = 0;   // the same, had again by every column (box-decoration-break)
                 bool breakBefore = false, breakAfter = false;
+                bool joined = false;                   // no break wanted before it
             };
+            const auto avoids = [](const std::string& v) { return v == "avoid" || v == "avoid-column"; };
+            bool avoidNext = false;                    // the block before asks for none after it
             struct Divided { LayoutNode* node; std::vector<LayoutNode*> children; };
             std::vector<FragItem> frag;
             std::vector<Divided> divided;
@@ -362,15 +366,23 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     whole.marginBottom = child->box.margin.bottom;
                     whole.breakBefore = (bb == "column" || bb == "always");
                     whole.breakAfter = (ba == "column" || ba == "always");
+                    whole.joined = avoidNext || avoids(bb);
+                    avoidNext = avoids(ba);
                     if (columnCount > 1 && dividesByLine(child)) {
                         const auto& lines = child->box.lineBoxes;
                         const size_t n = lines.size();
+                        const size_t orphans = linesKept(child, Prop::Orphans), widows = linesKept(child, Prop::Widows);
+                        const Edges& pad = child->box.padding;
+                        const Edges& bor = child->box.border;
+                        const float above = pad.top + bor.top, below = pad.bottom + bor.bottom;
+                        const bool clone = styleVal(child, Prop::BoxDecorationBreak) == "clone";
                         for (size_t k = 0; k < n;) {
-                            size_t take = k == 0 || k + 2 == n ? 2 : 1;
+                            size_t take = n - k == widows ? widows : 1;
                             if (k == 0) {
+                                take = orphans;
                                 const float letter = letterBottom(child->box);
                                 while (take < n && lines[take].top < letter - 0.5f) ++take;
-                                if (take + 1 == n) take = n;
+                                if (take > n || n - take < widows) take = n;
                             }
                             FragItem fi;
                             fi.node = child;
@@ -378,9 +390,22 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                             fi.lines = true;
                             fi.lineTop = lines[k].top;
                             for (size_t m = k; m < k + take; ++m) fi.height += lines[m].height;
-                            if (k == 0) { fi.marginTop = whole.marginTop; fi.breakBefore = whole.breakBefore; }
+                            if (clone) { fi.cloneTop = above; fi.cloneBottom = below; }
+                            if (k == 0) {
+                                fi.marginTop = whole.marginTop;
+                                fi.breakBefore = whole.breakBefore;
+                                fi.joined = whole.joined;
+                                fi.lead = above;
+                                fi.height += above;
+                                fi.cloneTop = 0;
+                            }
                             k += take;
-                            if (k == n) { fi.marginBottom = whole.marginBottom; fi.breakAfter = whole.breakAfter; }
+                            if (k == n) {
+                                fi.marginBottom = whole.marginBottom;
+                                fi.breakAfter = whole.breakAfter;
+                                fi.height += below;
+                                fi.cloneBottom = 0;
+                            }
                             frag.push_back(fi);
                         }
                         divided.push_back({child, getLayoutChildren(child)});
@@ -397,9 +422,10 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
             // {columns used, tallest column content height}.
             std::vector<int> itemCol(frag.size(), 0);
             std::vector<float> itemY(frag.size(), 0.0f);
-            auto fill = [&](float H, bool commit) {
+            auto fill = [&](float H) {
                 int col = 0;
-                float y = 0, maxBottom = 0, prevMB = 0;
+                size_t colStart = 0;   // the column's first item
+                float y = 0, prevMB = 0;
                 bool colEmpty = true;
                 // Margins truncate only at UNFORCED breaks (css-break
                 // §5.2). The first column's top and forced break-before/
@@ -412,17 +438,30 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                         ++col; y = 0; colEmpty = true; prevMB = 0;
                         keepTopMargin = true;
                     }
+                    if (colEmpty) colStart = k;
                     float spacing = colEmpty ?
                         (keepTopMargin ? it.marginTop : 0.0f) :
                         std::max({prevMB, it.marginTop, 0.0f}) +
                         std::min({prevMB, it.marginTop, 0.0f});
                     float top = y + spacing;
-                    if (!colEmpty && top + it.height > H + 0.001f) {
-                        ++col; top = 0; colEmpty = true;
+                    if (!colEmpty && top + it.height + it.cloneBottom > H + 0.001f) {
+                        // The break goes before the items that ask to stay
+                        // with this one, unless that is the whole column.
+                        size_t from = k;
+                        while (from > colStart && frag[from].joined) --from;
+                        ++col;
+                        if (from > colStart && from < k) {
+                            y = 0; colEmpty = true; prevMB = 0;
+                            keepTopMargin = false;
+                            k = from - 1;
+                            continue;
+                        }
+                        top = 0; colEmpty = true; colStart = k;
                     }
-                    if (commit) { itemCol[k] = col; itemY[k] = top; }
+                    if (colEmpty) top += it.cloneTop;
+                    itemCol[k] = col;
+                    itemY[k] = top;
                     y = top + it.height;
-                    maxBottom = std::max(maxBottom, y);
                     colEmpty = false;
                     prevMB = it.marginBottom;
                     if (it.breakAfter) {
@@ -431,6 +470,11 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     }
                 }
                 int used = frag.empty() ? 1 : (colEmpty ? col : col + 1);
+                float maxBottom = 0;
+                for (size_t k = 0; k < frag.size(); ++k) {
+                    const bool last = k + 1 == frag.size() || itemCol[k + 1] != itemCol[k];
+                    maxBottom = std::max(maxBottom, itemY[k] + frag[k].height + (last ? frag[k].cloneBottom : 0.0f));
+                }
                 return std::pair<int, float>{used, maxBottom};
             };
 
@@ -443,7 +487,7 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 // content doesn't fit.
                 H = std::max(1.0f, node->box.contentRect.height);
             } else if (columnCount <= 1) {
-                H = fill(unbounded, false).second;
+                H = fill(unbounded).second;
             } else {
                 // column-fill: balance (the default) — find the minimal
                 // column height that still fits within columnCount
@@ -453,13 +497,13 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 // can look "feasible" by spreading one oversized item
                 // per column, but the container gets no shorter and the
                 // distribution stops matching Chromium's.
-                float total = fill(unbounded, false).second;
+                float total = fill(unbounded).second;
                 float tallest = 0.0f;
-                for (auto& it : frag) tallest = std::max(tallest, it.height);
+                for (auto& it : frag) tallest = std::max(tallest, it.cloneTop + it.height + it.cloneBottom);
                 float lo = tallest, hi = std::max({total, tallest, 1.0f});
                 for (int iter = 0; iter < 60 && hi - lo > 0.0005f; ++iter) {
                     float mid = (lo + hi) * 0.5f;
-                    if (fill(mid, false).first <= columnCount) hi = mid;
+                    if (fill(mid).first <= columnCount) hi = mid;
                     else lo = mid;
                 }
                 H = hi;
@@ -469,7 +513,7 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 if (specifiedHeight >= 0.0f)
                     H = std::min(H, std::max(1.0f, node->box.contentRect.height));
             }
-            float maxBottom = fill(H, true).second;
+            const float maxBottom = fill(H).second;
 
             const float step = actualColWidth + columnGap;
             for (size_t k = 0; k < frag.size();) {
@@ -486,21 +530,33 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     ++k;
                     continue;
                 }
-                // All of one block's lines: its box is what holds them all.
+                // All of one block's lines: its box is what holds them all,
+                // and `parts` its border box in each of its columns.
                 size_t end = k;
-                float top = itemY[k], bottom = 0;
+                float top = std::numeric_limits<float>::max(), bottom = 0;
+                std::vector<Rect> parts;
                 while (end < frag.size() && frag[end].lines && frag[end].source == it.source) {
-                    top = std::min(top, itemY[end]);
-                    bottom = std::max(bottom, itemY[end] + frag[end].height);
+                    const FragItem& f = frag[end];
+                    const bool opens = end == k || itemCol[end] != itemCol[end - 1];
+                    const bool closes = end + 1 == frag.size() || frag[end + 1].source != it.source ||
+                                        !frag[end + 1].lines || itemCol[end + 1] != itemCol[end];
+                    const float from = itemY[end] - (opens ? f.cloneTop : 0.0f);
+                    const float to = itemY[end] + f.height + (closes ? f.cloneBottom : 0.0f);
+                    if (opens) parts.push_back({itemCol[end] * step, from, 0, 0});
+                    parts.back().height = to - parts.back().y;
+                    top = std::min(top, from);
+                    bottom = std::max(bottom, to);
                     ++end;
                 }
+                const Edges pad = c ? c->box.padding : Edges{}, bor = c ? c->box.border : Edges{};
+                const float above = pad.top + bor.top;
                 std::vector<LineGroup> groups;
                 for (size_t m = k; m < end; ++m) {
                     LineGroup g;
                     g.top = frag[m].lineTop;
-                    g.bottom = g.top + frag[m].height;
+                    g.bottom = m + 1 < end ? frag[m + 1].lineTop : g.top + frag[m].height;
                     g.dx = (itemCol[m] - (c ? itemCol[k] : 0)) * step;
-                    g.dy = itemY[m] - g.top + (c ? -top : totalY);
+                    g.dy = itemY[m] + frag[m].lead - g.top + (c ? -top - above : totalY);
                     groups.push_back(g);
                 }
                 const auto& kids = divided[it.source].children;
@@ -515,8 +571,16 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 if (c) {
                     c->box.contentRect.x = colX + c->box.margin.left +
                         c->box.padding.left + c->box.border.left;
-                    c->box.contentRect.y = totalY + top;
-                    c->box.contentRect.height = bottom - top;
+                    c->box.contentRect.y = totalY + top + above;
+                    c->box.contentRect.height = std::max(0.0f, bottom - top - above - pad.bottom - bor.bottom);
+                    if (parts.size() > 1) {
+                        for (Rect& r : parts) {
+                            r.x -= itemCol[k] * step;
+                            r.y -= top;
+                            r.width = c->box.fullWidth();
+                        }
+                        c->box.fragments = std::move(parts);
+                    }
                     c->box.contentRect.width += (itemCol[end - 1] - itemCol[k]) * step;
                     for (auto& line : c->box.lineBoxes) {
                         const LineGroup* at = &groups.back();

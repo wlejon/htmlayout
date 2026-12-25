@@ -2,6 +2,7 @@
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/line_clamp.h"
+#include "layout/long_flow.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
@@ -388,6 +389,7 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                 allItems.push_back(std::move(item));
             } else {
                 // Block-level child inside inline context — treat as block
+                dropFlowMemo(child);   // not claimed by layoutNode()
                 layoutBlock(child, contentAvail, metrics);
                 claimInlineChild(child);
                 LineItem item;

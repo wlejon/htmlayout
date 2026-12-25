@@ -1,10 +1,12 @@
 #include <chrono>
 #include "layout/box.h"
 #include "css/transform.h"
+#include "css/zoom.h"
 #include "layout/anchor.h"
 #include "layout/box_rules.h"
 #include "layout/formatting_context.h"
 #include "layout/hit_lines.h"
+#include "layout/long_flow.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/measure_cache.h"
@@ -19,11 +21,7 @@ namespace htmlayout::layout {
 
 using layout::styleVal;
 
-// Out of line because LayoutNode::styleCache is a unique_ptr to NodeStyleCache,
-// which box.h only forward-declares. Here the type is complete.
-
-
-namespace { Rect computeSubtreeHitBounds(LayoutNode* node); }
+namespace { Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept); }
 
 void layoutTree(LayoutNode* root, float viewportWidth, TextMetrics& metrics) {
     layoutTree(root, Viewport{viewportWidth, 0.0f}, metrics);
@@ -74,22 +72,28 @@ std::vector<std::pair<std::string, uint64_t>> styleLookupHistogram() { return so
 std::vector<std::pair<std::string, uint64_t>> styleLookupSiteHistogram() { return sorted(g_styleSiteHist); }
 #endif
 
-void markSubtreeDirty(LayoutNode* node) {
+static void markAllDirty(LayoutNode* node) {
     if (!node) return;
+    dropFlowMemo(node);
     node->box.dirty = true;
     node->cachedMinContentW = -1.0f;
     node->cachedMaxContentW = -1.0f;
     node->measuredAtW = std::numeric_limits<float>::quiet_NaN();
-    node->gridMeasuredAtW = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentW = std::numeric_limits<float>::quiet_NaN();
     node->flexNaturalCross = -1.0f;
     node->subtreeHasPositioned = -1;
-    for (auto* child : node->children()) markSubtreeDirty(child);
+    for (auto* child : node->children()) markAllDirty(child);
     // ::before / ::after wrappers hang off the node outside children().
-    if (auto* p = node->pseudoBefore()) markSubtreeDirty(p);
-    if (auto* p = node->pseudoAfter())  markSubtreeDirty(p);
+    if (auto* p = node->pseudoBefore()) markAllDirty(p);
+    if (auto* p = node->pseudoAfter())  markAllDirty(p);
+}
+
+void markSubtreeDirty(LayoutNode* node) {
+    if (!node) return;
+    noteFlowDirty(node->parent(), node);
+    markAllDirty(node);
 }
 
 void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consumerMetrics) {
@@ -120,8 +124,10 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consume
     // rem resolves against the root element's font-size. The root's computed
     // font-size is already absolute (px/unitless) by the time it reaches layout,
     // so resolve it against the initial 16px base (em/% would compound off 16).
-    float rootFontSize = resolveLength(styleVal(root, Prop::FontSize),
-                                       16.0f, 16.0f);
+    // Before its zoom: every rem length is scaled by its element's own whole
+    // zoom, which the root's is part of.
+    float rootFontSize = resolveLength(styleVal(root, Prop::FontSize), 16.0f, 16.0f) /
+                         static_cast<float>(css::totalZoom(&root->computedStyle()));
     setRootFontSize(rootFontSize);
 
     // The viewport and the rem base are readable from any node's lengths but
@@ -154,7 +160,7 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consume
 
     // Pass 3: cache per-node subtree hit-bounds so hit testing can prune whole
     // branches instead of walking every element on each mouse move.
-    computeSubtreeHitBounds(root);
+    computeSubtreeHitBounds(root, false);
     auto t3 = clk::now();
 
     g_layoutStats.treeMs = ms(t0, t1);
@@ -255,8 +261,9 @@ Rect shifted(const Rect& r, float dx, float dy) {
 // (relative to the parent's content origin), and returns that rect so the
 // parent can lift and union it. The offset math mirrors hitTestRecursive
 // exactly, so the cached bounds and the walk that consults them can never
-// disagree.
-Rect computeSubtreeHitBounds(LayoutNode* node) {
+// disagree. `contentsKept`: the caller knows that no positioned box in here was
+// placed again (long_flow.h).
+Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     if (!node) return {0, 0, 0, 0};
 
     // Nothing in this subtree ran a formatting context this pass, so its shape is
@@ -268,9 +275,10 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
     //
     // Without this the pass is O(document) on every layout, which quietly undoes
     // the incremental layout above it: a one-element change would still walk and
-    // re-derive bounds for every node in the document.
-    if (node->lastLayoutPass != currentLayoutPass() &&
-        node->subtreeHasPositioned == 0 && node->box.hitBounds.width >= 0) {
+    // re-derive bounds for every node in the document. (A node that stays dirty
+    // is one no pass lays out, a `display: contents`: its children may have.)
+    if (node->lastLayoutPass != currentLayoutPass() && !node->box.dirty && node->box.hitBounds.width >= 0 &&
+        (node->subtreeHasPositioned == 0 || (contentsKept && node->subtreeHasPositioned == 2))) {
         float dx = node->box.contentRect.x - node->hitBoundsOriginX;
         float dy = node->box.contentRect.y - node->hitBoundsOriginY;
         if (dx != 0.0f || dy != 0.0f) {
@@ -285,7 +293,6 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
         return node->box.hitBounds;
     }
 
-    const auto& style = node->computedStyle();
     node->escapeAbsBounds = {0.0f, 0.0f, -1.0f, -1.0f};
     node->escapeFixedBounds = {0.0f, 0.0f, -1.0f, -1.0f};
     if (styleVal(node, Prop::Display) == "none") {
@@ -295,6 +302,7 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
         node->hitBoundsOriginY = node->box.contentRect.y;
         return {0, 0, 0, 0};
     }
+    node->changedPass = currentLayoutPass();
 
     // This node's own border box in its own content space (origin at contentRect.x/y),
     // so union widths/heights are translation-invariant across incremental shifts.
@@ -324,21 +332,28 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
     // but this node's own scrollable extent (naturalWidth) has to be known
     // before its scroll offset can be clamped against it, and scrollLeftPx()
     // clamps against naturalWidth.
-    Rect growAcc{0.0f, 0.0f, -1.0f, -1.0f};     // hitBounds contribution
-    Rect scrollAcc{0.0f, 0.0f, -1.0f, -1.0f};   // scrollBounds contribution
+    FlowReach reach;                            // hitBounds and scrollBounds contributions
+    const auto addTo = [](FlowExtents& to, const Rect& r) {
+        if (r.width >= 0.0f) to.add(r.x, r.y, r.x + r.width, r.y + r.height);
+    };
     Rect escAbs{0.0f, 0.0f, -1.0f, -1.0f};      // still travelling up
     Rect escFixed{0.0f, 0.0f, -1.0f, -1.0f};
     // This node's own scrollable overflow: how far right its content reaches.
-    float contentRight = 0.0f;
+    // A long run of block children that did not all change folds itself.
+    const FlowFold fold = foldFlowHitBounds(node, computeSubtreeHitBounds, reach);
+    float contentRight = reach.right;
+    if (clips) reach = FlowReach{};
+    const auto children = fold == FlowFold::Folded ? std::span<LayoutNode* const>{} : node->children();
     auto reachRight = [&contentRight](const Rect& r) {
         if (r.width < 0.0f) return;
         contentRight = std::max(contentRight, r.x + r.width);
     };
     auto nonEmpty = [](const Rect& r) { return r.width > 0 || r.height > 0; };
 
-    for (auto* child : node->children()) {
-        Rect cb = computeSubtreeHitBounds(child);   // in our content space
+    for (auto* child : children) {
         if (!child) continue;
+        const Rect cb = fold == FlowFold::Visited ? child->box.hitBounds
+                                                  : computeSubtreeHitBounds(child, false);   // in our content space
 
         // What the child hands up, plus the child's own box when the child is
         // itself the out-of-flow box doing the escaping.
@@ -363,16 +378,16 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
         // Whatever this node clips never enlarges it (descendants still carry
         // their own hitBounds for pruning once the point is known to be inside).
         if (!clips) {
-            if (nonEmpty(cb)) unionInto(growAcc, cb);
-            unionInto(growAcc, absorbed);
-            if (!fixedEscaping && nonEmpty(cs)) unionInto(scrollAcc, cs);
-            unionInto(scrollAcc, absorbed);
+            if (nonEmpty(cb)) addTo(reach.grow, cb);
+            addTo(reach.grow, absorbed);
+            if (!fixedEscaping && nonEmpty(cs)) addTo(reach.scroll, cs);
+            addTo(reach.scroll, absorbed);
         }
         // What escapes does enlarge it, clip or no clip — that is the whole
         // point, and the prune above consults exactly this rect.
-        unionInto(growAcc, childAbs);
-        unionInto(growAcc, childFixed);
-        unionInto(scrollAcc, childAbs);
+        addTo(reach.grow, childAbs);
+        addTo(reach.grow, childFixed);
+        addTo(reach.scroll, childAbs);
         unionInto(escAbs, childAbs);
         unionInto(escFixed, childFixed);
 
@@ -396,15 +411,13 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
     // then lift into parent content space by (offX, offY).
     const float scrX = -node->scrollLeftPx();
     const float scrY = -node->scrollTopPx();
-    if (growAcc.width >= 0.0f) {
-        const Rect g = shifted(growAcc, scrX, scrY);
-        lMinX = std::min(lMinX, g.x);           lMinY = std::min(lMinY, g.y);
-        lMaxX = std::max(lMaxX, g.x + g.width); lMaxY = std::max(lMaxY, g.y + g.height);
+    if (const FlowExtents& g = reach.grow; !g.empty()) {
+        lMinX = std::min(lMinX, g.minX + scrX); lMinY = std::min(lMinY, g.minY + scrY);
+        lMaxX = std::max(lMaxX, g.maxX + scrX); lMaxY = std::max(lMaxY, g.maxY + scrY);
     }
-    if (scrollAcc.width >= 0.0f) {
-        const Rect s = shifted(scrollAcc, scrX, scrY);
-        sMinX = std::min(sMinX, s.x);           sMinY = std::min(sMinY, s.y);
-        sMaxX = std::max(sMaxX, s.x + s.width); sMaxY = std::max(sMaxY, s.y + s.height);
+    if (const FlowExtents& s = reach.scroll; !s.empty()) {
+        sMinX = std::min(sMinX, s.minX + scrX); sMinY = std::min(sMinY, s.minY + scrY);
+        sMaxX = std::max(sMaxX, s.maxX + scrX); sMaxY = std::max(sMaxY, s.maxY + scrY);
     }
 
     const float childOffX = offX + scrX;
@@ -618,6 +631,15 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     float childOffsetY = absY - node->scrollTopPx();
     const bool childUnderFixedCB = underFixedCB || establishesFixedContainingBlock(node);
 
+    // Of a long run of block children, those the point can be on.
+    std::vector<LayoutNode*> under;
+    const bool listed = flowChildrenAt(node, testX - childOffsetX, testY - childOffsetY, under);
+    for (LayoutNode* child : under)
+        if (LayoutNode* hit = hitTestRecursive(child, testX, testY, childOffsetX, childOffsetY, viewport,
+                                               childUnderFixedCB, escape))
+            return hit;
+    if (listed) children = {};
+
     // Fast path: when no child is positioned and every child's z-index is
     // auto/0 (the overwhelmingly common case), paint order == source order, so
     // hit order is simply reverse source order — no per-hit vector alloc + sort
@@ -626,12 +648,7 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     bool needsSort = false;
     for (auto* child : children) {
         if (!child) continue;
-        const auto& cs = child->computedStyle();
-        const std::string& p = styleVal(child, Prop::Position);
-        if (p == "absolute" || p == "relative" || p == "fixed" || p == "sticky") {
-            needsSort = true; break;
-        }
-        if (getZIndex(child) != 0) { needsSort = true; break; }
+        if (isPositionedNode(child) || getZIndex(child) != 0) { needsSort = true; break; }
     }
 
     if (!needsSort) {
@@ -644,11 +661,6 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
         // No child hit — fall through to the self-test below.
     } else {
 
-    // Sort children by CSS stacking order for hit testing (topmost first).
-    // Per CSS: positioned elements paint above non-positioned; within the same
-    // category, higher z-index paints above lower; equal z-index uses source order
-    // (later paints on top). Hit testing reverses paint order so the topmost
-    // (last-painted) element is tested first.
     struct ZChild { int z; bool positioned; size_t srcIdx; LayoutNode* node; };
     std::vector<ZChild> zChildren;
     zChildren.reserve(children.size());
@@ -658,8 +670,7 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
         bool pos = false;
         if (child) {
             z = getZIndex(child);
-            const std::string& p = styleVal(child, Prop::Position);
-            pos = (p == "absolute" || p == "relative" || p == "fixed" || p == "sticky");
+            pos = isPositionedNode(child);
         }
         zChildren.push_back({z, pos, i, child});
     }
@@ -793,7 +804,6 @@ void markDirty(LayoutNode* node) {
     node->cachedMinContentW = -1.0f;
     node->cachedMaxContentW = -1.0f;
     node->measuredAtW = std::numeric_limits<float>::quiet_NaN();
-    node->gridMeasuredAtW = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentW = std::numeric_limits<float>::quiet_NaN();
@@ -808,12 +818,14 @@ void markDirty(LayoutNode* node) {
     // container above it clean and its whole subtree skipped as unchanged.
     // Intrinsic widths are content-based, so the same walk is what keeps the
     // ancestors' cachedMin/MaxContentW honest.
-    for (LayoutNode* p = node->parent(); p; p = p->parent()) {
+    noteFlowSelfDirty(node);
+    const LayoutNode* below = node;
+    for (LayoutNode* p = node->parent(); p; below = p, p = p->parent()) {
+        noteFlowDirty(p, below);
         p->box.dirty = true;
         p->cachedMinContentW = -1.0f;
         p->cachedMaxContentW = -1.0f;
         p->measuredAtW = std::numeric_limits<float>::quiet_NaN();
-        p->gridMeasuredAtW = std::numeric_limits<float>::quiet_NaN();
         p->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
         p->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
         p->gridNaturalContentW = std::numeric_limits<float>::quiet_NaN();
@@ -855,11 +867,14 @@ static const std::vector<std::string_view>& layoutProperties() {
         "hyphens", "hyphenate-character", "hyphenate-limit-chars", "line-break",
         "hanging-punctuation", "text-emphasis-style", "text-emphasis-position",
         "initial-letter",
+        "math-style", "math-shift", "math-depth",
     };
     return props;
 }
 
 namespace {
+bool boxIsCleared(const LayoutBox& b);
+
 void collectLayoutChildren(LayoutNode* node, std::vector<LayoutNode*>& result, int depth) {
     if (!node || depth > 64) return;
     if (auto* before = node->pseudoBefore()) {
@@ -869,6 +884,12 @@ void collectLayoutChildren(LayoutNode* node, std::vector<LayoutNode*>& result, i
         if (!child) continue;
         if (!child->isTextNode()) {
             if (styleVal(child, Prop::Display) == "contents") {
+                // It has no box; one from before it became contents is gone.
+                if (!boxIsCleared(child->box)) {
+                    child->box = LayoutBox{};
+                    child->flowMemo.reset();
+                    child->clearedPass = currentLayoutPass();
+                }
                 collectLayoutChildren(child, result, depth + 1);
                 continue;
             }
@@ -906,25 +927,31 @@ bool boxIsCleared(const LayoutBox& b) {
            b.hitBounds.width < 0.0f && b.hitBounds.height < 0.0f &&
            b.scrollBounds.width < 0.0f && b.scrollBounds.height < 0.0f &&
            b.textRuns.empty() && b.lineBoxes.empty() && b.escapedFloats.empty() &&
-           b.partBoxes.empty();
+           b.partBoxes.empty() && b.fragments.empty();
 }
 
-void clearDescendants(LayoutNode* node) {
-    auto clearOne = [](LayoutNode* c) {
+// Whether there was anything to clear.
+bool clearDescendants(LayoutNode* node) {
+    bool any = false;
+    auto clearOne = [&any](LayoutNode* c) {
         if (!c || boxIsCleared(c->box)) return;
+        any = true;
         c->box = LayoutBox{};
+        c->flowMemo.reset();
         clearDescendants(c);
     };
     clearOne(node->pseudoBefore());
     for (auto* child : node->children()) clearOne(child);
     clearOne(node->pseudoAfter());
+    return any;
 }
 } // namespace
 
 void clearHiddenBox(LayoutNode* node) {
     if (!node) return;
     node->box = LayoutBox{};
-    clearDescendants(node);
+    node->flowMemo.reset();
+    if (clearDescendants(node)) node->clearedPass = currentLayoutPass();
 }
 
 bool needsRelayout(std::initializer_list<std::string_view> changedProperties) {

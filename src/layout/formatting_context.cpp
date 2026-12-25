@@ -6,6 +6,8 @@
 #include "../from_chars_compat.h"
 #include "layout/block.h"
 #include "layout/inline.h"
+#include "layout/long_flow.h"
+#include "layout/math/math_layout.h"
 #include "layout/flex.h"
 #include "layout/table.h"
 #include "layout/grid.h"
@@ -188,11 +190,15 @@ static void claimLayoutNode(LayoutNode* node, float availableWidth) {
     node->cachedOverrideWidth = node->overrideContentWidth;
     node->visitPresetW = std::numeric_limits<float>::quiet_NaN();
     node->visitPresetH = std::numeric_limits<float>::quiet_NaN();
+    node->changedPass = currentLayoutPass();
 
+    noteFlowClaim(node);
+    const bool textsStand = flowKeepsTexts(node);
     node->box = LayoutBox{};
     node->box.dirty = false;
-    for (auto* child : node->children())
-        if (child->isTextNode()) child->box = LayoutBox{};
+    if (!textsStand)
+        for (auto* child : node->children())
+            if (child->isTextNode()) child->box = LayoutBox{};
     if (auto* p = node->pseudoBefore()) markSubtreeDirty(p);
     if (auto* p = node->pseudoAfter())  markSubtreeDirty(p);
 }
@@ -201,6 +207,7 @@ void claimForParentFlow(LayoutNode* node) {
     if (!node) return;
     // NaN keys: never equal, so the next pass cannot mistake this box for a
     // reusable layoutNode() result.
+    dropFlowMemo(node);
     claimLayoutNode(node, std::numeric_limits<float>::quiet_NaN());
     buildStyleCache(node);
 }
@@ -293,6 +300,7 @@ void layoutNode(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         node->cachedAvailWidth = availableWidth;
         node->cachedAvailHeight = node->availableHeight;
         node->cachedOverrideWidth = node->overrideContentWidth;
+        noteFlowClaim(node);
         node->box.dirty = false;
     }
     node->visitPresetW = node->box.contentRect.width;
@@ -319,6 +327,7 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
     // but preserves the element's box (it still occupies space per explicit size).
     const std::string& contentVis = styleVal(node, Prop::ContentVisibility);
     if (contentVis == "hidden") {
+        dropFlowMemo(node);
         // Skip layout of children but keep the element's own box.
         // Use explicit size if set, otherwise 0.
         float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
@@ -331,6 +340,18 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
         node->box.contentRect.height = (specH > 0) ? specH : 0;
         return;
     }
+
+    if (math::isMathRoot(node)) {
+        dropFlowMemo(node);
+        math::layoutMath(node, availableWidth, metrics);
+        node->clearedPass = currentLayoutPass();   // it wrote its descendants' boxes
+        return;
+    }
+
+    // The other contexts write the children themselves.
+    if (display == "flex" || display == "inline" || display.ends_with("grid") || display.ends_with("table") ||
+        display == "inline-flex")
+        dropFlowMemo(node);
 
     if (display == "flex" || display == "inline-flex") {
         layoutFlex(node, availableWidth, metrics);

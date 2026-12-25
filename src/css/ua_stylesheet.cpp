@@ -1,4 +1,5 @@
 #include "css/ua_stylesheet.h"
+#include "css/mathml_styles.h"
 
 namespace htmlayout::css {
 
@@ -299,7 +300,7 @@ legend {
 img {
     display: inline-block;
 }
-)CSS";
+)CSS" HTMLAYOUT_MATHML_STYLES;
     return css;
 }
 

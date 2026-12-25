@@ -357,8 +357,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return {{property, value}};
     if (const std::string_view now = aliasedProperty(property); !now.empty()) return expandShorthand(std::string(now), value);
 
-    // -webkit-mask-*: the unprefixed longhand, the value as written.
-    if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
+    if (isPaintShorthand(property)) return expandPaintShorthand(property, value);
     if (property == "position-try") return expandPositionTryShorthand(value);
 
     // text-wrap: whether lines wrap, which white-space says here, and how.
@@ -371,26 +370,6 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
             else if (w != "wrap") style = w;
         }
         out.push_back({"text-wrap-style", style});
-        return out;
-    }
-
-    // mask / -webkit-mask: its layers read as background's are (image,
-    // position / size, repeat), set on the mask longhands. `mask` itself is
-    // kept as written: an SVG element's mask is that reference (url(#m)),
-    // which is no image, so it sets no mask-image.
-    if (property == "mask" || property == "-webkit-mask") {
-        std::vector<ExpandedDecl> out = {{"mask", value}};
-        std::string v = value;
-        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.erase(v.begin());
-        const bool fragment = v.rfind("url(#", 0) == 0 || v.rfind("url('#", 0) == 0 || v.rfind("url(\"#", 0) == 0;
-        for (auto& d : expandBackgroundShorthand(value)) {
-            const std::string_view n = d.property;
-            if (n == "background-image" || n == "background-position" ||
-                n == "background-size" || n == "background-repeat") {
-                if (fragment && n == "background-image") continue;
-                out.push_back({"mask-" + std::string(n.substr(11)), d.value});
-            }
-        }
         return out;
     }
 
@@ -449,6 +428,19 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (property == "border-image") {
         std::vector<ExpandedDecl> out;
         expandBorderImage(value, out);
+        return out;
+    }
+    // mask-border: border-image's syntax, and a mode.
+    if (property == "mask-border") {
+        std::string mode = "alpha", rest;
+        for (const auto& p : parts) {
+            if (p == "alpha" || p == "luminance") mode = p;
+            else rest += (rest.empty() ? "" : " ") + p;
+        }
+        std::vector<ExpandedDecl> out;
+        expandBorderImage(rest, out);
+        for (auto& d : out) d.property.replace(0, 12, "mask-border");  // of "border-image-…"
+        out.push_back({"mask-border-mode", mode});
         return out;
     }
 
@@ -516,10 +508,6 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         std::string width = "0", color = "currentcolor";
         for (const auto& p : parts) (isBorderWidth(p) ? width : color) = p;
         return {{"-webkit-text-stroke-width", width}, {"-webkit-text-stroke-color", color}};
-    }
-
-    if (property == "background") {
-        return expandBackgroundShorthand(value);
     }
 
     if (property == "font") {
@@ -740,20 +728,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return out;
     }
 
-    // grid-row shorthand: start / end
-    if (property == "grid-row") {
-        return {{property, value}};
-    }
-
-    // grid-column shorthand: start / end
-    if (property == "grid-column") {
-        return {{property, value}};
-    }
-
-    // grid-area shorthand: row-start / col-start / row-end / col-end
-    if (property == "grid-area") {
-        return {{property, value}};
-    }
+    if (isGridShorthand(property)) return expandGridShorthand(property, value);
 
     // grid-template shorthand — just store sub-properties
     // grid-template: none | <rows> / <columns> | [ <names>? "areas" <size>?

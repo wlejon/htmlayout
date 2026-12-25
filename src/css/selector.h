@@ -14,6 +14,8 @@ namespace htmlayout::css {
 struct ElementRef {
     virtual ~ElementRef() = default;
     virtual std::string_view tagName() const = 0;
+    // Whether the element is of the MathML namespace, whatever its name.
+    virtual bool isMathML() const { return false; }
     virtual std::string_view id() const = 0;
     virtual std::string_view className() const = 0;
     virtual std::string_view getAttribute(std::string_view name) const = 0;
@@ -64,9 +66,29 @@ struct ElementRef {
     virtual bool inActiveViewTransition() const { return false; }
     virtual bool hasViewTransitionType(std::string_view /*type*/) const { return false; }
 
+    virtual bool isDefault() const { return false; }    // :default
+    virtual bool isAutofilled() const { return false; } // :autofill
+    // :open, for what is open without an `open` attribute (a picker shown).
+    virtual bool isPickerOpen() const { return false; }
+    // :has-slotted — a <slot> that something is assigned to.
+    virtual bool hasSlotted() const { return false; }
+    // :dir() — whether its direction is right to left. By the `dir` attributes
+    // from it up; `auto` is the consumer's to work out.
+    virtual bool isRightToLeft() const {
+        for (const ElementRef* e = this; e; e = e->parent()) {
+            const std::string_view dir = e->getAttribute("dir");
+            if (dir == "rtl" || dir == "ltr") return dir == "rtl";
+        }
+        return false;
+    }
+
+    // One number for as long as the element lives, no two alive having the
+    // same: what random() tells elements apart by.
+    virtual uint64_t identity() const { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)); }
+
     // :scope — is this element the scoping root? In a stylesheet, outside
-    // @scope (not implemented), that is the root element, so :scope matches
-    // like :root. A consumer answering querySelector()/matches()/closest()
+    // @scope, that is the root element, so :scope matches like :root (inside
+    // one the cascade knows the root: css/at_rules.h). A consumer answering querySelector()/matches()/closest()
     // on an element overrides this to name that element instead, as the
     // DOM specifies for those calls.
     virtual bool isScopingRoot() const { return parent() == nullptr; }
@@ -177,6 +199,7 @@ struct SimpleSelector {
     std::string partArg;
     // ::view-transition-group() and its kin: the name (`*` for any), then the
     // classes. :active-view-transition-type(): the types. :state(): its name.
+    // :dir(): the direction. :lang(): the language ranges, in lower case.
     std::vector<std::string> identArgs;
 };
 

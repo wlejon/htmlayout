@@ -32,6 +32,7 @@ add_executable(htmlayout_test
     test_color.cpp
     test_nesting.cpp
     test_line_clamp.cpp
+    test_math.cpp
     test_margin_collapse.cpp
     test_sizing_fixes.cpp
     test_inline_boxes.cpp

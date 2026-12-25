@@ -147,6 +147,7 @@ static void testGridFrMinContentFloor() {
     GridNode c1, c2, c3, inner;
     c1.initBlock(); c1.style_["height"] = "40px";
     c2.initBlock();
+    c2.style_["min-width"] = "auto";
     inner.initBlock();
     inner.style_["width"] = "232px";
     inner.style_["height"] = "40px";
@@ -165,6 +166,12 @@ static void testGridFrMinContentFloor() {
     // track at 232 — overflowing the 660px grid by 12px, matching Chromium.
     check(approx(c2.box.contentRect.width, 232.0f), "1fr track floored at min-content 232");
     check(approx(c3.box.contentRect.x, 452.0f), "third track pushed to x=452");
+
+    // min-width: 0 takes the automatic minimum away, and with it the floor.
+    c2.style_["min-width"] = "0";
+    markDirty(&c2);
+    layoutTree(&grid, 800.0f, metrics);
+    check(approx(c2.box.contentRect.width, 220.0f), "1fr track shrinks past a min-width: 0 item's content");
 }
 
 static void testGridMultiRow() {

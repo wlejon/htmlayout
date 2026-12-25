@@ -33,7 +33,7 @@ bool isDeclarationSupported(std::string prop, std::string value) {
     // Displays a page may write and that are laid out as something else.
     toLower(value);
     if (prop == "display")
-        return value.rfind("ruby", 0) != 0 && value != "math" && value != "run-in" && value != "subgrid";
+        return value.rfind("ruby", 0) != 0 && value != "run-in" && value != "subgrid";
     return true;
 }
 

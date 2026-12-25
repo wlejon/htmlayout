@@ -9,12 +9,17 @@ add_library(htmlayout_layout STATIC
     block_inline.cpp
     block_inline_items.cpp
     line_clamp.cpp
+    long_flow.cpp
     inline.cpp
     inline_block.cpp
     flex.cpp
     flex_items.cpp
     grid.cpp
     grid_tracks.cpp
+    grid_place.cpp
+    grid_plan.cpp
+    grid_sizing.cpp
+    static_align.cpp
     counter_style.cpp
     table.cpp
     table_structure.cpp
@@ -26,10 +31,20 @@ add_library(htmlayout_layout STATIC
     inline_features.cpp
     bidi_line.cpp
     multicol.cpp
+    replaced_size.cpp
     formatting_context.cpp
     formatting_intrinsic.cpp
     formatting_abs.cpp
     style_cache.cpp
+    math/math_font.cpp
+    math/math_operators.cpp
+    math/math_chars.cpp
+    math/math_stretch.cpp
+    math/math_operator_use.cpp
+    math/math_tokens.cpp
+    math/math_build.cpp
+    math/math_scripts.cpp
+    math/math_table.cpp
 )
 target_include_directories(htmlayout_layout
     PUBLIC

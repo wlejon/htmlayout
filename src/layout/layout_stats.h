@@ -28,6 +28,11 @@ struct LayoutStats {
     // visit's. A flex tree visits each level from every visit of its parent,
     // so without this the count doubles per level of nesting.
     uint32_t revisitsSkipped = 0;
+    // Of the containers with a long run of block children (long_flow.h): the
+    // children the flow was run over, and those whose bounds were looked at.
+    // Neither follows the length of the list when one child changes in place.
+    uint32_t flowSteps = 0;
+    uint32_t flowBounds = 0;
     // The three passes layoutTree() runs, separately: only the first is
     // incremental, so a pass whose cost doesn't move with `laidOut` is being
     // spent in one of the other two.

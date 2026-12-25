@@ -652,6 +652,18 @@ std::optional<ColorVal> parseColorFunc(const Tok& f, const Ctx& ctx, int depth) 
             }
         }
     }
+    if (name == "contrast-color") {
+        // White or black, whichever has the higher WCAG contrast with it.
+        if (toks->size() != 1) return std::nullopt;
+        const Tok& t = (*toks)[0];
+        if (t.kind != Tok::Ident && t.kind != Tok::Hash && t.kind != Tok::Func) return std::nullopt;
+        const auto base = parseColorVal(t.raw, ctx, depth + 1);
+        if (!base) return std::nullopt;
+        const ColorVal xyz = colorspace::convert(*base, Space::XYZD65);
+        const double y = std::clamp(xyz.missing[1] ? 0.0 : xyz.c[1], 0.0, 1.0);
+        const bool white = 1.05 / (y + 0.05) >= (y + 0.05) / 0.05;
+        return fromBytes(white ? Color{255, 255, 255, 255} : Color{0, 0, 0, 255});
+    }
     if (name == "light-dark") {
         // light-dark(<color>, <color>): the first under a light used colour
         // scheme, the second under a dark one. Both must be valid.

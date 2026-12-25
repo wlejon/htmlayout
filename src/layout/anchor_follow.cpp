@@ -139,7 +139,7 @@ AnchorFollow followAnchor(LayoutNode* node) {
     if (d.x != a->dx || d.y != a->dy) {
         // It is hit elsewhere than its bounds say: nothing above it may be
         // pruned by them until a layout derives them again.
-        for (LayoutNode* p = node->parent(); p; p = p->parent()) p->box.hitBounds.width = -1.0f;
+        markHitBoundsDirty(node->parent());
     }
     a->dx = d.x;
     a->dy = d.y;

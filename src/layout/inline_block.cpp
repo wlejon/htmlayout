@@ -2,6 +2,8 @@
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/line_clamp.h"
+#include "layout/long_flow.h"
+#include "layout/replaced_size.h"
 #include "layout/text_parts.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -60,6 +62,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
             return true;
         }
     }
+    dropFlowMemo(node);
 
     // Fresh layout pass: forget any baseline recorded by a previous layout.
     node->box.baselineOffset = -1.0f;
@@ -101,6 +104,12 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     // For inline-block or inline replaced elements: resolve explicit width/height
     if (display != "inline-block" && !hasIntrinsic) {
         return false;
+    }
+
+    if (ReplacedSize media; hasIntrinsic && replacedSize(node, availableWidth, fontSize, media)) {
+        node->box.contentRect.width = media.width;
+        node->box.contentRect.height = media.height;
+        return true;
     }
 
     float specW = resolveLength(styleVal(node, Prop::Width), availableWidth, fontSize);
@@ -156,16 +165,10 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     // And a replaced element's, which §10.4 names just the same: a <select>
     // as wide as its longest option, or an <input style="width:400px">, in a
     // column with `max-width: 100%` on it stays inside the column rather than
-    // running out of it. `widthClamped` lets a ratio-locked element derive its
-    // auto height from the clamped width below, as from a specified one.
-    bool widthClamped = false;
+    // running out of it.
     if (hasIntrinsic) {
-        float clamped = clampInlineBlockWidth(node->box.contentRect.width);
-        if (clamped != node->box.contentRect.width) {
-            node->box.contentRect.width = clamped;
-            contentAvail = clamped;
-            widthClamped = true;
-        }
+        node->box.contentRect.width = clampInlineBlockWidth(node->box.contentRect.width);
+        contentAvail = node->box.contentRect.width;
     }
 
     if (heightVal != "auto" && !heightVal.empty() && !heightPctIndefinite) {
@@ -182,35 +185,9 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         node->box.contentRect.height = intrH;
     }
 
-    // CSS 2.1 §10.6.2: on a replaced element with an intrinsic ratio, an
-    // `auto` dimension is derived from the *used* value of the other one —
-    // not from the raw intrinsic size. So `img { width: 16px }` on a
-    // 512×512 icon is 16×16, where taking intrinsic height directly makes
-    // it 16×512: a sliver of the artwork stretched half a page down.
-    //
-    // The block path already does this (block.cpp, the auto-height branch);
-    // an atomic inline is the same element in a different formatting
-    // context and has to agree. Gated on hasIntrinsicRatio() so only
-    // ratio-locked media qualify — a form control reports an intrinsic size
-    // without a locked ratio, and must keep its own height when given a
-    // width.
-    const bool widthIsAuto  = (widthVal == "auto" || widthVal.empty());
-    const bool heightIsAuto = (heightVal == "auto" || heightVal.empty() ||
-                               heightPctIndefinite);
-    const float intrinsicRatio =
-        (intrW > 0.0f && intrH > 0.0f) ? (intrW / intrH) : 0.0f;
-    if (hasIntrinsic && intrinsicRatio > 0.0f && node->hasIntrinsicRatio()) {
-        if ((!widthIsAuto || widthClamped) && heightIsAuto) {
-            node->box.contentRect.height =
-                node->box.contentRect.width / intrinsicRatio;
-        } else if (widthIsAuto && !heightIsAuto) {
-            node->box.contentRect.width =
-                node->box.contentRect.height * intrinsicRatio;
-        }
-    }
-
     // Replaced elements with intrinsic size don't need child layout
     if (hasIntrinsic) {
+        node->box.contentRect.height = clampContentHeight(node, node->box.contentRect.height, fontSize);
         return true;
     }
 
@@ -677,6 +654,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     } else {
         node->box.contentRect.height = cursorY;
     }
+    node->box.contentRect.height = clampContentHeight(node, node->box.contentRect.height, fontSize);
     centerButtonContent(node, cursorY);
 
     if (widthVal == "auto" || widthVal.empty()) {

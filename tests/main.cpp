@@ -28,6 +28,7 @@
 #include "test_nesting.h"
 #include "test_line_clamp.h"
 #include "test_margin_collapse.h"
+#include "test_math.h"
 #include "test_sizing_fixes.h"
 #include "test_inline_boxes.h"
 #include "test_parity_fixes.h"
@@ -76,6 +77,7 @@ constexpr Suite kSuites[] = {
     {"color", testColor, true},
     {"nesting", testNesting, true},
     {"line_clamp", testLineClamp, true},
+    {"math", testMath, true},
     {"margin_collapse", testMarginCollapse, true},
     {"sizing_fixes", testSizingFixes, false},
     {"inline_boxes", testInlineBoxes, true},

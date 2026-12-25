@@ -73,6 +73,9 @@ public:
     float capHeight(std::string_view f, float s, std::string_view w) override {
         return inner_.capHeight(f, s, w);
     }
+    std::shared_ptr<const math::MathFont> mathFont(std::string_view f, float s, std::string_view w) override {
+        return inner_.mathFont(f, s, w);
+    }
 
     // Caret geometry passes straight through, uncached.
     //

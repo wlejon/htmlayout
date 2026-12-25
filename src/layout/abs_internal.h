@@ -24,6 +24,11 @@ Offset computeAbsolutePosition(LayoutNode* node);
 void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics& metrics,
                          bool shrinkX = false, bool shrinkY = false);
 
+// Where a laid-out child of a flex or grid container has its margin edge, in the
+// container's content box, when its offsets are auto (static_align.cpp). False,
+// and nothing written, for a child of any other box.
+bool staticInContainer(const LayoutNode* child, float& x, float& y);
+
 // Lay out every absolute and fixed box under `node`. One held by an anchor is
 // left, with all in it, for layoutAnchoredBoxes(), and added to `anchored`.
 // Returns whether any positioned box is below `node`.

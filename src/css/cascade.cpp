@@ -1,8 +1,11 @@
 #include "css/cascade.h"
 #include "css/container_query.h"
+#include "css/mathml.h"
 #include "css/properties.h"
+#include "css/zoom.h"
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <sstream>
 
 namespace htmlayout::css {
@@ -94,8 +97,10 @@ bool Cascade::evaluateContainerQuery(const ElementRef& elem, const ContainerQuer
     bool first = true;
     for (; current; current = current->parent(), first = false) {
         std::string_view cType = current->containerType();
-        const bool sizeContainer = cType == "size" || cType == "inline-size";
+        const bool inlineSize = cType.find("inline-size") != std::string_view::npos;
+        const bool sizeContainer = inlineSize || cType.find("size") != std::string_view::npos;
         if (cond->usesSize() && !sizeContainer) continue;
+        if (cond->usesScrollState() && cType.find("scroll-state") == std::string_view::npos) continue;
         if (!query.name.empty()) {
             std::istringstream iss{std::string(current->containerName())};
             bool nameMatch = false;
@@ -108,12 +113,12 @@ bool Cascade::evaluateContainerQuery(const ElementRef& elem, const ContainerQuer
 
         ContainerQueryEnv env;
         env.hasInlineAxis = sizeContainer;
-        env.hasBlockAxis = cType == "size";
+        env.hasBlockAxis = sizeContainer && !inlineSize;
         env.inlineSize = current->containerInlineSize();
         env.blockSize = current->containerBlockSize();
         const ComputedStyle* style = first ? firstStyle : nullptr;
         env.styleValue = [current, style](std::string_view prop, std::string& out) {
-            if (style) {
+            if (style && !prop.starts_with(kScrollStatePrefix)) {
                 // A custom property as the container sees it: its own or
                 // inherited (the map alone holds only its own).
                 const std::string* v = nullptr;
@@ -221,6 +226,7 @@ void Cascade::addStylesheet(const Stylesheet& sheet, void* scope,
         changed |= rebaseMedia(lb.mediaBlocks, base, urlRebaser_);
     }
     for (auto& cb : rebased.containerBlocks) changed |= rebaseRules(cb.rules, base, urlRebaser_);
+    for (auto& f : rebased.functions) changed |= rebaseValueUrls(f.result, base, urlRebaser_);
     for (auto& kf : rebased.keyframes)
         for (auto& stop : kf.stops)
             for (auto& d : stop.declarations) changed |= rebaseValueUrls(d.value, base, urlRebaser_);
@@ -337,6 +343,7 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
     }
 
     addPositionTries(sheet, media);
+    addCustomRules(sheet, media);
 
     // Record pre-declared layer ordering
     for (auto& name : sheet.layerOrder) {
@@ -410,6 +417,8 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
         qs.push_back({cb->name, cb->condition, cb->parsed});
         for (auto& q : qs)
             if (!q.parsed) q.parsed = ContainerCondition::parse(q.condition);
+        for (const auto& q : qs)
+            if (q.parsed && q.parsed->usesScrollState()) usesScrollState_ = true;
         return blockQueries.emplace(cb, std::move(qs)).first->second;
     };
     for (const Pending& p : ordered) {
@@ -423,6 +432,7 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
                 rules_.back().startingStyle = true;
                 usesStartingStyle_ = true;
             }
+            rules_.back().limits = p.rule->limits;
             classifyLastRule();
         }
     }
@@ -456,11 +466,17 @@ constexpr std::string_view kSvgTextTags[] = {"text", "tspan", "textpath", "tref"
 // seeded only on SVG elements, so a `<div display="none">` stays inert.
 constexpr std::string_view kSvgElementPresAttrs[] = {
     "display", "visibility", "overflow", "filter", "mask", "mask-type", "pointer-events", "cursor",
+    "vector-effect", "flood-color", "flood-opacity", "lighting-color", "color-interpolation",
+    "color-interpolation-filters", "shape-rendering", "text-rendering", "image-rendering",
+    "letter-spacing", "word-spacing", "text-decoration", "writing-mode", "transform-origin",
 };
 constexpr std::string_view kSvgElementTags[] = {
     "svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path",
     "text", "tspan", "textpath", "use", "symbol", "switch", "foreignobject",
-    "marker", "pattern", "mask", "clippath", "defs",
+    "marker", "pattern", "mask", "clippath", "defs", "image", "stop", "lineargradient", "radialgradient",
+    "filter", "feflood", "fedropshadow", "fediffuselighting", "fespecularlighting", "feblend",
+    "fecolormatrix", "fecomponenttransfer", "fecomposite", "feconvolvematrix", "fedisplacementmap",
+    "fegaussianblur", "feimage", "femerge", "femergenode", "femorphology", "feoffset", "fetile", "feturbulence",
 };
 
 bool equalsLowerAscii(std::string_view s, std::string_view lower) {
@@ -499,13 +515,10 @@ bool isTableSpanTag(std::string_view tag) {
            equalsLowerAscii(tag, "col") || equalsLowerAscii(tag, "colgroup");
 }
 
-} // namespace
-
 // The element's presentation attributes, name and value, in kSvgPresAttrs
 // order (then the SVG text ones) — the order the per-name probe produced, so
 // the cascade sees them exactly as before whichever way they were found.
-void collectPresentationAttrs(const ElementRef& elem,
-                              std::vector<std::pair<std::string_view, std::string_view>>& out) {
+void collectNamedAttrs(const ElementRef& elem, std::vector<std::pair<std::string_view, std::string_view>>& out) {
     const bool svgText = isSvgTextTag(elem.tagName());
     const bool svgElement = svgText || isSvgElementTag(elem.tagName());
     struct Ctx {
@@ -553,14 +566,23 @@ void collectPresentationAttrs(const ElementRef& elem,
     }
 }
 
+} // namespace
+
+// Those, and what a MathML element's place and attributes ask for.
+void collectPresentationAttrs(const ElementRef& elem,
+                              std::vector<std::pair<std::string_view, std::string_view>>& out) {
+    collectNamedAttrs(elem, out);
+    collectMathHints(elem, out);
+}
+
 bool Cascade::readsElementAttributes(const ElementRef& elem) const {
-    if (isTableSpanTag(elem.tagName())) return true;
+    if (isTableSpanTag(elem.tagName()) || readsFacts()) return true;
     std::vector<std::pair<std::string_view, std::string_view>> pres;
     collectPresentationAttrs(elem, pres);
     return !pres.empty();
 }
 
-void Cascade::styleAttributes(const ElementRef& elem, std::string& out) const {
+void Cascade::styleAttributes(const ElementRef& elem, std::string& out, std::string_view inlineStyle) const {
     out.clear();
     auto add = [&out](std::string_view name, std::string_view value) {
         out.append(name);
@@ -577,10 +599,11 @@ void Cascade::styleAttributes(const ElementRef& elem, std::string& out) const {
     std::vector<std::pair<std::string_view, std::string_view>> pres;
     collectPresentationAttrs(elem, pres);
     for (const auto& [name, value] : pres) add(name, value);
+    appendReadFacts(elem, inlineStyle, out);
 }
 
 bool Cascade::parentPropertyIsRead(std::string_view name) {
-    return name == "display" || name == "-hl-font-size-keyword" || isInherited(name);
+    return name == "display" || name == "-hl-font-size-keyword" || name == kTotalZoomKey || isInherited(name);
 }
 
 ComputedStyle Cascade::resolve(const ElementRef& elem,
@@ -627,6 +650,7 @@ void Cascade::matchRules(const ElementRef& elem, const ComputedStyle* parentStyl
     // A class listed twice (`class="a a"`) reaches its bucket twice.
     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
+    std::vector<int> distances;
     for (size_t ruleIdx : candidates) {
         const auto& rule = rules_[ruleIdx];
         if (rule.startingStyle && !startingStyle) continue;
@@ -635,11 +659,27 @@ void Cascade::matchRules(const ElementRef& elem, const ComputedStyle* parentStyl
             !containerQueriesHold(elem, rule.containerQueries, /*fromSelf=*/false, parentStyle)) {
             continue;
         }
-        if (ruleMatchesElement(rule, elem)) out.push_back(static_cast<uint32_t>(ruleIdx));
+        int distance = INT_MAX;
+        if (!ruleMatchesElement(rule, elem, distance)) continue;
+        out.push_back(static_cast<uint32_t>(ruleIdx));
+        if (usesScopes_) distances.push_back(distance);
     }
+    if (usesScopes_) orderByScope(out, distances);
 }
 
-bool Cascade::ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem) const {
+// The nearer its scoping root the stronger a rule is, before its place in the
+// source counts (css-cascade-6 §2.1); one in no scope is the weakest.
+void Cascade::orderByScope(std::vector<uint32_t>& rules, const std::vector<int>& distances) {
+    std::vector<size_t> order(rules.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return distances[a] > distances[b]; });
+    std::vector<uint32_t> sorted;
+    sorted.reserve(rules.size());
+    for (size_t i : order) sorted.push_back(rules[i]);
+    rules = std::move(sorted);
+}
+
+bool Cascade::ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem, int& distance) const {
     if (rule.isHostSelector) {
         // :host rules are scoped to a shadow root. They match the host element
         // whose shadowRoot() equals the rule's scope.
@@ -697,7 +737,7 @@ bool Cascade::ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem)
     // only in its own (a document sheet's to the light tree, a shadow root's
     // to that shadow tree): document styles do not reach into a shadow tree.
     if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
-    return rule.selector.matches(elem);
+    return rule.limits ? matchesInScope(*rule.limits, rule.selector, elem, distance) : rule.selector.matches(elem);
 }
 
 void Cascade::clear() {
@@ -705,6 +745,7 @@ void Cascade::clear() {
     rules_.clear();
     keyframes_.clear();
     clearPositionTries();
+    clearCustomRules();
     fontFaces_.clear();
     sheets_.clear();
     pseudoRules_.clear();
@@ -724,8 +765,10 @@ void Cascade::clear() {
     nextOrder_ = 0;
     usesHover_ = false;
     usesContainers_ = false;
+    usesScrollState_ = false;
     usesStartingStyle_ = false;
     usesForcedInherit_ = false;
+    usesScopes_ = false;
     usesHas_ = false;
     hasSubjects_.clear();
     hasArgSiblings_ = false;
