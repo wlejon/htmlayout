@@ -54,6 +54,7 @@ LineClampSpec resolveLineClamp(LayoutNode* node) {
     if (cont == "collapse" || cont == "discard" || cont == "-webkit-legacy") {
         LineClampSpec spec;
         spec.maxLines = parseClampCount(styleVal(node, Prop::MaxLines));
+        spec.legacy = cont == "-webkit-legacy";
         if (spec.maxLines > 0 && parseBlockEllipsis(styleVal(node, Prop::BlockEllipsis), spec))
             return spec;
     }
@@ -68,6 +69,7 @@ LineClampSpec resolveLineClamp(LayoutNode* node) {
     if (styleVal(node, Prop::WebkitBoxOrient) != "vertical") return {};
     LineClampSpec spec;
     spec.maxLines = parseClampCount(wlc);
+    spec.legacy = true;
     return spec;
 }
 
@@ -612,6 +614,7 @@ float applyLineClamp(LayoutNode* node, const LineClampSpec& spec,
     if (spec.ellipsis && !spec.ellipsisText.empty())
         placeEllipsis(w, last, spec, metrics);
     node->box.textTruncated = true;
+    if (spec.legacy) node->box.unclampedHeight = contentHeight;
     node->lineClamped = true;
     return last.bottom;
 }

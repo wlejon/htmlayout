@@ -97,6 +97,11 @@ struct LayoutBox {
     // lines off after the clamp point.
     bool textTruncated = false;
 
+    // The content height -webkit-line-clamp cut this box from, 0 when it cut
+    // nothing. Browsers count it in scrollHeight, by which a page finds that
+    // its text was cut; it cannot be scrolled to.
+    float unclampedHeight = 0;
+
     // This box lies after a line-clamp container's clamp point (see
     // `line-clamp` / `-webkit-line-clamp` in block.cpp): it keeps its laid-out
     // geometry but is not rendered and not hit-testable, and a consumer

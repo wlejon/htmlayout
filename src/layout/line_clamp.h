@@ -44,6 +44,7 @@ struct LineClampSpec {
     int maxLines = 0;            // 0: no clamp
     bool ellipsis = true;        // block-ellipsis: auto | <string>
     std::string ellipsisText = "\xE2\x80\xA6";
+    bool legacy = false;         // -webkit-line-clamp: what it cuts still counts in scrollHeight
 };
 
 // Whether the node clamps now or did on its last layout (so block layout,
