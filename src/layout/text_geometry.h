@@ -42,10 +42,15 @@ bool getCaretRect(LayoutNode* root, LayoutNode* textNode, int srcOffset,
 // and drops the ones clipped away — what a painted highlight wants. Geometry
 // queries (Range.getClientRects) pass false: CSSOM reports the text's boxes
 // whether or not a scroller currently shows them.
+//
+// With `blocks`, for painting each rect with the block its text is in: they
+// are set to those, one per rect, and each rect is where that block puts its
+// children (its content box, scrolled), not the root.
 std::vector<Rect> getSelectionRects(LayoutNode* root,
                                     LayoutNode* startNode, int startOff,
                                     LayoutNode* endNode, int endOff,
                                     TextMetrics& metrics,
-                                    bool clipToOverflow = true);
+                                    bool clipToOverflow = true,
+                                    std::vector<LayoutNode*>* blocks = nullptr);
 
 } // namespace htmlayout::layout

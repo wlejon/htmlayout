@@ -280,6 +280,24 @@ void collectTextNodes(LayoutNode* root, std::vector<TextNodeEntry>& out,
     });
 }
 
+// The block a text is in, and where it puts its children.
+struct BlockOrigin {
+    LayoutNode* node = nullptr;
+    float x = 0, y = 0;
+};
+
+BlockOrigin blockOriginOf(const TextNodeEntry& e) {
+    BlockOrigin at{e.node->parent(), e.ox, e.oy};
+    while (at.node && at.node->parent()) {
+        const std::string& display = styleProp(at.node->computedStyle(), "display");
+        if (!display.empty() && display != "inline" && display != "contents" && display != "ruby") break;
+        at.x -= at.node->box.contentRect.x - at.node->scrollLeftPx();
+        at.y -= at.node->box.contentRect.y - at.node->scrollTopPx();
+        at.node = at.node->parent();
+    }
+    return at;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -398,8 +416,11 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
                                     LayoutNode* startNode, int startOff,
                                     LayoutNode* endNode, int endOff,
                                     TextMetrics& metrics,
-                                    bool clipToOverflow) {
+                                    bool clipToOverflow,
+                                    std::vector<LayoutNode*>* blocks) {
     std::vector<Rect> out;
+    std::vector<BlockOrigin> bandBlock;   // parallel to out, with `blocks`
+    if (blocks) blocks->clear();
     std::vector<bool> bandRtl;       // parallel to out; direction of each band
     std::vector<bool> bandNeutral;   // and whether it was whitespace-only
     if (!root || !startNode || !endNode) return out;
@@ -422,6 +443,7 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
         if (!inside && !isStart) continue;
         if (isStart) inside = true;
 
+        const BlockOrigin block = blocks ? blockOriginOf(e) : BlockOrigin{};
         const FontKey elementKey = resolveFont(e.node);
         for (auto& run : e.node->box.textRuns) {
             const FontKey fk = keyOfRun(run, elementKey);
@@ -479,6 +501,7 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
                 out.push_back(clipped);
                 bandRtl.push_back(band.rtl);
                 bandNeutral.push_back(runIsNeutral);
+                bandBlock.push_back(block);
             }
         }
 
@@ -524,6 +547,7 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
         });
         std::vector<Rect> merged;
         std::vector<bool>  mergedRtl;
+        std::vector<BlockOrigin> mergedBlock;
         for (std::size_t k = 0; k < order.size(); ++k) {
             const Rect& r = out[order[k]];
             const bool  rtl = bandRtl[order[k]];
@@ -532,6 +556,7 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
                 const bool sameLine = (std::abs(r.y - m.y) < 0.01f &&
                                        std::abs(r.height - m.height) < 0.01f);
                 if (sameLine && mergedRtl.back() == rtl &&
+                    mergedBlock.back().node == bandBlock[order[k]].node &&
                     r.x <= m.x + m.width + 0.01f) {
                     m.width = std::max(m.x + m.width, r.x + r.width) - m.x;
                     continue;
@@ -539,8 +564,18 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
             }
             merged.push_back(r);
             mergedRtl.push_back(rtl);
+            mergedBlock.push_back(bandBlock[order[k]]);
         }
         out = std::move(merged);
+        bandBlock = std::move(mergedBlock);
+    }
+
+    if (blocks) {
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out[i].x -= bandBlock[i].x;
+            out[i].y -= bandBlock[i].y;
+            blocks->push_back(bandBlock[i].node);
+        }
     }
 
     return out;
