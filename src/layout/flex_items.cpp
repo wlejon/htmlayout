@@ -74,6 +74,8 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     if (!grew && !hasPercentHeightChild(n)) return;
     const float contentW = n->box.contentRect.width;
     const float availW = item->finalMain;
+    // Its margins are the line's: its own layout would resolve the auto ones anew.
+    const auto margin = n->box.margin;
     n->availableHeight = stretchCross + vExtra;
     n->overrideContentWidth = contentW;
     if (beginLayoutNode(n, availW)) {
@@ -82,12 +84,14 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     }
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = contentW;
+    n->box.margin = margin;
 }
 
 void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metrics) {
     LayoutNode* n = item->node;
     if (n->box.contentRect.width == width) return;
     const float height = n->box.contentRect.height;
+    const auto margin = n->box.margin;
     const float outer = width + n->box.padding.left + n->box.padding.right + n->box.border.left + n->box.border.right;
     n->overrideContentWidth = width;
     if (beginLayoutNode(n, outer)) {
@@ -97,6 +101,7 @@ void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metri
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = width;
     n->box.contentRect.height = height;
+    n->box.margin = margin;
 }
 
 std::vector<FlexLine> breakFlexLines(std::vector<FlexItem>& items, float room, float gapMain, bool isRow, bool balance) {
