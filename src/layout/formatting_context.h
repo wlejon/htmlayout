@@ -72,6 +72,11 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
 // wins (CSS2 §10.4). Percentages are of `available`, the containing block's
 // width; the box's margin, padding and border are resolved.
 float holdWidth(LayoutNode* node, float width, float available, float fontSize, TextMetrics& metrics);
+// The auto margins of a block-level box, flex and grid containers among them,
+// whose width is known: they share what the box leaves of `availableWidth`
+// (CSS 2.1 §10.3.3), and at both sides centre it. Floats and inline-level boxes
+// have none.
+void shareInlineMargins(LayoutNode* node, float availableWidth);
 
 // Set the viewport used to resolve vw/vh/vmin/vmax units. Called once per layout
 // pass by layoutTree() so the workhorse length resolver (which has no node/context

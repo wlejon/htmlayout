@@ -77,6 +77,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // against that would take the percentage twice (40% of 40%).
     if (node->overrideContentWidth >= 0.0f)
         containerMain = node->overrideContentWidth;
+    node->box.contentRect.width = containerMain;
+    shareInlineMargins(node, availableWidth);
 
     // Flex properties
     const std::string& flexDir = styleVal(node, Prop::FlexDirection);

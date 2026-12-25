@@ -164,48 +164,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     node->box.contentRect.width = contentWidth;
 
-    // Handle margin: auto for horizontal centering
-    const std::string& marginLeftVal = styleVal(node, Prop::MarginLeft);
-    const std::string& marginRightVal = styleVal(node, Prop::MarginRight);
-    if (marginLeftVal == "auto" || marginRightVal == "auto") {
-        float totalUsed = contentWidth + paddingH + borderH;
-        float remaining = availableWidth - totalUsed;
-        if (remaining < 0) remaining = 0;
-        if (marginLeftVal == "auto" && marginRightVal == "auto") {
-            node->box.margin.left = remaining / 2.0f;
-            node->box.margin.right = remaining / 2.0f;
-        } else if (marginLeftVal == "auto") {
-            node->box.margin.left = remaining - node->box.margin.right;
-            if (node->box.margin.left < 0) node->box.margin.left = 0;
-        } else {
-            node->box.margin.right = remaining - node->box.margin.left;
-            if (node->box.margin.right < 0) node->box.margin.right = 0;
-        }
-    } else if (node->overrideContentWidth < 0.0f &&
-               node->parent() &&
-               styleVal(node->parent(), Prop::Direction) == "rtl" &&
-               styleVal(node, Prop::Width) != "auto" &&
-               styleVal(node, Prop::Float) == "none" &&
-               styleVal(node, Prop::Position) != "absolute" &&
-               styleVal(node, Prop::Position) != "fixed" &&
-               (styleVal(node, Prop::Display) == "block" ||
-                styleVal(node, Prop::Display) == "flow-root" ||
-                styleVal(node, Prop::Display) == "list-item")) {
-        // Over-constrained (CSS 2.1 §10.3.3): an in-flow block whose width and
-        // both margins are specified but do not fill its containing block. The
-        // end-side margin is over-specified and recomputed to absorb the slack —
-        // margin-left when the CONTAINING BLOCK's direction is rtl (an element
-        // carrying dir="rtl" but laid out inside an ltr parent still hugs the
-        // left, so it's the parent's direction that matters). In ltr the slack
-        // goes to margin-right, which leaves the box position unchanged, so only
-        // the rtl case needs handling here. Only widen for positive slack; a box
-        // wider than its container overflows without shifting the anchored edge.
-        float totalUsed = contentWidth + paddingH + borderH +
-                          node->box.margin.left + node->box.margin.right;
-        float remaining = availableWidth - totalUsed;
-        if (remaining > 0)
-            node->box.margin.left += remaining;
-    }
+    shareInlineMargins(node, availableWidth);
 
     // Available width for children
     float childAvailable = contentWidth;

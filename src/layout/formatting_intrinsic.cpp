@@ -284,6 +284,31 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
                                    std::max(0.0f, available)));
 }
 
+void shareInlineMargins(LayoutNode* node, float availableWidth) {
+    const std::string& display = styleVal(node, Prop::Display);
+    if (styleVal(node, Prop::Float) != "none" || display.starts_with("inline-")) return;
+    LayoutBox& box = node->box;
+    const float used = box.contentRect.width + box.padding.left + box.padding.right + box.border.left + box.border.right;
+    const bool left = styleVal(node, Prop::MarginLeft) == "auto", right = styleVal(node, Prop::MarginRight) == "auto";
+    if (left || right) {
+        const float room = std::max(0.0f, availableWidth - used);
+        if (left && right) box.margin.left = box.margin.right = room / 2.0f;
+        else if (left) box.margin.left = std::max(0.0f, room - box.margin.right);
+        else box.margin.right = std::max(0.0f, room - box.margin.left);
+        return;
+    }
+    // Over-constrained: width and both margins are given and do not fill the
+    // containing block. The margin at the end takes the slack, margin-left where
+    // the containing block (not the box itself) is rtl; to the right it moves
+    // nothing. A box wider than its container keeps its place.
+    const std::string& position = styleVal(node, Prop::Position);
+    if (node->overrideContentWidth >= 0.0f || !node->parent() || styleVal(node->parent(), Prop::Direction) != "rtl" ||
+        styleVal(node, Prop::Width) == "auto" || position == "absolute" || position == "fixed" ||
+        !(display == "block" || display == "flow-root" || display == "list-item" || display == "flex" || display == "grid"))
+        return;
+    box.margin.left += std::max(0.0f, availableWidth - used - box.margin.left - box.margin.right);
+}
+
 float holdWidth(LayoutNode* node, float width, float available, float fontSize, TextMetrics& metrics) {
     const LayoutBox& b = node->box;
     const float edges = b.padding.left + b.padding.right + b.border.left + b.border.right;

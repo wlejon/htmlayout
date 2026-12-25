@@ -130,6 +130,8 @@ public:
         box.padding = resolveEdges(node_, kPaddingProps, edgesOf, fontSize_);
         box.border = resolveBorders(node_, availableWidth, fontSize_);
         resolveWidth(availableWidth);
+        box.contentRect.width = width_;
+        shareInlineMargins(node_, availableWidth);
         resolveHeights();
 
         GridRoom room;
