@@ -12,14 +12,27 @@ namespace htmlayout::css {
 
 namespace {
 
-// Parse a length value like "768px" to pixels
+// Parse a length value like "768px" or "48rem" to pixels. A font-relative unit
+// here is of the initial font size (16px), whatever the page sets on its root.
 float parseMediaLength(const std::string& s) {
     float num = 0;
     const char* begin = s.data();
     const char* end = begin + s.size();
     auto [ptr, ec] = htmlayout::from_chars_fp(begin, end, num);
     if (ec != std::errc()) return 0;
-    // unit is ignored for now (assume px)
+    std::string unit(ptr, end);
+    const size_t from = unit.find_first_not_of(" \t\n\r\f");
+    const size_t to = unit.find_last_not_of(" \t\n\r\f");
+    unit = from == std::string::npos ? "" : unit.substr(from, to - from + 1);
+    for (auto& c : unit) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (unit == "rem" || unit == "em") return num * 16.0f;
+    if (unit == "ch" || unit == "ex" || unit == "rch" || unit == "rex") return num * 8.0f;
+    if (unit == "in") return num * 96.0f;
+    if (unit == "cm") return num * 96.0f / 2.54f;
+    if (unit == "mm") return num * 96.0f / 25.4f;
+    if (unit == "q") return num * 96.0f / 101.6f;
+    if (unit == "pt") return num * 96.0f / 72.0f;
+    if (unit == "pc") return num * 16.0f;
     return num;
 }
 

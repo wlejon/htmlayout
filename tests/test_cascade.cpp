@@ -384,6 +384,13 @@ static void testMediaQueries() {
     check(s2["color"] == "red", "@media: min-width:768px doesn't match at 320px");
     check(s2["font-size"] == "12px", "@media: max-width:400px matches at 320px");
 
+    // Units: a font-relative one is of the initial 16px
+    for (const char* over : {"(min-width: 48rem)", "(min-width: 48em)", "(width >= 48rem)", "(min-width: 8in)", "(min-width: 576pt)"}) {
+        check(evaluateMediaQuery(over, {768, 600, "screen"}), (std::string("@media: at 768px ") + over).c_str());
+        check(!evaluateMediaQuery(over, {767, 600, "screen"}), (std::string("@media: not at 767px ") + over).c_str());
+    }
+    check(evaluateMediaQuery("(max-width: 47.99rem)", {360, 600, "screen"}), "@media: a phone is under 47.99rem");
+
     // Media type matching
     check(evaluateMediaQuery("screen", {1024, 768, "screen"}) == true, "@media: screen matches screen");
     check(evaluateMediaQuery("print", {1024, 768, "screen"}) == false, "@media: print doesn't match screen");
