@@ -126,13 +126,17 @@ GridPlan planGrid(LayoutNode* node, float fontSize, const GridRoom& room, TextMe
         }
         float mediaW = 0.0f, mediaH = 0.0f;
         const bool media = child->hasIntrinsicRatio() && child->intrinsicSize(mediaW, mediaH, 0.0f);
+        // A box with an aspect-ratio is sized as a block is: as wide as its
+        // area unless its height gives the width, and as high as that makes it.
+        const bool ratio = !media && preferredRatio(child);
+        const bool fromHeight = ratio && !isAuto(styleVal(child, Prop::Height));
         const auto eitherAuto = [&](Prop a, Prop b) {
             return styleVal(child, a) == "auto" || styleVal(child, b) == "auto";
         };
         item.justify = eitherAuto(Prop::MarginLeft, Prop::MarginRight)
-            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::JustifySelf), justifyItems, media);
+            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::JustifySelf), justifyItems, media || fromHeight);
         item.align = eitherAuto(Prop::MarginTop, Prop::MarginBottom)
-            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::AlignSelf), alignItems, media);
+            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::AlignSelf), alignItems, media || ratio);
         const PlacementValues at = placementValues(child);
         item.place.col = resolvePlacement(at.colStart, at.colEnd, columnLines);
         item.place.row = resolvePlacement(at.rowStart, at.rowEnd, rowLines);

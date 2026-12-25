@@ -296,6 +296,24 @@ legend {
     padding-right: 2px;
 }
 
+/* Ruby */
+ruby {
+    display: ruby;
+}
+
+rt {
+    display: ruby-text;
+    font-size: 50%;
+    line-height: normal;
+    white-space: nowrap;
+    text-indent: 0;
+    text-emphasis-style: none;
+}
+
+rp {
+    display: none;
+}
+
 /* Image */
 img {
     display: inline-block;

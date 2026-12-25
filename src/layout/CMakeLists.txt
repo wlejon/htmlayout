@@ -14,6 +14,7 @@ add_library(htmlayout_layout STATIC
     inline_block.cpp
     flex.cpp
     flex_items.cpp
+    flex_measure.cpp
     grid.cpp
     grid_tracks.cpp
     grid_place.cpp
@@ -28,6 +29,12 @@ add_library(htmlayout_layout STATIC
     text_breaks.cpp
     text_parts.cpp
     hyphenate.cpp
+    hyphenate_languages.cpp
+    line_break.cpp
+    text_case.cpp
+    justify.cpp
+    ruby.cpp
+    text_box_trim.cpp
     inline_features.cpp
     bidi_line.cpp
     multicol.cpp

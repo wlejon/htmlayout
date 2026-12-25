@@ -123,7 +123,7 @@ private:
         if (isNameStart(c)) return true;
         if (c == '-') {
             char next = peek(offset + 1);
-            return isNameStart(next) || next == '-';
+            return isNameStart(next) || next == '-' || (next == '\\' && peek(offset + 2) != '\n');
         }
         if (c == '\\' && peek(offset + 1) != '\n') return true;
         return false;
@@ -292,8 +292,10 @@ private:
         if (c == '#') {
             advance();
             if (isNameChar(peek()) || peek() == '\\') {
+                // `numeric` is 1 for one that is no identifier (`#1a`).
+                const double loose = startsIdentifier() ? 0.0 : 1.0;
                 std::string name = consumeName();
-                return Token{TokenType::Hash, name, 0.0, ""};
+                return Token{TokenType::Hash, name, loose, ""};
             }
             return Token{TokenType::Delim, "#", 0.0, ""};
         }

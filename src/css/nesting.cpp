@@ -25,14 +25,31 @@ namespace htmlayout::css::nesting {
 
 namespace {
 
+bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
+bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+// The last index of the escape whose backslash is at `i`: hex digits take the
+// space after them along.
+size_t escapeEnd(std::string_view s, size_t i) {
+    size_t e = i + 1;
+    if (e >= s.size() || !isHex(s[e])) return e;
+    while (e + 1 < s.size() && e < i + 6 && isHex(s[e + 1])) ++e;
+    return e + 1 < s.size() && isSpace(s[e + 1]) ? e + 1 : e;
+}
+
 std::string trim(std::string_view s) {
     size_t b = s.find_first_not_of(" \t\n\r\f");
     if (b == std::string_view::npos) return {};
     size_t e = s.find_last_not_of(" \t\n\r\f");
-    return std::string(s.substr(b, e - b + 1));
+    std::string out(s.substr(b, e - b + 1));
+    // `#\31` at the end keeps a space of its own, for what is put after it.
+    size_t digits = 0;
+    while (digits < 6 && digits < out.size() && isHex(out[out.size() - 1 - digits])) ++digits;
+    for (size_t n = 1; n <= digits; ++n)
+        if (out.size() > n && out[out.size() - 1 - n] == '\\') { out += ' '; break; }
+    return out;
 }
 
-bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
 bool isCombinatorChar(char c) { return c == '>' || c == '+' || c == '~'; }
 bool isIdentChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -52,7 +69,7 @@ void walk(std::string_view s, F&& f) {
             else if (c == quote) quote = 0;
             continue;
         }
-        if (c == '\\') { i++; continue; }
+        if (c == '\\') { i = escapeEnd(s, i); continue; }
         if (c == '"' || c == '\'') { quote = c; continue; }
         if (c == '(' || c == '[') { f(i, depth); depth++; continue; }
         if (c == ')' || c == ']') { if (depth > 0) depth--; f(i, depth); continue; }

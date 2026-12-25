@@ -118,7 +118,7 @@ static void testUserOrigin() {
     check(s["outline-width"] == "3px", "user origin: the user's !important beats the page's !important");
     check(s["letter-spacing"] == "2px", "user origin: the user's normal applies where the page says nothing");
     MockElement p; p.tag = "div"; p.classes = "p";
-    check(cascade.resolve(p)["letter-spacing"] == "0", "user origin: a page's normal rule beats it");
+    check(cascade.resolve(p)["letter-spacing"] == "0px", "user origin: a page's normal rule beats it");
     check(cascade.resolve(div, "outline-width: 1px !important")["outline-width"] == "3px",
           "user origin: beats inline !important too");
     int shadowScope = 0;

@@ -1,6 +1,7 @@
 #include "layout/formatting_context.h"
 #include "layout/abs_internal.h"
 #include "layout/anchor.h"
+#include "layout/box_rules.h"
 #include "layout/grid_place.h"
 #include "layout/long_flow.h"
 #include "layout/replaced_size.h"
@@ -29,40 +30,45 @@ std::optional<float> resolveDimAbs(const std::string& value, float available, fl
     return resolveLength(value, available, fontSize);
 }
 
-// Check if a node establishes a containing block for absolute descendants.
-// Per CSS spec: position != static, or has transform/filter/perspective,
-// or has contain: layout/paint.
-bool isContainingBlock(LayoutNode* node) {
+// Whether a node is the containing block of its absolute descendants: a
+// positioned one, and one that is its fixed descendants' too.
+bool isContainingBlock(const LayoutNode* node) {
     const std::string& pos = styleVal(node, Prop::Position);
-    if (pos == "relative" || pos == "absolute" || pos == "fixed" || pos == "sticky")
-        return true;
-    // transform, filter, and perspective also create containing blocks
-    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale, Prop::OffsetPath}) {
-        const std::string& t = styleVal(node, p);
-        if (!t.empty() && t != "none") return true;
-    }
-    const std::string& filter = styleVal(node, Prop::Filter);
-    if (!filter.empty() && filter != "none") return true;
-    // CSS Containment L2: contain: layout or contain: paint creates a containing block
-    if (hasContainment(node, "layout") || hasContainment(node, "paint"))
-        return true;
-    return false;
+    return pos == "relative" || pos == "absolute" || pos == "fixed" || pos == "sticky" ||
+           establishesFixedContainingBlock(node);
 }
 
-// Find the containing block for an absolute element: nearest positioned ancestor.
-// Returns nullptr if none found (meaning use the initial containing block / viewport).
-LayoutNode* findContainingBlock(LayoutNode* node) {
-    for (LayoutNode* p = node->parent(); p != nullptr; p = p->parent()) {
-        if (isContainingBlock(p)) return p;
-    }
-    return nullptr; // initial containing block
+// The nearest ancestor that is the containing block of an absolute or fixed
+// box; null for the viewport (the initial containing block), which is the top
+// layer's always.
+LayoutNode* findContainingBlock(const LayoutNode* node, bool fixed) {
+    if (node->paintsInTopLayer()) return nullptr;
+    for (LayoutNode* p = node->parent(); p; p = p->parent())
+        if (fixed ? establishesFixedContainingBlock(p) : isContainingBlock(p)) return p;
+    return nullptr;
 }
 
 } // anonymous namespace
 
+float placeAligned(const css::SelfAlignment& align, const AlignedSpan& span, float boxSize) {
+    const auto [lo, hi, blockLo, blockHi, anchorMid, endFirst] = span;
+    float at = lo;
+    switch (align.at) {
+        case css::SelfAlign::Hi: at = hi - boxSize; break;
+        case css::SelfAlign::Center: at = (lo + hi - boxSize) * 0.5f; break;
+        case css::SelfAlign::AnchorCenter: at = anchorMid - boxSize * 0.5f; break;
+        default: break;
+    }
+    if (align.unsafe_) return at;
+    if (align.safe && boxSize > hi - lo) at = endFirst ? hi - boxSize : lo;
+    const float limitLo = std::min(lo, blockLo), limitHi = std::max(hi, blockHi);
+    if (boxSize > limitHi - limitLo) return endFirst ? limitHi - boxSize : limitLo;
+    return std::max(limitLo, std::min(at, limitHi - boxSize));
+}
+
 // Layout and position a single absolute/fixed child.
 void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics& metrics,
-                         bool shrinkX, bool shrinkY) {
+                         const AlignedAxes* byCaller) {
     const float cbWidth = cb.width, cbHeight = cb.height;
     const float cbOriginOffsetX = cb.x, cbOriginOffsetY = cb.y;
     const Offset domParent = computeAbsolutePosition(child->parent());
@@ -72,12 +78,44 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
 
     // Set available height for the child's own percentage resolution
     child->availableHeight = cbHeight;
+    // Its margin and padding are percentages of the block's width, on all four
+    // sides, whatever width it is laid out at below.
+    setEdgeBasis(child, cbWidth);
 
     // Resolve offsets and explicit dimensions
     std::optional<float> left = resolveDimAbs(styleVal(child, Prop::Left), cbWidth, fontSize);
     std::optional<float> right = resolveDimAbs(styleVal(child, Prop::Right), cbWidth, fontSize);
     std::optional<float> top = resolveDimAbs(styleVal(child, Prop::Top), cbHeight, fontSize);
     std::optional<float> bottom = resolveDimAbs(styleVal(child, Prop::Bottom), cbHeight, fontSize);
+    // Offsets that leave less than nothing: the end one gives way (css-position-3 §4.1).
+    const LayoutNode* blockNode = cb.node;
+    if (!blockNode)
+        for (blockNode = child; blockNode->parent();) blockNode = blockNode->parent();
+    const bool blockRtl = styleVal(blockNode, Prop::Direction) == "rtl";
+    if (left && right && *left + *right > cbWidth) {
+        if (blockRtl) left = cbWidth - *right;
+        else right = cbWidth - *left;
+    }
+    if (top && bottom && *top + *bottom > cbHeight) bottom = cbHeight - *top;
+
+    // Between two offsets, with no auto margin on the axis, justify-self and
+    // align-self say where the box goes, and an auto size is its content's.
+    const bool selfRtl = styleVal(child, Prop::Direction) == "rtl";
+    css::SelfAlignment alignX = css::parseSelfAlignment(styleVal(child, Prop::JustifySelf), true, blockRtl, selfRtl);
+    css::SelfAlignment alignY = css::parseSelfAlignment(styleVal(child, Prop::AlignSelf), false, blockRtl, selfRtl);
+    const auto isAligned = [&](css::SelfAlignment& a, bool pinned, Prop lo, Prop hi) {
+        if (a.at == css::SelfAlign::AnchorCenter) a.at = css::SelfAlign::Center;   // of no anchor
+        return !byCaller && pinned && a.at != css::SelfAlign::Normal && a.at != css::SelfAlign::Stretch &&
+               styleVal(child, lo) != "auto" && styleVal(child, hi) != "auto";
+    };
+    const bool alignedX = isAligned(alignX, left && right, Prop::MarginLeft, Prop::MarginRight);
+    const bool alignedY = isAligned(alignY, top && bottom, Prop::MarginTop, Prop::MarginBottom);
+    // A table is its content's size unless it is told to stretch.
+    const std::string& display = styleVal(child, Prop::Display);
+    const bool table = display == "table" || display == "inline-table";
+    const bool shrinkX = (byCaller ? byCaller->x : alignedX) || (table && alignX.at != css::SelfAlign::Stretch);
+    const bool shrinkY = (byCaller ? byCaller->y : alignedY) || (table && alignY.at != css::SelfAlign::Stretch);
+
     // An intrinsic size keyword (fit-content / min-content / max-content) is
     // content-sized: never a length, and never stretched between two pinned
     // offsets. Block layout sizes the width itself against the space the
@@ -95,45 +133,67 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     // Shrink-wrap if width:auto and not both left+right set
     // (An image has a size of its own, which nothing stretches: §10.3.8.)
     const bool media = replacedRatio(child) > 0.0f;
-    bool shrinkWrap = (!media && !specW && !intrinsicW && (shrinkX || !(left && right)));
-    bool stretchW = (!media && !specW && !intrinsicW && !shrinkX && left && right);
+    // (Nor are both axes of a box with an aspect-ratio: a set height gives its
+    // width, else its width gives the height.)
+    const bool ratio = !media && preferredRatio(child);
+    const bool widthFromHeight = ratio && specH;
+    bool shrinkWrap = (!media && !specW && !intrinsicW && (shrinkX || widthFromHeight || !(left && right)));
+    bool stretchW = (!media && !specW && !intrinsicW && !shrinkX && !widthFromHeight && left && right);
 
-    bool stretchH = (!media && !specH && !intrinsicH && !shrinkY && top && bottom);
+    // (A viewport given no height has none to stretch to.)
+    const bool stretchH = !media && !ratio && !specH && !intrinsicH && !shrinkY && top && bottom && (cb.node || cbHeight > 0);
+    // `height: stretch` is of what the offsets leave.
+    if (isStretchKeyword(hVal))
+        child->availableHeight = std::max(0.0f, cbHeight - top.value_or(0.0f) - bottom.value_or(0.0f));
 
     // The width the inner layout runs at. Margins, padding and border all
     // resolve from the child's own style here rather than from child->box: the
     // in-flow pass skips absolute/fixed children, so their box holds no resolved
-    // edges at this point (and reading it as zero would make the inner layout
-    // subtract padding+border from a too-small available width and shrink the
-    // children).
-    //
-    // Stretched width (left+right pinned, width:auto) has to reach the inner
-    // layout so flex/grid children resolve their cross size against the real
-    // containing-block width, not the raw cbWidth.
+    // edges at this point.
+    const Edges margins = resolveEdges(child, kMarginProps, cbWidth, fontSize);
+    const Edges paddings = resolveEdges(child, kPaddingProps, cbWidth, fontSize);
+    const Edges borders = table && styleVal(child, Prop::BorderCollapse) == "collapse"
+                              ? Edges{} : resolveBorders(child, cbWidth, fontSize);
     float layoutW = cbWidth;
-    float overrideW = -1.0f;        // a shrink-to-fit width min/max-width clamped
-    if (stretchW) {
-        float mh = resolveLength(styleVal(child, Prop::MarginLeft), cbWidth, fontSize) +
-                   resolveLength(styleVal(child, Prop::MarginRight), cbWidth, fontSize);
-        // layoutNode treats layoutW as the parent content width including
-        // padding+border for this child; subtract only the margins here.
-        float w = cbWidth - *left - *right - mh;
-        if (w > 0) layoutW = w;
-    } else if (shrinkWrap) {
+    float overrideW = -1.0f;        // the content width, where it is settled here
+    bool exactW = false, exactH = false;   // a stretched size that fills what the offsets leave
+
+    // The stretched content height, held by min-height and max-height.
+    float stretchedH = 0.0f;
+    if (stretchH) {
+        const float edges = paddings.top + paddings.bottom + borders.top + borders.bottom;
+        const float room = cbHeight - *top - *bottom - margins.top - margins.bottom - edges;
+        const bool borderBox = styleVal(child, Prop::BoxSizing) == "border-box";
+        const auto limit = [&](Prop p) {
+            const std::string& v = styleVal(child, p);
+            const auto r = isIntrinsicSizingKeyword(v) ? std::nullopt : resolveDimAbs(v, cbHeight, fontSize);
+            return r ? std::max(0.0f, borderBox ? *r - edges : *r) : -1.0f;
+        };
+        stretchedH = std::max(0.0f, room);
+        if (const float hi = limit(Prop::MaxHeight); hi >= 0.0f) stretchedH = std::min(stretchedH, hi);
+        if (const float lo = limit(Prop::MinHeight); lo >= 0.0f) stretchedH = std::max(stretchedH, lo);
+        exactH = stretchedH == room;
+    }
+
+    if (shrinkWrap || stretchW) {
         // Shrink-to-fit (CSS 2 §10.3.7): min(max(min-content, available),
         // max-content), the available width being the containing block's less
         // the offset pinned on this axis and the box's own edges. With no room
         // left (a popup at left:1077px in a 0x0 pane, as Leaflet places them)
         // that is min-content, not nothing.
-        float ph = resolveLength(styleVal(child, Prop::PaddingLeft), cbWidth, fontSize) +
-                   resolveLength(styleVal(child, Prop::PaddingRight), cbWidth, fontSize);
-        Edges bEdges = resolveBorders(child, cbWidth, fontSize);
-        float bh = bEdges.left + bEdges.right;
-        float mh = resolveLength(styleVal(child, Prop::MarginLeft), cbWidth, fontSize) +
-                   resolveLength(styleVal(child, Prop::MarginRight), cbWidth, fontSize);
-        const float avail = cbWidth - (left ? *left : 0.0f) - (right ? *right : 0.0f) - ph - bh - mh;
-        float fit = computeMaxContentWidth(child, metrics);
-        if (fit > avail) fit = std::max(computeMinContentWidth(child, metrics), avail);
+        // Between two offsets it stretches to that available width instead.
+        const float ph = paddings.left + paddings.right;
+        const float bh = borders.left + borders.right;
+        const float mh = margins.left + margins.right;
+        const float avail = cbWidth - left.value_or(0.0f) - right.value_or(0.0f) - ph - bh - mh;
+        float fit = stretchW ? std::max(0.0f, avail)
+                             : ratioAutoWidth(child, ph + bh, paddings.top + paddings.bottom + borders.top + borders.bottom,
+                                              fontSize, metrics);
+        const bool byRatio = !stretchW && fit >= 0.0f;
+        if (!byRatio && !stretchW) {
+            fit = computeMaxContentWidth(child, metrics);
+            if (fit > avail) fit = std::max(computeMinContentWidth(child, metrics), avail);
+        }
         // min-/max-width clamp the fitted width, their percentages being of
         // the containing block (CSS 2 §10.4). The inner layout is handed the
         // fitted width as its available width, so a percentage it resolved
@@ -142,16 +202,21 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
         const bool borderBox = styleVal(child, Prop::BoxSizing) == "border-box";
         auto clampBy = [&](Prop p, bool isMax) {
             const std::string& v = styleVal(child, p);
-            if (isIntrinsicSizingKeyword(v)) return false;
-            std::optional<float> r = resolveDimAbs(v, cbWidth, fontSize);
-            if (!r) return false;
-            float c = borderBox ? std::max(0.0f, *r - ph - bh) : *r;
+            float c = 0.0f;
+            if (isIntrinsicSizingKeyword(v)) {
+                c = intrinsicKeywordWidth(child, v, avail, metrics);
+            } else {
+                std::optional<float> r = resolveDimAbs(v, cbWidth, fontSize);
+                if (!r) return false;
+                c = borderBox ? std::max(0.0f, *r - ph - bh) : *r;
+            }
             fit = isMax ? std::min(fit, c) : std::max(fit, c);
             return true;
         };
         const bool byMax = clampBy(Prop::MaxWidth, true);
         const bool byMin = clampBy(Prop::MinWidth, false);
-        if (byMax || byMin) overrideW = fit;
+        if (byMax || byMin || byRatio || stretchW) overrideW = fit;
+        exactW = stretchW && fit == avail;
         layoutW = fit + ph + bh + mh;
     } else if (intrinsicW) {
         // fit-content's available space: the containing block less the
@@ -173,77 +238,47 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     if (overrideW >= 0.0f) child->overrideContentWidth = overrideW;
     if (beginLayoutNode(child, layoutW)) {
         // Pre-computed stretched height: see above.
-        if (stretchH) {
-            float marginTop = resolveLength(styleVal(child, Prop::MarginTop), cbHeight, fontSize);
-            float marginBottom = resolveLength(styleVal(child, Prop::MarginBottom), cbHeight, fontSize);
-            float padTop = resolveLength(styleVal(child, Prop::PaddingTop), cbHeight, fontSize);
-            float padBottom = resolveLength(styleVal(child, Prop::PaddingBottom), cbHeight, fontSize);
-            float borTop = (styleVal(child, Prop::BorderTopStyle) != "none")
-                ? resolveLength(styleVal(child, Prop::BorderTopWidth), cbHeight, fontSize) : 0.0f;
-            float borBottom = (styleVal(child, Prop::BorderBottomStyle) != "none")
-                ? resolveLength(styleVal(child, Prop::BorderBottomWidth), cbHeight, fontSize) : 0.0f;
-            float h = cbHeight - *top - *bottom - marginTop - marginBottom -
-                      padTop - padBottom - borTop - borBottom;
-            if (h > 0) child->box.contentRect.height = h;
-        }
+        if (stretchH && stretchedH > 0.0f) child->box.contentRect.height = stretchedH;
         layoutNode(child, layoutW, metrics);
     }
     if (overrideW >= 0.0f) child->overrideContentWidth = -1.0f;
 
-    // Stretch width if both left and right are set and width is auto
-    if (stretchW) {
-        float w = cbWidth - *left - *right -
-                  child->box.margin.left - child->box.margin.right -
-                  child->box.padding.left - child->box.padding.right -
-                  child->box.border.left - child->box.border.right;
-        if (w > 0) child->box.contentRect.width = w;
+    // The stretched sizes again, where layoutNode put its content's instead
+    // (block layout typically does for the height). A table is no smaller than
+    // its content.
+    Rect& content = child->box.contentRect;
+    if (stretchW) content.width = table ? std::max(content.width, overrideW) : overrideW;
+    if (stretchH) content.height = table ? std::max(content.height, stretchedH) : stretchedH;
+    if (table) {
+        exactW = exactW && content.width == overrideW;
+        exactH = exactH && content.height == stretchedH;
     }
 
-    // Re-apply the stretched height in case layoutNode overwrote it from
-    // content size (block layout typically does); the absolute-position
-    // contract is that top+bottom together pin the box.
-    if (stretchH) {
-        float h = cbHeight - *top - *bottom -
-                  child->box.margin.top - child->box.margin.bottom -
-                  child->box.padding.top - child->box.padding.bottom -
-                  child->box.border.top - child->box.border.bottom;
-        if (h > 0) child->box.contentRect.height = h;
-    }
-
-    // Auto margins with both offsets pinned and the size not stretched
-    // (CSS 2.1 §10.3.7 / §10.6.4): the space left over goes to the auto
-    // margins — split evenly when both are auto, which is what centres
+    // Auto margins between two offsets (CSS 2.1 §10.3.7 / §10.6.4) take the
+    // space left over, evenly when both are auto, which is what centres
     // `inset: 0; margin: auto` boxes such as a modal dialog. When the box
-    // overflows, the start margin stays at zero and the end one goes negative.
-    auto resolveAutoMargins = [&](float cbSize, float startOff, float endOff,
-                                  Prop startProp, Prop endProp,
-                                  float& mStart, float& mEnd, float boxSize) {
-        const bool aStart = styleVal(child, startProp) == "auto";
-        const bool aEnd = styleVal(child, endProp) == "auto";
-        if (!aStart && !aEnd) return;
-        const float used = boxSize + (aStart ? 0.0f : mStart) + (aEnd ? 0.0f : mEnd);
-        const float free = cbSize - startOff - endOff - used;
-        if (aStart && aEnd) {
-            if (free < 0) { mStart = 0.0f; mEnd = free; }
-            else { mStart = free / 2; mEnd = free / 2; }
-        } else if (aStart) {
-            mStart = free;
+    // overflows sideways, the start margin stays at zero and the end one goes
+    // negative. With an offset auto they are nothing.
+    const auto resolveAutoMargins = [&](float free, bool between, Prop loProp, Prop hiProp, float& lo, float& hi,
+                                        bool sideways) {
+        const bool autoLo = styleVal(child, loProp) == "auto", autoHi = styleVal(child, hiProp) == "auto";
+        if (!autoLo && !autoHi) return;
+        free = between ? free - (autoLo ? 0.0f : lo) - (autoHi ? 0.0f : hi) : 0.0f;
+        if (autoLo && autoHi) {
+            if (free < 0.0f && sideways) {
+                lo = blockRtl ? free : 0.0f;
+                hi = blockRtl ? 0.0f : free;
+            } else {
+                lo = hi = free / 2;
+            }
         } else {
-            mEnd = free;
+            (autoLo ? lo : hi) = free;
         }
     };
-    if (left && right && !stretchW) {
-        const float bw = child->box.contentRect.width + child->box.padding.left +
-                         child->box.padding.right + child->box.border.left + child->box.border.right;
-        resolveAutoMargins(cbWidth, *left, *right, Prop::MarginLeft, Prop::MarginRight,
-                           child->box.margin.left, child->box.margin.right, bw);
-    }
-    if (top && bottom && !stretchH) {
-        const float bh = child->box.contentRect.height + child->box.padding.top +
-                         child->box.padding.bottom + child->box.border.top + child->box.border.bottom;
-        resolveAutoMargins(cbHeight, *top, *bottom, Prop::MarginTop, Prop::MarginBottom,
-                           child->box.margin.top, child->box.margin.bottom, bh);
-    }
+    resolveAutoMargins(left && right ? cbWidth - *left - *right - child->box.fullWidth() : 0.0f, left && right && !exactW,
+                       Prop::MarginLeft, Prop::MarginRight, child->box.margin.left, child->box.margin.right, true);
+    resolveAutoMargins(top && bottom ? cbHeight - *top - *bottom - child->box.fullHeight() : 0.0f, top && bottom && !exactH,
+                       Prop::MarginTop, Prop::MarginBottom, child->box.margin.top, child->box.margin.bottom, false);
 
     // Compute position in containing-block-relative space.
     //
@@ -267,19 +302,33 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     float yInCB = (haveStatic ? staticInCBY : 0.0f) +
                   child->box.margin.top + child->box.padding.top + child->box.border.top;
 
-    if (left) {
+    // Of two offsets and a width that do not add up, the start one holds.
+    const bool fromRight = right && (!left || (blockRtl && !exactW));
+    if (alignedX) {
+        const float outer = child->box.fullWidth() + child->box.margin.left + child->box.margin.right;
+        xInCB = placeAligned(alignX, {*left, cbWidth - *right, 0.0f, cbWidth, 0.0f, blockRtl}, outer) +
+                child->box.margin.left + child->box.padding.left + child->box.border.left;
+    } else if (left && !fromRight) {
         xInCB = *left + child->box.margin.left + child->box.padding.left + child->box.border.left;
     } else if (right) {
         xInCB = cbWidth - *right - child->box.margin.right -
                 child->box.padding.right - child->box.border.right - child->box.contentRect.width;
     }
 
-    if (top) {
+    if (alignedY) {
+        const float outer = child->box.fullHeight() + child->box.margin.top + child->box.margin.bottom;
+        yInCB = placeAligned(alignY, {*top, cbHeight - *bottom, 0.0f, cbHeight, 0.0f, false}, outer) +
+                child->box.margin.top + child->box.padding.top + child->box.border.top;
+    } else if (top) {
         yInCB = *top + child->box.margin.top + child->box.padding.top + child->box.border.top;
     } else if (bottom) {
         yInCB = cbHeight - *bottom - child->box.margin.bottom -
                 child->box.padding.bottom - child->box.border.bottom - child->box.contentRect.height;
     }
+
+    child->box.placed = {xInCB - child->box.margin.left - child->box.padding.left - child->box.border.left,
+                         yInCB - child->box.margin.top - child->box.padding.top - child->box.border.top,
+                         cbWidth, cbHeight};
 
     // Transform from CB space to DOM-parent-relative space.
     // cbOriginOffset: the CB's padding-box origin in absolute coordinates
@@ -309,9 +358,7 @@ Offset computeAbsolutePosition(LayoutNode* node) {
 }
 
 AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& viewport) {
-    // A fixed box, and an absolute one with no positioned ancestor, are placed
-    // against the viewport (the initial containing block).
-    LayoutNode* cb = fixed ? nullptr : findContainingBlock(child);
+    LayoutNode* cb = findContainingBlock(child, fixed);
     if (!cb) return {nullptr, 0.0f, 0.0f, viewport.width, viewport.height};
     // The padding box of the positioned ancestor.
     const Offset pos = computeAbsolutePosition(cb);

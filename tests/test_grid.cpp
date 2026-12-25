@@ -324,10 +324,12 @@ static void testAttrCaseInsensitive() {
     MockElement elem;
     elem.tag = "div";
     elem.attrs["type"] = "TEXT";
+    elem.attrs["data-kind"] = "TEXT";
 
-    // Case-sensitive match (default) should NOT match
-    auto sel1 = parseSelector("[type=text]");
-    check(!sel1.matches(elem), "[type=text] does NOT match 'TEXT' (case-sensitive)");
+    // Letter case counts, but for the attributes HTML lists
+    check(!parseSelector("[data-kind=text]").matches(elem), "[data-kind=text] does NOT match 'TEXT' (case-sensitive)");
+    check(parseSelector("[type=text]").matches(elem), "[type=text] matches 'TEXT' on an HTML element");
+    check(!parseSelector("[type=text s]").matches(elem), "[type=text s] does NOT match 'TEXT'");
 
     // Case-insensitive match should match
     auto sel2 = parseSelector("[type=text i]");

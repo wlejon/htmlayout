@@ -69,27 +69,10 @@ size_t letterSpacingSlots(const std::string& s) {
 }
 
 std::string applyTextTransform(const std::string& text,
-                               const std::string& transform) {
-    if (transform == "uppercase") {
-        std::string r = text;
-        for (auto& c : r) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return r;
-    }
-    if (transform == "lowercase") {
-        std::string r = text;
-        for (auto& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return r;
-    }
-    if (transform == "capitalize") {
-        std::string r = text;
-        bool nextCap = true;
-        for (auto& c : r) {
-            if (std::isspace(static_cast<unsigned char>(c))) { nextCap = true; }
-            else if (nextCap) { c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); nextCap = false; }
-        }
-        return r;
-    }
-    return text;
+                               const std::string& transform,
+                               const TransformContext& context) {
+    if (transform.empty() || transform == "none") return text;
+    return transformText(text, transform, context).text;
 }
 
 void measureWordModeIntrinsics(const std::string& srcText,
@@ -101,12 +84,13 @@ void measureWordModeIntrinsics(const std::string& srcText,
                                const std::string& textTransform,
                                TextMetrics& metrics,
                                float& outMin,
-                               float& outMax) {
+                               float& outMax,
+                               const TransformContext& context) {
     outMin = 0.0f;
     outMax = 0.0f;
     // text-transform first so measurements use the painted glyphs, exactly as
     // breakTextIntoRuns does before scanning words.
-    const std::string text = applyTextTransform(srcText, textTransform);
+    const std::string text = applyTextTransform(srcText, textTransform, context);
     std::vector<SourceWord> words = scanWords(text);
     if (words.empty()) return;
 
@@ -173,7 +157,8 @@ void measureWordModeIntrinsics(const std::string& srcText,
     }
 }
 
-std::vector<TextRun> breakTextIntoRuns(const std::string& srcText,
+// The runs of text as it is shown, their offsets into that text.
+static std::vector<TextRun> breakShownText(const std::string& text,
                                         float availableWidth,
                                         const std::string& fontFamily,
                                         float fontSize,
@@ -183,15 +168,9 @@ std::vector<TextRun> breakTextIntoRuns(const std::string& srcText,
                                         const std::string& overflowWrap,
                                         const std::string& wordBreak,
                                         float letterSpacing,
-                                        float wordSpacing,
-                                        const std::string& textTransform) {
+                                        float wordSpacing) {
     std::vector<TextRun> runs;
-    if (srcText.empty() || availableWidth <= 0) return runs;
-
-    // Apply text-transform up front so every measurement and wrap decision
-    // below uses the painted glyphs. ASCII transforms preserve byte length, so
-    // the srcStart/srcEnd offsets still index the original DOM text.
-    const std::string text = applyTextTransform(srcText, textTransform);
+    if (text.empty() || availableWidth <= 0) return runs;
 
     // Runs carry the font's natural rect height (ascent+descent, no line
     // gap) — the height Chromium reports for text/inline rects. Line boxes
@@ -555,6 +534,44 @@ std::vector<TextRun> breakTextIntoRuns(const std::string& srcText,
     return runs;
 }
 
+static bool transforms(const std::string& textTransform) {
+    return !textTransform.empty() && textTransform != "none";
+}
+
+// The runs' offsets, which are into the text shown, as offsets into its source.
+static void offsetsToSource(std::vector<TextRun>& runs, const TransformedText& shown) {
+    if (shown.source.empty()) return;
+    for (TextRun& r : runs) {
+        r.srcStart = static_cast<int>(shown.sourceOf(static_cast<size_t>(r.srcStart)));
+        r.srcEnd = static_cast<int>(shown.sourceOf(static_cast<size_t>(r.srcEnd)));
+    }
+}
+
+std::vector<TextRun> breakTextIntoRuns(const std::string& srcText,
+                                        float availableWidth,
+                                        const std::string& fontFamily,
+                                        float fontSize,
+                                        const std::string& fontWeight,
+                                        const std::string& whiteSpace,
+                                        TextMetrics& metrics,
+                                        const std::string& overflowWrap,
+                                        const std::string& wordBreak,
+                                        float letterSpacing,
+                                        float wordSpacing,
+                                        const std::string& textTransform,
+                                        const TransformContext& context) {
+    // Transformed first, so that every measurement and wrap decision is made
+    // with the characters shown.
+    if (!transforms(textTransform))
+        return breakShownText(srcText, availableWidth, fontFamily, fontSize, fontWeight, whiteSpace, metrics,
+                              overflowWrap, wordBreak, letterSpacing, wordSpacing);
+    const TransformedText shown = transformText(srcText, textTransform, context);
+    auto runs = breakShownText(shown.text, availableWidth, fontFamily, fontSize, fontWeight, whiteSpace, metrics,
+                               overflowWrap, wordBreak, letterSpacing, wordSpacing);
+    offsetsToSource(runs, shown);
+    return runs;
+}
+
 float measureRunWidth(const std::string& s, const std::string& fontFamily,
                       float fontSize, const std::string& fontWeight,
                       TextMetrics& metrics, float letterSpacing, float wordSpacing) {
@@ -577,10 +594,13 @@ std::vector<TextRun> segmentPreservedText(const std::string& srcText,
                                           TextMetrics& metrics,
                                           float letterSpacing,
                                           float wordSpacing,
-                                          const std::string& textTransform) {
+                                          const std::string& textTransform,
+                                          const TransformContext& context) {
     std::vector<TextRun> runs;
     if (srcText.empty()) return runs;
-    const std::string text = applyTextTransform(srcText, textTransform);
+    const TransformedText shown = transforms(textTransform) ? transformText(srcText, textTransform, context)
+                                                            : TransformedText{srcText, {}};
+    const std::string& text = shown.text;
     const float lineH = metrics.naturalHeight(fontFamily, fontSize, fontWeight);
     const bool contextual = (letterSpacing == 0 && wordSpacing == 0);
     auto isBlank = [](char c) { return c == ' ' || c == '\t'; };
@@ -622,6 +642,7 @@ std::vector<TextRun> segmentPreservedText(const std::string& srcText,
         }
         cursor = (nl == std::string::npos) ? text.size() + 1 : nl + 1;
     }
+    offsetsToSource(runs, shown);
     return runs;
 }
 

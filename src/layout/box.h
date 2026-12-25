@@ -202,6 +202,10 @@ struct LayoutBox {
     // to. Same space and sentinel as hitBounds; computed by the same pass.
     Rect scrollBounds{0, 0, -1, -1};
 
+    // An absolute or fixed box's margin corner in its containing block, and that
+    // block's size. width < 0 for every other box.
+    Rect placed{0, 0, -1, -1};
+
     // Set on an absolute or fixed box an anchor holds: how far from here it
     // paints, and whether it is hidden. Shared by every copy of the box, so
     // followAnchor() on the node moves the consumer's copy too.
@@ -340,6 +344,13 @@ struct LayoutNode {
     // -1 means "no override". The flex container resets it after layout.
     float overrideContentWidth = -1.0f;
 
+    // The containing block's width, which percentages of margin and padding
+    // are of, where the parent lays this box out at another: a flex item's
+    // available width is its flexed size. Set by setEdgeBasis for the pass
+    // named; edgeBasis reads it.
+    float edgeBasisWidth = std::numeric_limits<float>::quiet_NaN();
+    uint32_t edgeBasisPass = 0;
+
     // Viewport height, propagated from root to all descendants.
     // Used as fallback for absolute elements whose containing block has no definite height.
     float viewportHeight = 0;
@@ -385,6 +396,12 @@ struct LayoutNode {
     // layoutNode(): a same-pass re-visit with every input equal is skipped.
     float visitPresetW = std::numeric_limits<float>::quiet_NaN();
     float visitPresetH = std::numeric_limits<float>::quiet_NaN();
+
+    // The kind of formatting context that last laid out this node's children,
+    // 0 for none yet. What one kind writes into a child's box (a column's
+    // share of its height) another does not, though it may ask with the same
+    // inputs: when it changes, the children's boxes are not reused.
+    uint8_t childContext = 0;
 
     // The pass in which layoutNode() last cleared this box. Layout is allowed
     // to call layoutNode() on the same node more than once per pass — a flex or

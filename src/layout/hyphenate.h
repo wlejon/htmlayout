@@ -13,4 +13,9 @@ namespace htmlayout::layout {
 // points rather than wrong ones.
 void hyphenateEnglish(std::string_view word, std::vector<uint32_t>& points);
 
+// Whether there are rules for a language ("de", "pt-BR"), and a word divided
+// by them: UTF-8 letters, and points as above (hyphenate_languages.cpp).
+bool canHyphenate(std::string_view lang);
+void hyphenateWord(std::string_view word, std::string_view lang, std::vector<uint32_t>& points);
+
 } // namespace htmlayout::layout

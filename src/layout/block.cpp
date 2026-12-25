@@ -28,7 +28,7 @@ float resolveDimension(const std::string& value, float available, float fontSize
     if (value == "min-content") return SIZING_MIN_CONTENT;
     if (value == "max-content") return SIZING_MAX_CONTENT;
     if (value == "fit-content") return SIZING_FIT_CONTENT;
-    if (isCalcSize(value)) return SIZING_CALC_SIZE;
+    if (isCalcSize(value) || isStretchKeyword(value)) return SIZING_CALC_SIZE;   // intrinsicKeywordWidth's to say
     return resolveLength(value, available, fontSize);
 }
 
@@ -80,8 +80,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     const bool textOverflowPass = beginTextOverflow(node, textOverflowEllipsis);
 
     // Resolve margin, padding, border
-    node->box.margin = resolveEdges(node, kMarginProps, availableWidth, fontSize);
-    node->box.padding = resolveEdges(node, kPaddingProps, availableWidth, fontSize);
+    const float edgesOf = edgeBasis(node, availableWidth);
+    node->box.margin = resolveEdges(node, kMarginProps, edgesOf, fontSize);
+    node->box.padding = resolveEdges(node, kPaddingProps, edgesOf, fontSize);
     node->box.border = resolveBorders(node, availableWidth, fontSize);
 
     // Resolve width
@@ -127,7 +128,13 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         float intrW = 0, intrH = 0;
         const std::string& selfDisp = styleVal(node, Prop::Display);
         const std::string& selfFloat = styleVal(node, Prop::Float);
-        if (node->intrinsicSize(intrW, intrH, availableWidth - paddingH - borderH)) {
+        const float byRatio = ratioAutoWidth(node, paddingH + borderH,
+                                             node->box.padding.top + node->box.padding.bottom +
+                                                 node->box.border.top + node->box.border.bottom,
+                                             fontSize, metrics);
+        if (byRatio >= 0.0f) {
+            contentWidth = byRatio;   // from the height
+        } else if (node->intrinsicSize(intrW, intrH, availableWidth - paddingH - borderH)) {
             contentWidth = intrW;
         } else if (selfDisp == "inline-block" ||
                    selfFloat == "left" || selfFloat == "right") {
@@ -142,18 +149,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
     }
 
-    // Apply min/max-width constraints. Under box-sizing: border-box they name
-    // the border box, while contentWidth is the content box.
-    const bool borderBoxSizing = styleVal(node, Prop::BoxSizing) == "border-box";
-    auto widthToContent = [&](float v) {
-        return (borderBoxSizing && v >= 0.0f) ? std::max(0.0f, v - paddingH - borderH) : v;
-    };
-    float minW = widthToContent(
-        resolveDimension(styleVal(node, Prop::MinWidth), availableWidth, fontSize));
-    float maxW = widthToContent(
-        resolveDimension(styleVal(node, Prop::MaxWidth), availableWidth, fontSize));
-    if (minW >= 0.0f && contentWidth < minW) contentWidth = minW;
-    if (maxW >= 0.0f && contentWidth > maxW) contentWidth = maxW;
+    contentWidth = holdWidth(node, contentWidth, availableWidth, fontSize, metrics);
 
     // Flex-item override: the flex algorithm already resolved (and min/max-
     // clamped) the used main size; honor it over the style width so children
@@ -219,26 +215,14 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     float paddingV = node->box.padding.top + node->box.padding.bottom;
     float borderV = node->box.border.top + node->box.border.bottom;
     const std::string& heightVal = styleVal(node, Prop::Height);
-    const bool heightIsAuto = isIndefiniteHeight(node, heightVal);
-    float earlyHeight = heightIsAuto ? -1.0f : resolveDimension(heightVal, node->availableHeight, fontSize);
-    // aspect-ratio: when height is auto and width is definite, derive a
-    // content-box height from the ratio. The ratio applies to the box that
-    // box-sizing selects: content-box (default) → ratio of content widths and
-    // heights; border-box → ratio of border boxes.
-    // aspectRatioCBH < 0 means "no aspect-ratio override".
-    float aspectRatio = parseAspectRatio(styleVal(node, Prop::AspectRatio));
+    const float setHeight = resolveHeight(node, heightVal, fontSize);
+    float earlyHeight = setHeight;
+    // An auto height follows from the width through aspect-ratio; negative
+    // where there is none.
+    const PreferredRatio ratio = isMedia ? PreferredRatio{} : preferredRatio(node);
     float aspectRatioCBH = -1.0f;
-    if (earlyHeight < 0.0f && aspectRatio > 0.0f && contentWidth >= 0.0f) {
-        const std::string& bs = styleVal(node, Prop::BoxSizing);
-        if (bs == "border-box") {
-            float borderBoxW = contentWidth + paddingH + borderH;
-            float borderBoxH = borderBoxW / aspectRatio;
-            aspectRatioCBH = borderBoxH - paddingV - borderV;
-        } else {
-            aspectRatioCBH = contentWidth / aspectRatio;
-        }
-        if (aspectRatioCBH < 0.0f) aspectRatioCBH = 0.0f;
-    }
+    if (earlyHeight < 0.0f && ratio && contentWidth >= 0.0f)
+        aspectRatioCBH = ratio.height(contentWidth, paddingH + borderH, paddingV + borderV);
     float earlyChildAvailableHeight = 0.0f;
     if (earlyHeight >= 0.0f) {
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
@@ -737,10 +721,8 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
         // Bottom margin collapsing: last child's bottom margin escapes through the parent
         // (only for auto height)
-        float heightRef0 = node->availableHeight;
-        float specH0 = heightIsAuto ? -1.0f : resolveDimension(heightVal, heightRef0, fontSize);
         if (node->box.padding.bottom == 0 && node->box.border.bottom == 0 &&
-            specH0 < 0 && prevMarginBottom > 0) {
+            setHeight < 0 && prevMarginBottom > 0) {
             float collapsed = std::max(node->box.margin.bottom, prevMarginBottom);
             node->box.margin.bottom = collapsed;
             cursorY -= prevMarginBottom;
@@ -754,8 +736,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (textOverflowPass) applyTextOverflow(node, textOverflowEllipsis, metrics);
 
     // Resolve height using available height from containing block
-    float heightRef = node->availableHeight;
-    float specifiedHeight = heightIsAuto ? -1.0f : resolveDimension(heightVal, heightRef, fontSize);
+    const float specifiedHeight = setHeight;
     if (isMedia && cursorY == 0.0f) {
         node->box.contentRect.height = media.height;
     } else if (specifiedHeight >= 0.0f) {
@@ -768,11 +749,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         } else {
             node->box.contentRect.height = specifiedHeight;
         }
-    } else if (aspectRatioCBH >= 0.0f && cursorY <= aspectRatioCBH) {
-        // aspect-ratio: derive height from width when height is auto.
-        // Per spec the ratio applies to the border box; if content overflows,
-        // content height takes precedence.
-        node->box.contentRect.height = aspectRatioCBH;
+    } else if (aspectRatioCBH >= 0.0f) {
+        // No less than the contents, unless min-height or overflow says so.
+        node->box.contentRect.height = hasAutomaticMinimum(node, Prop::MinHeight)
+            ? std::max(aspectRatioCBH, cursorY) : aspectRatioCBH;
     } else {
         // height: auto — for replaced elements (e.g. <img>) with intrinsic
         // size, use that; otherwise shrink to fit content.
@@ -795,19 +775,12 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Apply min/max-height constraints. A percentage min/max-height resolves
     // against the containing block's height; when that height is indefinite
-    // (heightRef <= 0) CSS treats the percentage as 'none'/'auto' (CSS2 §10.5,
-    // §10.7), NOT as 0. Resolving it to 0 would collapse the box — e.g.
-    // max-height:100% on a replaced <iframe> (or any element) inside an
-    // auto-height flex item clamps its height to 0 and it vanishes.
-    auto pctAgainstIndefiniteH = [&](const std::string& v) {
-        return heightRef <= 0.0f && !v.empty() && v.back() == '%';
-    };
-    const std::string& minHVal = styleVal(node, Prop::MinHeight);
-    const std::string& maxHVal = styleVal(node, Prop::MaxHeight);
-    float minH = pctAgainstIndefiniteH(minHVal) ? -1.0f
-                 : resolveDimension(minHVal, heightRef, fontSize);
-    float maxH = pctAgainstIndefiniteH(maxHVal) ? -1.0f
-                 : resolveDimension(maxHVal, heightRef, fontSize);
+    // CSS treats the percentage as 'none'/'auto' (CSS2 §10.5, §10.7), NOT as
+    // 0. Resolving it to 0 would collapse the box — e.g. max-height:100% on a
+    // replaced <iframe> (or any element) inside an auto-height flex item
+    // clamps its height to 0 and it vanishes.
+    float minH = resolveHeight(node, styleVal(node, Prop::MinHeight), fontSize);
+    float maxH = resolveHeight(node, styleVal(node, Prop::MaxHeight), fontSize);
     // Under box-sizing: border-box they name the border box; the height
     // clamped here is the content box's.
     if (styleVal(node, Prop::BoxSizing) == "border-box") {

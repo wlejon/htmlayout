@@ -9,6 +9,7 @@
 // CSS Grid (including minmax & spanning), Table, Abspos/Fixed Containing-Block
 // Shifts, Multicol, Box-Sizing, Display, and Structural DOM mutations.
 
+#include "flex_oracle_fixtures.h"
 #include "grid_oracle_fixtures.h"
 #include "incremental_oracle_fixtures.h"
 #include "long_list_fixtures.h"
@@ -192,6 +193,11 @@ int main() {
         {"block_inline", buildBlockInlineTree},
         {"flex", buildFlexTree},
         {"flex_wrap_order", buildFlexWrapOrderTree},
+        {"flex_column_wrap", buildFlexColumnWrapTree},
+        {"flex_balance", buildFlexBalanceTree},
+        {"flex_overflow", buildFlexOverflowTree},
+        {"flex_percent_height", buildFlexPercentHeightTree},
+        {"flex_ratio", buildFlexRatioTree},
         {"grid", buildGridTree},
         {"grid_advanced", buildGridAdvancedTree},
         {"grid_fitted", buildGridFittedTree},

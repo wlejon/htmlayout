@@ -9,6 +9,37 @@ namespace htmlayout::layout {
 // -1 when it names none.
 float parseAspectRatio(const std::string& value);
 
+// The ratio a box keeps between its width and its height where one of them is
+// auto (CSS Sizing 4 §5.1): its aspect-ratio, or a replaced element's own. It
+// is of the border box under box-sizing: border-box, unless it is an `auto`
+// one. False where there is none, as in a table's parts and inline boxes.
+struct PreferredRatio {
+    float value = 0;
+    bool ofBorderBox = false;
+    explicit operator bool() const { return value > 0.0f; }
+    // One content size from the other, `edges` being padding and border.
+    float width(float height, float edgesH, float edgesV) const;
+    float height(float width, float edgesH, float edgesV) const;
+};
+PreferredRatio preferredRatio(const LayoutNode* node);
+
+// Whether the box scrolls: `overflow` other than visible and clip, on either
+// axis, for the other then computes to auto.
+bool isScrollContainer(const LayoutNode* node);
+
+// Whether the box is no smaller than its contents on the axis its ratio gives
+// (CSS Sizing 4 §5.3): the min property is auto and it does not scroll.
+bool hasAutomaticMinimum(const LayoutNode* node, Prop minSize);
+
+// The content width a box that is not replaced takes from its height through
+// its ratio, or -1 where it has no ratio or no definite height. `percentages`
+// says that node->availableHeight is known; without it they count as auto.
+float ratioContentWidth(const LayoutNode* node, float edgesH, float edgesV, bool percentages, float fontSize);
+
+// The same as the used value of `width: auto`, no less than the automatic
+// minimum. The box's own min-width and max-width are the caller's.
+float ratioAutoWidth(LayoutNode* node, float edgesH, float edgesV, float fontSize, TextMetrics& metrics);
+
 // A content height held within the box's min-height and max-height, which name
 // the border box under box-sizing: border-box. A percentage of a height that
 // is not known counts as none. The box's padding and border are resolved.

@@ -1,7 +1,9 @@
 #include "layout/text_breaks.h"
 #include "layout/box.h"
 #include "layout/hyphenate.h"
+#include "layout/line_break.h"
 #include "layout/style_cache.h"
+#include "layout/text_case.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -93,64 +95,46 @@ bool cjkCentred(uint32_t cp) {
     }
 }
 
-// Small kana and the prolonged sound mark: only `strict` keeps them off the
-// start of a line.
-bool smallKana(uint32_t cp) {
-    switch (cp) {
-        case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: case 0x3063:
-        case 0x3083: case 0x3085: case 0x3087: case 0x308E: case 0x3095: case 0x3096:
-        case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9: case 0x30C3:
-        case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE: case 0x30F5: case 0x30F6:
-        case 0x30FC: case 0xFF70:
-            return true;
-        default: return (cp >= 0x31F0 && cp <= 0x31FF) || (cp >= 0xFF67 && cp <= 0xFF6F);
-    }
-}
-
 bool isHiragana(uint32_t cp) { return cp >= 0x3041 && cp <= 0x309F; }
 
-bool asciiLetter(uint32_t cp) {
-    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+bool isDigit(uint32_t cp) { return cp >= '0' && cp <= '9'; }
+
+// A letter of a word that may be divided.
+bool isWordLetter(uint32_t cp) {
+    if (cp < 0x80) return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+    return isWordCharacter(cp) && !isIdeographic(cp);
 }
 
-// No line starts with one of these after a character it closes or continues.
-bool neverStarts(uint32_t cp, const BreakRules& r) {
-    if (isCombiningMark(cp) || cjkClose(cp)) return true;
-    if (cjkCentred(cp)) return r.strictness != BreakRules::Loose;
-    if (smallKana(cp)) return r.strictness == BreakRules::Strict;
-    if (cp == 0x301C || cp == 0x30A0)
-        return r.strictness == BreakRules::Strict || !r.cjkLang;
-    switch (cp) {
-        case ')': case ']': case '}': case '!': case '?': case ',': case '.': case ':':
-        case ';': case '/': case '%': case '"': case '\'': case 0xBB: case 0x2019: case 0x201D:
-        case 0x203A: case 0x2010: case 0x2013: case 0x2014: case 0x2025: case 0x2026:
-        case 0xFF05: case 0xA0: case 0x202F: case 0x2060: case 0xFEFF: case 0x2011:
-        case kSoftHyphen: case kZeroWidthSpace:
-            return true;
-        default: return false;
-    }
+LineBreakStyle lineBreakStyle(const BreakRules& r) {
+    LineBreakStyle s;
+    s.strictness = r.strictness == BreakRules::Loose    ? LineBreakStyle::Loose
+                   : r.strictness == BreakRules::Strict ? LineBreakStyle::Strict
+                                                        : LineBreakStyle::Normal;
+    s.cjkLang = r.cjkLang;
+    s.keepAll = r.keepAll;
+    return s;
 }
 
-// No line ends with one of these before a character it opens.
-bool neverEnds(uint32_t cp) {
-    if (cjkOpen(cp)) return true;
-    switch (cp) {
-        case '(': case '[': case '{': case '"': case '\'': case 0xAB: case 0x2018: case 0x201C:
-        case 0x2039: case '$': case 0xA3: case 0xA5: case 0xFF04: case 0xFFE5: case 0xFFE1:
-        case 0xA0: case 0x202F: case 0x2060: case 0xFEFF: case 0x2011: case 0x200D:
-            return true;
-        default: return false;
-    }
+size_t characters(std::string_view s) {
+    return static_cast<size_t>(std::count_if(s.begin(), s.end(), [](char c) {
+        return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    }));
 }
 
-// The soft hyphens and hyphenation points of the word [a, b).
+// The hyphenation points of the word [a, b).
 void wordBreaks(std::string_view text, size_t a, size_t b, const BreakRules& r,
                 std::vector<uint32_t>& points, std::vector<TextBreak>& out) {
-    if (b - a < r.minWord) return;
-    hyphenateEnglish(text.substr(a, b - a), points);
-    for (uint32_t p : points)
-        if (p >= r.minBefore && (b - a) - p >= r.minAfter)
+    const std::string_view word = text.substr(a, b - a);
+    const size_t length = characters(word);
+    if (length < r.minWord) return;
+    // The English rules read ASCII letters only.
+    if (r.lang == "en" && length != word.size()) return;
+    hyphenateWord(word, r.lang, points);
+    for (uint32_t p : points) {
+        const size_t before = characters(word.substr(0, p));
+        if (before >= r.minBefore && length - before >= r.minAfter)
             out.push_back({static_cast<uint32_t>(a + p), true, false});
+    }
 }
 
 } // namespace
@@ -231,19 +215,16 @@ bool isHangingClose(uint32_t cp) {
 }
 
 bool breaksBetween(uint32_t a, uint32_t b, const BreakRules& r) {
-    if (a == kZeroWidthSpace) return true;
-    if (!isIdeographic(a) && !isIdeographic(b)) return false;
-    if (neverStarts(b, r) || neverEnds(a)) return false;
-    // A line-end mark and an opening bracket still part words that are kept whole.
-    if (r.keepAll) return cjkClose(a) || cjkCentred(a) || cjkOpen(b);
-    return true;
+    LineBreaker breaker(lineBreakStyle(r));
+    breaker.breaksBefore(a, b);
+    return breaker.breaksBefore(b);
 }
 
 bool mayBreakInside(std::string_view text, const BreakRules& r) {
     if (r.autoHyphens && text.size() >= r.minWord) return true;
     return std::any_of(text.begin(), text.end(), [](char c) {
         const auto u = static_cast<unsigned char>(c);
-        return u == 0xC2 || u >= 0xE1;
+        return u == '-' || u == '?' || u == '|' || u == 0xC2 || u >= 0xD6;
     });
 }
 
@@ -255,34 +236,37 @@ void findTextBreaks(std::string_view text, const BreakRules& r, std::vector<Text
                            text.find_first_of("/@_\\") == std::string_view::npos;
     std::vector<uint32_t> points;
 
-    size_t wordStart = std::string_view::npos; // the run of ASCII letters being read
+    LineBreaker breaker(lineBreakStyle(r));
+
+    size_t wordStart = std::string_view::npos; // the run of letters being read
     bool wordPlain = true;                     // nothing but letters touched it so far
     uint32_t prev = 0;
     size_t i = 0;
     while (i < text.size()) {
         const size_t at = i;
         const uint32_t cp = nextCodePoint(text, i);
+        size_t after = i;
+        const uint32_t next = i < text.size() ? nextCodePoint(text, after) : 0;
+        const bool breaks = breaker.breaksBefore(cp, next);
         if (hyphenate) {
-            if (asciiLetter(cp)) {
+            if (isWordLetter(cp)) {
                 if (wordStart == std::string_view::npos) {
                     wordStart = at;
                     wordPlain = prev < 0x80
-                        ? !(prev >= '0' && prev <= '9') && prev != '\'' && prev != '.' && prev != '&'
+                        ? !isDigit(prev) && prev != '\'' && prev != '.' && prev != '&'
                         : isPunctuation(prev) && prev != 0x2019;
                 }
             } else if (wordStart != std::string_view::npos) {
-                const bool joins = (cp >= '0' && cp <= '9') || cp == '\'' || cp == 0x2019 ||
-                                   cp == kSoftHyphen || (cp >= 0xC0 && !isPunctuation(cp)) ||
-                                   (cp == '.' && i < text.size() &&
-                                    asciiLetter(static_cast<unsigned char>(text[i])));
+                const bool joins = isDigit(cp) || cp == '\'' || cp == 0x2019 || cp == kSoftHyphen ||
+                                   (cp == '.' && isWordLetter(next));
                 if (wordPlain && !joins) wordBreaks(text, wordStart, at, r, points, out);
                 wordStart = std::string_view::npos;
             }
         }
         if (prev == kSoftHyphen) {
             if (r.softHyphens) out.push_back({static_cast<uint32_t>(at), true, false});
-        } else if (at > 0 && (prev >= 0x80 || cp >= 0x80) && breaksBetween(prev, cp, r)) {
-            const bool phraseEnd = !r.phrase || cjkClose(prev) || cjkCentred(prev) || cjkOpen(cp) ||
+        } else if (at > 0 && breaks) {
+            const bool phraseEnd = !r.phrase || prev < 0x80 || cjkClose(prev) || cjkCentred(prev) || cjkOpen(cp) ||
                                    prev == kZeroWidthSpace ||
                                    (isHiragana(prev) && !isHiragana(cp));
             out.push_back({static_cast<uint32_t>(at), false, !phraseEnd});
@@ -307,6 +291,12 @@ std::string contentLanguage(const LayoutNode* node) {
     return {};
 }
 
+TransformContext transformContextOf(const LayoutNode* text, std::string_view transform) {
+    TransformContext context;
+    if (!transform.empty() && transform != "none") context.lang = contentLanguage(text);
+    return context;
+}
+
 BreakRules breakRulesOf(const LayoutNode* text) {
     BreakRules r;
     const std::string& lineBreak = styleVal(text, Prop::LineBreak);
@@ -319,12 +309,13 @@ BreakRules breakRulesOf(const LayoutNode* text) {
     r.softHyphens = hyphens != "none";
 
     const bool wantsLang = hyphens == "auto" || wordBreak == "auto-phrase" ||
-                           lineBreak == "loose" || lineBreak == "normal";
+                           lineBreak == "loose" || lineBreak == "normal" || lineBreak == "strict";
     if (wantsLang) {
         const std::string lang = contentLanguage(text);
         r.cjkLang = lang == "ja" || lang == "zh";
         r.phrase = wordBreak == "auto-phrase" && lang == "ja";
-        r.autoHyphens = hyphens == "auto" && lang == "en";
+        r.autoHyphens = hyphens == "auto" && canHyphenate(lang);
+        if (r.autoHyphens) r.lang = lang;
     }
     if (r.autoHyphens) {
         // "auto | <integer>" up to three times: word, before, after. A missing

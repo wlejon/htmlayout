@@ -2,6 +2,7 @@
 #include "layout/flex_items.h"
 #include "layout/formatting_context.h"
 #include "layout/grid_plan.h"
+#include "layout/replaced_size.h"
 #include "layout/text.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -21,8 +22,9 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (fontSize <= 0) fontSize = 16.0f;
 
     // Resolve container edges
-    node->box.margin = resolveEdges(node, kMarginProps, availableWidth, fontSize);
-    node->box.padding = resolveEdges(node, kPaddingProps, availableWidth, fontSize);
+    const float edgesOf = edgeBasis(node, availableWidth);
+    node->box.margin = resolveEdges(node, kMarginProps, edgesOf, fontSize);
+    node->box.padding = resolveEdges(node, kPaddingProps, edgesOf, fontSize);
     node->box.border = resolveBorders(node, availableWidth, fontSize);
 
     float paddingH = node->box.padding.left + node->box.padding.right;
@@ -42,6 +44,9 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         else
             containerMain = specW;
         if (containerMain < 0) containerMain = 0;
+    } else if (const float byRatio = ratioAutoWidth(node, paddingH + borderH, paddingV + borderV, fontSize, metrics);
+               byRatio >= 0) {
+        containerMain = byRatio;   // from the height
     } else {
         containerMain = availableWidth - node->box.margin.left - node->box.margin.right - paddingH - borderH;
         if (containerMain < 0) containerMain = 0;
@@ -65,20 +70,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         return (borderBox && v >= 0) ? std::max(0.0f, v - edges) : v;
     };
 
-    // Apply min/max-width constraints.
-    //
-    // These have to be de-border-boxed first. `min-width: 30px` on a button with
-    // 8px of padding means the *border* box is at least 30px, so the content box
-    // is at least 14px. Clamping the content box to 30 instead lays the items out
-    // across a main axis wider than the box holding them, and justify-content
-    // then centres them in that phantom width — a short label in a padded button
-    // ends up flush against the right border, or past it.
-    float minW = toContent(resolveDim(styleVal(node, Prop::MinWidth), availableWidth, fontSize),
-                           paddingH + borderH);
-    float maxW = toContent(resolveDim(styleVal(node, Prop::MaxWidth), availableWidth, fontSize),
-                           paddingH + borderH);
-    if (minW >= 0 && containerMain < minW) containerMain = minW;
-    if (maxW >= 0 && containerMain > maxW) containerMain = maxW;
+    containerMain = holdWidth(node, containerMain, availableWidth, fontSize, metrics);
     // A parent flex/grid algorithm already resolved (and clamped) this box's
     // used width and passes it as its content width, together with the box's
     // border-box size as availableWidth. Re-resolving a percentage `width`
@@ -103,17 +95,15 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Under `direction: rtl` a row flex container's main axis runs right-to-left,
     // so the main-start edge is the right edge and items pack from the right —
     // positionally identical to row-reverse. XOR the two so `row`+rtl reverses
-    // and `row-reverse`+rtl cancels back to left-to-right. (rtl affects only the
-    // cross axis for column containers, which is left as-is.)
+    // and `row-reverse`+rtl cancels back to left-to-right. (For a column it turns
+    // the cross axis: rtlCross below.)
     if (isRow && styleVal(node, Prop::Direction) == "rtl")
         isReverse = !isReverse;
 
     // The height properties as content heights; -1 for auto, none, and a
     // percentage of an indefinite height.
     const auto heightOf = [&](Prop p) {
-        const std::string& v = styleVal(node, p);
-        if (isIndefiniteHeight(node, v)) return -1.0f;
-        return toContent(resolveDim(v, node->availableHeight, fontSize), paddingV + borderV);
+        return toContent(resolveHeight(node, styleVal(node, p), fontSize), paddingV + borderV);
     };
     const float minHeight = heightOf(Prop::MinHeight), maxHeight = heightOf(Prop::MaxHeight);
     const auto clampHeight = [&](float h) {
@@ -123,7 +113,17 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     };
     // Clamped before the items flex: they share a `height: 88vh; max-height:
     // 660px` column's 660, so that a fixed footer stays in view.
-    const float setHeight = heightOf(Prop::Height) >= 0 ? clampHeight(heightOf(Prop::Height)) : -1.0f;
+    // An auto height may follow from the width through aspect-ratio, and is
+    // then no less than the items unless min-height or overflow says so.
+    float setHeight = heightOf(Prop::Height);
+    bool ratioGrows = false;
+    if (setHeight < 0 && !(node->box.contentRect.height > 0)) {
+        if (const PreferredRatio ratio = preferredRatio(node)) {
+            setHeight = ratio.height(containerMain, paddingH + borderH, paddingV + borderV);
+            ratioGrows = hasAutomaticMinimum(node, Prop::MinHeight);
+        }
+    }
+    if (setHeight >= 0) setHeight = clampHeight(setHeight);
     float mainAvailable = isRow ? containerMain : setHeight;
     // Column flex with no explicit height but a definite available height from
     // the parent (e.g. parent flex distributed space to us): use it as the
@@ -155,8 +155,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Collect flex items, filtering out absolutely/fixed positioned children.
     // Text nodes become anonymous flex items (CSS spec).
     std::vector<FlexItem> items;
-    collectAndMeasureFlexItems(node, isRow, fontSize, containerMain, mainAvailable,
-                               childAvailableHeight, columnAutoHeight, metrics, items);
+    measureFlexItems(node, isRow, fontSize, containerMain, mainAvailable,
+                     childAvailableHeight, columnAutoHeight, metrics, items);
 
     // Compute per-item main-axis margins for sizing and positioning
     auto itemMarginMain = [&](const FlexItem& item) -> float {
@@ -170,18 +170,27 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     else if (isWrap && maxHeight >= 0) lineRoom = clampHeight(maxHeight);
     std::vector<FlexLine> lines = breakFlexLines(items, lineRoom, gapMain, isRow, balances);
 
-    // wrap-reverse flips the cross axis: the first line lands at the cross-end
-    // edge. Reversing the stacking order here and swapping the flex-start /
-    // flex-end interpretation of align-content (and per-item alignment below)
-    // implements that flip.
-    if (isWrapReverse) std::reverse(lines.begin(), lines.end());
+    // The cross axis runs from the far edge (right, bottom) under wrap-reverse
+    // and in a right-to-left column, and back again under both: the first line
+    // lands there. Lines are stacked from the near edge, so they are reversed
+    // here, and an alignment is turned into the edge it names, `flex-start`
+    // for the near one. start and end follow the direction alone.
+    const bool rtlCross = !isRow && styleVal(node, Prop::Direction) == "rtl";
+    const bool crossFlips = isWrapReverse != rtlCross;
+    if (crossFlips) std::reverse(lines.begin(), lines.end());
     auto flipCrossAlign = [&](const std::string& a) -> std::string {
-        if (!isWrapReverse) return a == "end" || a == "self-end" ? "flex-end" : a == "start" || a == "self-start" ? "flex-start" : a;
-        if (a == "flex-start" || a == "start") return "flex-end";
-        if (a == "flex-end" || a == "end") return "flex-start";
-        // wrap-reverse packs lines at the cross-end edge when alignment
-        // defaults to the start side; the default for align-content is
-        // handled at its use site (empty/normal stays stretch).
+        const bool start = a == "start" || a == "self-start", end = a == "end" || a == "self-end";
+        if (start || end) return start == rtlCross ? "flex-end" : "flex-start";
+        if (crossFlips && a == "flex-start") return "flex-end";
+        if (crossFlips && a == "flex-end") return "flex-start";
+        return a;
+    };
+    // An item's own alignment as such an edge, first and last baseline read.
+    auto itemAlignment = [&](const LayoutNode* n) {
+        const std::string& self = styleVal(n, Prop::AlignSelf);
+        Alignment a = parseAlignment(self == "auto" || self.empty() ? alignItems : self);
+        if (a.at == "baseline" && !isRow) a.at = "flex-start";
+        a.at = flipCrossAlign(a.at);
         return a;
     };
 
@@ -210,8 +219,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     for (auto& line : lines) {
         resolveFlexibleLineLengths(line, mainAvailable, gapMain, isRow);
 
-        // Layout each item with its final main size
-        for (auto* item : line.items) {
+        // Lays an item out at its final main size
+        const auto layoutItem = [&](FlexItem* item) {
             // Text nodes (anonymous flex items) already have their size set
             if (item->node->isTextNode()) {
                 if (isRow) {
@@ -221,15 +230,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     item->node->box.contentRect.height = item->finalMain;
                     item->crossSize = item->node->box.contentRect.width;
                 }
-                continue;
+                return;
             }
 
-            auto& cs = item->node->computedStyle();
             float childFontSize = resolveLength(styleVal(item->node, Prop::FontSize), fontSize, fontSize);
             if (childFontSize <= 0) childFontSize = fontSize;
-
-            // Set the item's content size
-            float itemPadH = 0, itemPadV = 0, itemBorH = 0, itemBorV = 0;
 
             // Layout the item to determine cross size
             if (isRow) {
@@ -264,46 +269,29 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                         // are stretched to their line's measured cross size
                         // once the lines are known (the stretch branch of the
                         // alignment loop below).
-                        if (!isWrap && flexItemStretches(item->node, alignItems, isRow)) {
+                        // Nor where the items may yet make a ratio's height grow.
+                        if (!isWrap && !ratioGrows && flexItemStretches(item->node, alignItems, isRow)) {
                             // Auto-height stretch item: also pre-set contentRect
                             // height to the stretch height so the inner layout
                             // (e.g. a CSS Grid with 1fr rows or a nested flex
                             // column) sees a definite height up front rather than
                             // collapsing to content size.
-                            float pad = resolveLength(styleVal(item->node, Prop::PaddingTop), mainAvailable, childFontSize) +
-                                        resolveLength(styleVal(item->node, Prop::PaddingBottom), mainAvailable, childFontSize);
-                            float bor = 0;
-                            if (styleVal(item->node, Prop::BorderTopStyle) != "none")
-                                bor += resolveLength(styleVal(item->node, Prop::BorderTopWidth), mainAvailable, childFontSize);
-                            if (styleVal(item->node, Prop::BorderBottomStyle) != "none")
-                                bor += resolveLength(styleVal(item->node, Prop::BorderBottomWidth), mainAvailable, childFontSize);
                             const float mar =
                                 resolveLength(styleVal(item->node, Prop::MarginTop), containerMain, childFontSize) +
                                 resolveLength(styleVal(item->node, Prop::MarginBottom), containerMain, childFontSize);
-                            preStretchH = clampFlexCross(item->node, containerCrossH - mar - pad - bor, isRow,
-                                                         containerCrossH, pad + bor, fontSize);
+                            preStretchH = clampFlexCross(item->node, containerCrossH - mar - item->edgesV, isRow,
+                                                         containerCrossH, item->edgesV, fontSize);
                             item->preStretched = preStretchH > 0;
                         }
                     }
                 }
                 // The flex algorithm resolved the used main size (finalMain,
-                // border-box). Pre-resolve padding/border and pass the flexed
-                // CONTENT width into the inner layout via overrideContentWidth
-                // so the item's children are laid out against the flexed size
-                // rather than the item's specified style width (which flexing
-                // may have grown or shrunk away from).
-                {
-                    float ipadH = resolveLength(styleVal(item->node, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                                  resolveLength(styleVal(item->node, Prop::PaddingRight), mainAvailable, childFontSize);
-                    float iborH = 0;
-                    if (styleVal(item->node, Prop::BorderLeftStyle) != "none")
-                        iborH += resolveLength(styleVal(item->node, Prop::BorderLeftWidth), mainAvailable, childFontSize);
-                    if (styleVal(item->node, Prop::BorderRightStyle) != "none")
-                        iborH += resolveLength(styleVal(item->node, Prop::BorderRightWidth), mainAvailable, childFontSize);
-                    float flexedContentW = contentWidth - ipadH - iborH;
-                    if (flexedContentW < 0) flexedContentW = 0;
-                    item->node->overrideContentWidth = flexedContentW;
-                }
+                // border-box). Pass the flexed CONTENT width into the inner
+                // layout via overrideContentWidth so the item's children are
+                // laid out against the flexed size rather than the item's
+                // specified style width (which flexing may have grown or
+                // shrunk away from).
+                item->node->overrideContentWidth = std::max(0.0f, contentWidth - item->edgesH);
                 // Claim the item before writing the stretch height into its box:
                 // that height is an *input* to its inner layout, and layoutNode()
                 // clears a node's box on its first visit of a pass. An item with a
@@ -357,51 +345,16 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 }
             } else {
                 // Main = height, cross = width
-                // Pass allocated height so nested column-flex children know their constraint.
-                item->node->availableHeight = item->finalMain;
-                // Pre-resolve padding/border so we can pre-set contentRect.height —
-                // the inner layout (flex/block) needs to see the grown height for
-                // cross-axis alignment (align-items, vertical centering, etc.)
-                // when it's larger than the item's specified height.
-                auto& cs = item->node->computedStyle();
-                float ifs = resolveLength(styleVal(item->node, Prop::FontSize), fontSize, fontSize);
-                if (ifs <= 0) ifs = fontSize;
-                float padV = resolveLength(styleVal(item->node, Prop::PaddingTop), mainAvailable, ifs) +
-                             resolveLength(styleVal(item->node, Prop::PaddingBottom), mainAvailable, ifs);
-                float borV = 0;
-                if (styleVal(item->node, Prop::BorderTopStyle) != "none")
-                    borV += resolveLength(styleVal(item->node, Prop::BorderTopWidth), mainAvailable, ifs);
-                if (styleVal(item->node, Prop::BorderBottomStyle) != "none")
-                    borV += resolveLength(styleVal(item->node, Prop::BorderBottomWidth), mainAvailable, ifs);
-                float grownContentH = item->finalMain - padV - borV;
-                if (grownContentH < 0) grownContentH = 0;
-                // Non-stretch cross alignment sizes an auto-width item to its
-                // fit-content width (CSS Flexbox §9.4 hypothetical cross
-                // size: min(max-content, container width)), not the full
-                // container width; the alignment pass below then positions
-                // the fitted box (center / flex-start / flex-end).
-                float itemAvailW = containerMain;
-                {
-                    // A line of a container that wraps is as wide as its
-                    // items, so they are fitted too, then stretched to it.
-                    const bool stretches = !isWrap && flexItemStretches(item->node, alignItems, isRow);
-                    const std::string& wVal = styleVal(item->node, Prop::Width);
-                    if (!stretches && (wVal.empty() || wVal == "auto")) {
-                        float maxC = computeMaxContentWidth(item->node, metrics);
-                        float padH = resolveLength(styleVal(item->node, Prop::PaddingLeft), mainAvailable, ifs) +
-                                     resolveLength(styleVal(item->node, Prop::PaddingRight), mainAvailable, ifs);
-                        float borH = 0;
-                        if (styleVal(item->node, Prop::BorderLeftStyle) != "none")
-                            borH += resolveLength(styleVal(item->node, Prop::BorderLeftWidth), mainAvailable, ifs);
-                        if (styleVal(item->node, Prop::BorderRightStyle) != "none")
-                            borH += resolveLength(styleVal(item->node, Prop::BorderRightWidth), mainAvailable, ifs);
-                        float marH = resolveLength(styleVal(item->node, Prop::MarginLeft), mainAvailable, ifs) +
-                                     resolveLength(styleVal(item->node, Prop::MarginRight), mainAvailable, ifs);
-                        const float edges = padH + borH + marH;
-                        itemAvailW = std::min(maxC + edges,
-                                              std::max(itemAvailW, computeMinContentWidth(item->node, metrics) + edges));
-                    }
-                }
+                // The item's own percentages are of the container's height; the
+                // height it was given goes into its box, where the inner layout
+                // reads it, and what was laid out at another is no answer.
+                item->node->availableHeight = childAvailableHeight;
+                const float grownContentH = std::max(0.0f, item->finalMain - item->edgesV);
+                if (!item->node->box.dirty && !(item->node->visitPresetH == grownContentH))
+                    item->node->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+                // An auto-width item that is not stretched has its contents'
+                // width; the alignment pass below positions the fitted box.
+                item->node->overrideContentWidth = item->columnWidth;
                 // Claim the item before writing the grown height into its box: that
                 // height is an *input* to its inner layout (it is what lets a nested
                 // `flex: 1` or `1fr` descendant distribute the space), and layoutNode()
@@ -410,15 +363,22 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 // layout IS its first visit. beginLayoutNode returns false when the
                 // item's cached subtree is still valid — then nothing is laid out and
                 // the re-apply below simply re-states what the box already holds.
-                bool laidNow = beginLayoutNode(item->node, itemAvailW);
+                bool laidNow = beginLayoutNode(item->node, containerMain);
                 if (laidNow) {
                     item->node->box.contentRect.height = grownContentH;
-                    layoutNode(item->node, itemAvailW, metrics);
+                    layoutNode(item->node, containerMain, metrics);
                 }
+                item->node->overrideContentWidth = -1.0f;
                 // Re-apply (block/flex inner layout may have overwritten) — the
                 // flex contract is that the item is finalMain on the main axis.
                 item->node->box.contentRect.height = grownContentH;
                 if (item->node->box.contentRect.height < 0) item->node->box.contentRect.height = 0;
+
+                // Auto margins take up what the line has to spare, below. The
+                // item's own layout resolved them in the container's whole
+                // width, which would make the line that wide.
+                if (styleVal(item->node, Prop::MarginLeft) == "auto") item->node->box.margin.left = 0.0f;
+                if (styleVal(item->node, Prop::MarginRight) == "auto") item->node->box.margin.right = 0.0f;
 
                 // Same as the row branch: a reused box's width may carry last
                 // pass's cross stretch, so use the recorded natural cross size.
@@ -437,6 +397,13 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     if (natContentW >= 0) item->node->box.contentRect.width = natContentW;
                 }
             }
+        };
+        for (auto* item : line.items) layoutItem(item);
+        // A column's items are not shorter than their contents, which now are
+        // known: the line is flexed again around those that came out so.
+        while (!isRow && raiseColumnMinimums(line)) {
+            resolveFlexibleLineLengths(line, mainAvailable, gapMain, isRow);
+            for (auto* item : line.items) layoutItem(item);
         }
 
         // Determine line cross size
@@ -454,7 +421,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     float crossAvailable = -1;
     if (isRow) {
         if (setHeight >= 0) {
-            crossAvailable = setHeight;
+            crossAvailable = ratioGrows ? clampHeight(std::max(setHeight, totalLineCross + totalLineGaps)) : setHeight;
             // If an outer pass grew this container's content height beyond its
             // specified height (flex item with flex-grow or stretched abs box),
             // honor the grown height for cross-axis alignment so children center
@@ -499,15 +466,16 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
         // Lines that overflow stay centred or packed at the end, unless the
         // alignment is `safe`; what shares space out has none to share.
+        // Then stretch and space-between are flex-start, the others start.
         Alignment content = parseAlignment(alignContent);
-        if (freeCross < 0 && content.safe) content.at = "start";
-        // Under wrap-reverse the start/end interpretation flips (lines were
-        // already reversed, so "flex-start" must pack at the far edge).
-        // Non-directional values (center/stretch/space-*) pass through.
-        std::string effAlignContent = flipCrossAlign(content.at);
-        const bool shares = effAlignContent.starts_with("space-");
-        if (freeCross < 0 && (shares || effAlignContent.empty() || effAlignContent == "normal" || effAlignContent == "stretch"))
-            freeCross = 0;
+        const bool stretches = content.at.empty() || content.at == "normal" || content.at == "stretch";
+        if (freeCross < 0 && (content.safe || content.at == "space-around" || content.at == "space-evenly"))
+            content.at = "start";
+        else if (freeCross < 0 && stretches)
+            content.at = "flex-start";
+        else if (content.at == "space-between" && (freeCross < 0 || lines.size() == 1))
+            content.at = "flex-start";
+        const std::string effAlignContent = flipCrossAlign(content.at);
 
         if (effAlignContent == "center") {
             crossOffset = freeCross / 2.0f;
@@ -647,10 +615,9 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             }
 
             // Cross-axis alignment
-            const std::string& selfAlign = styleVal(item->node, Prop::AlignSelf);
-            // wrap-reverse flips per-item cross alignment too (flex-start ↔ flex-end).
-            const std::string align = flipCrossAlign(
-                (selfAlign == "auto" || selfAlign.empty()) ? alignItems : selfAlign);
+            const Alignment own = itemAlignment(item->node);
+            // `safe` does not let an item overflow its line's start.
+            const std::string align = own.safe && item->crossSize > line.crossSize ? flipCrossAlign("start") : own.at;
 
             float crossPos = crossCursor;
             if (hasCrossAutoMargin) {
@@ -716,12 +683,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
                 // Find max baseline in this line for baseline-aligned items
                 float maxBaseline = 0;
-                for (auto* li : line.items) {
-                    const std::string& liSelf = styleVal(li->node, Prop::AlignSelf);
-                    const std::string& liAlign = (liSelf == "auto" || liSelf.empty()) ? alignItems : liSelf;
-                    if (liAlign == "baseline")
-                        maxBaseline = std::max(maxBaseline, itemBaselineOf(li));
-                }
+                for (auto* li : line.items)
+                    if (itemAlignment(li->node).at == "baseline") maxBaseline = std::max(maxBaseline, itemBaselineOf(li));
                 crossPos = crossCursor + (maxBaseline - itemBaseline);
             } else if (align == "center") {
                 crossPos = crossCursor + (line.crossSize - item->crossSize) / 2.0f;
@@ -748,7 +711,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     }
                 } else {
                     const std::string& w = styleVal(item->node, Prop::Width);
-                    if (w == "auto" || w.empty()) {
+                    // (A text item's line keeps its width beside the far edge.)
+                    if ((w == "auto" || w.empty()) && !(crossFlips && item->node->isTextNode())) {
                         float stretchCross = line.crossSize -
                             item->node->box.margin.left - item->node->box.margin.right -
                             item->node->box.padding.left - item->node->box.padding.right -
@@ -763,6 +727,12 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     }
                 }
                 crossPos = crossCursor;
+                if (crossFlips) {
+                    // One held short of the line stands at the edge it starts from.
+                    const LayoutBox& ib = item->node->box;
+                    crossPos += line.crossSize - (isRow ? ib.fullHeight() + ib.margin.top + ib.margin.bottom
+                                                        : ib.fullWidth() + ib.margin.left + ib.margin.right);
+                }
             }
             // else flex-start (default): crossPos stays at crossCursor
 
@@ -826,10 +796,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (!lines.empty() && !lines.front().items.empty()) {
         auto* first = lines.front().items.front();
         if (isRow) {
-            for (auto* li : lines.front().items) {
-                const std::string& self = styleVal(li->node, Prop::AlignSelf);
-                if (((self == "auto" || self.empty()) ? alignItems : self) == "baseline") { first = li; break; }
-            }
+            for (auto* li : lines.front().items)
+                if (itemAlignment(li->node).at == "baseline") { first = li; break; }
         }
         const auto& fb = first->node->box;
         float b = fb.contentRect.y - fb.padding.top - fb.border.top - fb.margin.top +
@@ -841,7 +809,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->box.contentRect.width = containerMain;
 
     if (setHeight >= 0) {
-        node->box.contentRect.height = setHeight;
+        node->box.contentRect.height = ratioGrows ? std::max(setHeight, isRow ? crossAvailable : maxMainExtent) : setHeight;
     } else {
         // For row flex, height = cross extent. For column flex, height = main extent.
         if (isRow) {
@@ -861,6 +829,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         naturalH = maxMainExtent;
     }
     applyCalcSizeHeight(node, fontSize);
+    node->box.flowHeight = naturalH;
     node->box.naturalHeight = std::max(naturalH, node->box.contentRect.height);
     node->box.contentRect.height = clampHeight(node->box.contentRect.height);
 }

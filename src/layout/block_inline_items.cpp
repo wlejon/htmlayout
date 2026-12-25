@@ -12,9 +12,11 @@
 #include "layout/block_inline_items.h"
 #include "layout/counter_style.h"
 #include "layout/formatting_context.h"
+#include "layout/ruby.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
+#include "layout/text_breaks.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -144,6 +146,50 @@ bool flowsInline(LayoutNode* el) {
 
 bool isBlank(char ch) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'; }
 
+// What text-transform is to know of `text`, whose items come after `items`.
+TransformContext transformContext(const std::vector<IFCItem>& items, const LayoutNode* text, const InlineCtx& c) {
+    TransformContext t;
+    if (c.transform->empty() || *c.transform == "none") return t;
+    t.lang = contentLanguage(text);
+    t.preservedSpaces = *c.whiteSpace == "pre" || *c.whiteSpace == "pre-wrap" || *c.whiteSpace == "break-spaces";
+    for (size_t i = items.size(); i-- > 0;) {
+        const IFCItem& it = items[i];
+        if (it.edge != 0) continue;
+        t.insideWord = !it.isElement && !it.forceBreak && !it.isFloat && !it.text.empty() && endsInsideWord(it.text);
+        break;
+    }
+    return t;
+}
+
+// white-space: break-spaces: a line may break after every space, and none
+// hangs. Each run is a word with the white space after it.
+std::vector<TextRun> partAfterSpaces(const std::vector<TextRun>& runs, const InlineCtx& c, TextMetrics& metrics) {
+    std::vector<TextRun> out;
+    out.reserve(runs.size());
+    for (const TextRun& run : runs) {
+        size_t blanks = 0;
+        while (blanks < run.text.size() && isBlank(run.text[run.text.size() - 1 - blanks])) ++blanks;
+        TextRun part = run;
+        part.hangWidth = 0;
+        if (blanks < 2) {
+            out.push_back(std::move(part));
+            continue;
+        }
+        const size_t head = run.text.size() - blanks + 1;
+        for (size_t from = 0, to = head; from < run.text.size(); from = to, to = from + 1) {
+            part.text = run.text.substr(from, to - from);
+            part.width = measureRunWidth(part.text, *c.family, c.fontSize, *c.weight, metrics, c.ls, c.ws);
+            part.srcStart = from == 0 ? run.srcStart : part.srcEnd;
+            part.srcEnd = run.srcEnd - static_cast<int>(run.text.size() - to);
+            part.canBreakBefore = from > 0 || run.canBreakBefore;
+            part.canBreakAfter = true;
+            part.forceBreakAfter = run.forceBreakAfter && to == run.text.size();
+            out.push_back(part);
+        }
+    }
+    return out;
+}
+
 size_t utf8Len(const std::string& s, size_t i) {
     unsigned char b = static_cast<unsigned char>(s[i]);
     size_t n = 1;
@@ -254,7 +300,7 @@ void ItemCollector::collapsingText(LayoutNode* child, const InlineCtx& c,
     FontFeatureScope features(metrics, c.features);
     auto runs = breakTextIntoRuns(piece, 0.5f, *c.family, c.fontSize, *c.weight,
                                   "normal", metrics, "normal", "normal",
-                                  c.ls, c.ws, *c.transform);
+                                  c.ls, c.ws, *c.transform, transformContext(items, child, c));
     if (runs.empty()) {
         for (char ch : piece)
             if (std::isspace(static_cast<unsigned char>(ch))) { collapsedSpace(child, c); break; }
@@ -276,7 +322,8 @@ void ItemCollector::text(LayoutNode* child, const InlineCtx& c) {
 
     if (ws == "pre-wrap" || ws == "break-spaces") {
         auto runs = segmentPreservedText(src, *c.family, c.fontSize, *c.weight, metrics,
-                                         c.ls, c.ws, *c.transform);
+                                         c.ls, c.ws, *c.transform, transformContext(items, child, c));
+        if (ws == "break-spaces") runs = partAfterSpaces(runs, c, metrics);
         size_t emitted = 0;
         int prevSrcEnd = 0;
         for (auto& run : runs) {
@@ -307,7 +354,7 @@ void ItemCollector::text(LayoutNode* child, const InlineCtx& c) {
         // (nowrap) is one run.
         auto runs = breakTextIntoRuns(src, std::max(childAvailable, 1.0f), *c.family,
                                       c.fontSize, *c.weight, ws, metrics, "normal", "normal",
-                                      c.ls, c.ws, *c.transform);
+                                      c.ls, c.ws, *c.transform, transformContext(items, child, c));
         const bool collapsing = ws == "nowrap";
         if (runs.empty() && collapsing) {
             for (char ch : src)
@@ -465,9 +512,13 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
         // participates in line sizing — no half-leading.
         const std::string& ov = styleVal(child, Prop::Overflow);
         bool visibleOv = ov.empty() || ov == "visible";
-        if (visibleOv && child->box.baselineOffset >= 0) {
+        // baseline-source: first takes the first line's instead.
+        const float line = child->box.firstBaselineOffset >= 0 && styleVal(child, Prop::BaselineSource) == "first"
+                               ? child->box.firstBaselineOffset
+                               : child->box.baselineOffset;
+        if (visibleOv && line >= 0) {
             it.baseline = child->box.margin.top + child->box.border.top +
-                child->box.padding.top + child->box.baselineOffset;
+                child->box.padding.top + line;
             if (it.baseline > it.height) it.baseline = it.height;
         } else {
             it.baseline = it.height;
@@ -590,6 +641,7 @@ void ItemCollector::inlineBox(LayoutNode* el, const InlineCtx& parent) {
 
 void ItemCollector::children(LayoutNode* parent, const std::vector<LayoutNode*>& list,
                              const InlineCtx& c) {
+    size_t rubyBase = items.size();   // where the next ruby annotation's base starts
     for (auto* child : list) {
         if (child->isTextNode()) { text(child, c); continue; }
         const std::string& d = styleVal(child, Prop::Display);
@@ -634,6 +686,11 @@ void ItemCollector::children(LayoutNode* parent, const std::vector<LayoutNode*>&
                 inlineBox(child, c);
                 continue;
             }
+        }
+        if (d == "inline-block" && isRubyText(child, parent)) {
+            addRubyText(items, rubyBase, child, c, ++rubies, childAvailable, metrics);
+            rubyBase = items.size();
+            continue;
         }
         atomic(child, d, c);
     }
@@ -681,15 +738,20 @@ void cutTextItem(std::vector<IFCItem>& items, size_t i, size_t best, float bestW
     int solidBefore = 0;
     for (size_t j = 0; j < best; ++j)
         if (!isBlank(t[j])) ++solidBefore;
-    std::string_view src = it.node->textContent();
-    int s = it.srcStart, seen = 0;
-    while (s < it.srcEnd && s < static_cast<int>(src.size())) {
-        if (!std::isspace(static_cast<unsigned char>(src[s]))) {
-            if (seen == solidBefore) break;
-            ++seen;
-        }
-        ++s;
+    const std::string_view src = it.node->textContent();
+    const size_t from = std::min(static_cast<size_t>(std::max(it.srcStart, 0)), src.size());
+    const size_t to = std::clamp(static_cast<size_t>(std::max(it.srcEnd, 0)), from, src.size());
+    TransformedText shown{std::string(src.substr(from, to - from)), {}};
+    if (const std::string& transform = styleVal(it.owner, Prop::TextTransform); !transform.empty() && transform != "none") {
+        TransformContext context;
+        context.lang = contentLanguage(it.node);
+        context.insideWord = from > 0 && !isBlank(src[from - 1]);
+        shown = transformText(shown.text, transform, context);
     }
+    size_t k = 0;
+    for (int seen = 0; k < shown.text.size(); ++k)
+        if (!isBlank(shown.text[k]) && seen++ == solidBefore) break;
+    const int s = static_cast<int>(from + shown.sourceOf(k));
 
     IFCItem rest = it;
     rest.text = t.substr(best);

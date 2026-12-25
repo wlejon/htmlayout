@@ -50,10 +50,12 @@ void endStyleCachePass() { g_passActive = false; }
 // styleVal(), so mapping it here covers all of them. The consumer's
 // ComputedStyle keeps the authored value (line_clamp.cpp reads it there to
 // recognise the legacy -webkit-line-clamp box). `math` is inline-level too; a
-// `block math` is a block.
+// `block math` is a block. A `ruby` is an inline box and its `ruby-text` an
+// atomic inline that ruby.cpp places.
 static const std::string* layoutDisplay(const std::string* v) {
-    static const std::string kInlineBlock = "inline-block";
-    return *v == "-webkit-inline-box" || *v == "math" || *v == "inline math" ? &kInlineBlock : v;
+    static const std::string kInlineBlock = "inline-block", kInline = "inline";
+    if (*v == "ruby") return &kInline;
+    return *v == "-webkit-inline-box" || *v == "math" || *v == "inline math" || *v == "ruby-text" ? &kInlineBlock : v;
 }
 
 const std::string& styleValLive(const LayoutNode* node, Prop p) {
@@ -141,7 +143,9 @@ std::string_view fontFeaturesOf(const LayoutNode* node) {
                                    styleVal(node, Prop::FontFeatureSettings),
                                    styleVal(node, Prop::FontKerning),
                                    styleVal(node, Prop::TabSize),
-                                   styleVal(node, Prop::MathDepth));
+                                   styleVal(node, Prop::MathDepth),
+                                   css::cjkSpacing(styleVal(node, Prop::TextAutospace),
+                                                   styleVal(node, Prop::TextSpacingTrim)));
 }
 
 } // namespace htmlayout::layout

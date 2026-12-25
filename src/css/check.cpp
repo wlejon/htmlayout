@@ -2,13 +2,17 @@
 
 #include "../from_chars_compat.h"
 #include "css/color.h"
+#include "css/math_functions.h"
 #include "css/properties.h"
+#include "css/ratio.h"
 #include "css/shorthand_internal.h"
+#include "css/text_values.h"
 #include "css/value_functions.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <initializer_list>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -182,24 +186,39 @@ const std::unordered_map<std::string_view, Words>& lengthProperties() {
     return table;
 }
 
-// The shorthands each word of which is a value of one longhand.
-const std::unordered_map<std::string_view, std::string_view>& eachWordOf() {
-    static const std::unordered_map<std::string_view, std::string_view> table = {
-        {"margin", "margin-top"}, {"padding", "padding-top"}, {"inset", "top"}, {"gap", "row-gap"},
-        {"border-width", "border-top-width"}, {"border-style", "border-top-style"},
-        {"border-color", "border-top-color"}, {"overflow", "overflow-x"},
-    };
+// The shorthands each word of which is a value of one longhand, and how many
+// words they take. The logical names of a longhand are kept as shorthands.
+struct EachWord {
+    std::string_view longhand;
+    uint8_t most;
+};
+const std::unordered_map<std::string_view, EachWord>& eachWordOf() {
+    static const std::unordered_map<std::string_view, EachWord> table = [] {
+        std::unordered_map<std::string_view, EachWord> t = {
+            {"margin", {"margin-top", 4}}, {"padding", {"padding-top", 4}}, {"inset", {"top", 4}}, {"gap", {"row-gap", 2}},
+            {"border-width", {"border-top-width", 4}}, {"border-style", {"border-top-style", 4}},
+            {"border-color", {"border-top-color", 4}}, {"overflow", {"overflow-x", 2}},
+            {"block-size", {"height", 1}}, {"inline-size", {"width", 1}},
+            {"min-block-size", {"min-height", 1}}, {"min-inline-size", {"min-width", 1}},
+            {"max-block-size", {"max-height", 1}}, {"max-inline-size", {"max-width", 1}},
+        };
+        const auto axes = [&t](std::string_view longhand, std::initializer_list<std::string_view> both,
+                               std::initializer_list<std::string_view> sides) {
+            for (std::string_view n : both) t[n] = {longhand, 2};
+            for (std::string_view n : sides) t[n] = {longhand, 1};
+        };
+        axes("top", {"inset-block", "inset-inline"},
+             {"inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"});
+        axes("margin-top", {"margin-block", "margin-inline"},
+             {"margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"});
+        axes("padding-top", {"padding-block", "padding-inline"},
+             {"padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end"});
+        return t;
+    }();
     return table;
 }
 
-bool isUnit(std::string_view unit) {
-    static const std::unordered_set<std::string_view> units = {
-        // Those css/length.cpp resolves.
-        "%", "px", "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin",
-        "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cm", "mm",
-        "q", "in", "pc", "pt"};
-    return units.count(unit) != 0;
-}
+bool isUnit(std::string_view unit) { return isLengthUnit(unit); }
 
 bool has(const Words& words, std::string_view w) { return std::find(words.begin(), words.end(), w) != words.end(); }
 
@@ -209,6 +228,8 @@ struct Property {
     const Words* words = nullptr;  // the words of Words, and those Length takes besides
     bool shorthand = false;
     const Property* each = nullptr;  // a shorthand's each word is a value of this longhand
+    uint8_t mostWords = 0;           // and how many of them there may be
+    bool wordsTogether = false;      // several of Words, or a word and a length, make a value
 };
 
 const Property* find(std::string_view p) {
@@ -223,8 +244,14 @@ const Property* find(std::string_view p) {
         for (std::string_view n : {"outline-color", "caret-color", "accent-color"}) t[n].takes = Property::Takes::ColorOrAuto;
         for (std::string_view n : shorthandProperties()) {
             t[n].shorthand = true;
-            if (const auto e = eachWordOf().find(n); e != eachWordOf().end()) t[n].each = &t[e->second];
+            if (const auto e = eachWordOf().find(n); e != eachWordOf().end()) {
+                const Property* longhand = &t[e->second.longhand];
+                t[n].each = longhand;
+                t[n].mostWords = e->second.most;
+            }
         }
+        for (std::string_view n : {"display", "scrollbar-gutter", "container-type", "scroll-marker-group", "text-indent"})
+            t[n].wordsTogether = true;
         return t;
     }();
     auto it = table.find(p);
@@ -247,14 +274,21 @@ bool longhandTakes(const Property& p, std::string_view v) {
     switch (p.takes) {
         case Property::Takes::Words:
             // Two words are another syntax (`display: block flow`).
-            return has(*p.words, v) || v.find(' ') != std::string_view::npos;
+            return has(*p.words, v) || (p.wordsTogether && v.find(' ') != std::string_view::npos);
         case Property::Takes::ColorOrAuto:
             if (v == "auto" || v == "invert") return true;
             [[fallthrough]];
         case Property::Takes::Color:
             return isColor(v);
         case Property::Takes::Length:
-            return isLength(v) || has(*p.words, v) || v.find_first_of("( ") != std::string_view::npos;
+            if (v.find('(') != std::string_view::npos) {
+                // A calculation that comes to a plain number, an angle or a
+                // time is no length.
+                std::string folded(v);
+                return !foldMath(folded) || folded.find('(') != std::string::npos ||
+                       folded.find(' ') != std::string::npos || isLength(folded);
+            }
+            return isLength(v) || has(*p.words, v) || (p.wordsTogether && v.find(' ') != std::string_view::npos);
         case Property::Takes::Anything: break;
     }
     return true;
@@ -403,6 +437,15 @@ std::string nearestOf(std::string_view to, const Range& range, Name name) {
 
 }  // namespace
 
+bool isLengthUnit(std::string_view unit) {
+    static const std::unordered_set<std::string_view> units = {
+        // Those css/length.cpp resolves.
+        "%", "px", "em", "rem", "ex", "ch", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin",
+        "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cm", "mm",
+        "q", "in", "pc", "pt"};
+    return units.count(unit) != 0;
+}
+
 bool isReadProperty(std::string_view p) {
     return find(p) && std::find(std::begin(kMissedByNobody), std::end(kMissedByNobody), p) == std::end(kMissedByNobody);
 }
@@ -412,10 +455,13 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
     const std::string p = lower(property);
     const Property* known = find(p);
     if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
+    if (isTextProperty(p))
+        return hasValueFunctions(value) || textValue(p, value) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     const bool mathDepth = p == "math-depth", flexLonghand = isFlexLonghand(p);
     const auto svg = svgProperties().find(p);
-    const bool isSvg = svg != svgProperties().end();
-    if (known->takes == Property::Takes::Anything && !known->shorthand && !mathDepth && !flexLonghand && !isSvg)
+    const bool isSvg = svg != svgProperties().end(), aspectRatio = p == "aspect-ratio", zIndex = p == "z-index";
+    if (known->takes == Property::Takes::Anything && !known->shorthand && !mathDepth && !flexLonghand && !isSvg &&
+        !aspectRatio && !zIndex)
         return DeclarationProblem::None;
     if (hasValueFunctions(value)) return DeclarationProblem::None;
     const std::string v = lower(value);
@@ -426,12 +472,18 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
     if (isSvg) return svgTakes(p, svg->second, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (mathDepth) return isMathDepth(v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (flexLonghand) return flexLonghandTakes(p, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    if (zIndex) return v == "auto" || isFlexNumber(v, true) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    if (aspectRatio) {
+        AspectRatioValue ratio;
+        return parseAspectRatioValue(v, ratio) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    }
     if (known->shorthand) {
-        if (known->each &&v.find('(') == std::string::npos) {
-            for (size_t i = 0; i < v.size();) {
-                const size_t end = std::min(v.find(' ', i), v.size());
-                if (!longhandTakes(*known->each, std::string_view(v).substr(i, end - i))) return DeclarationProblem::BadValue;
-                i = end + 1;
+        if (known->each && (known->each->takes == Property::Takes::Length || v.find('(') == std::string::npos)) {
+            size_t count = 0;
+            for (std::string_view word : topLevelParts(v, ' ')) {
+                word = trimmed(word);
+                if (word.empty()) continue;
+                if (++count > known->mostWords || !longhandTakes(*known->each, word)) return DeclarationProblem::BadValue;
             }
         }
         if ((p == "line-clamp" || isFlexShorthand(p) || isGridShorthand(p)) && !v.empty() && expandShorthand(p, v).empty())

@@ -115,4 +115,59 @@ inline std::unique_ptr<OracleNode> buildFlexPercentHeightTree() {
     return root;
 }
 
+// Boxes whose one size follows from the other through aspect-ratio, in a block,
+// in rows and columns, as containers and out of flow; and flex bases that ask
+// for the contents.
+inline std::unique_ptr<OracleNode> buildFlexRatioTree() {
+    auto root = makeElem("fra_root", "div", "block");
+    root->style["width"] = "400px";
+    root->style["position"] = "relative";
+    auto plain = flexCell("fra_plain", "as wide as its height says");
+    plain->style["aspect-ratio"] = "2 / 1";
+    plain->style["height"] = "60px";
+    root->addChild(std::move(plain));
+
+    auto row = makeElem("fra_row", "div", "flex");
+    row->style["height"] = "50px";
+    for (int i = 0; i < 3; ++i) {
+        auto cell = flexCell("fra_row" + std::to_string(i), "cell");
+        cell->style["aspect-ratio"] = i == 1 ? "3 / 1" : "1 / 1";
+        if (i == 2) cell->style["padding-left"] = "10%";
+        row->addChild(std::move(cell));
+    }
+    root->addChild(std::move(row));
+
+    auto box = makeElem("fra_box", "div", "flex");
+    box->style["width"] = "90px";
+    box->style["aspect-ratio"] = "3 / 1";
+    box->addChild(flexCell("fra_box_text", "more words than the ratio leaves any room for"));
+    root->addChild(std::move(box));
+
+    auto column = makeElem("fra_column", "div", "flex");
+    column->style["flex-direction"] = "column";
+    column->style["height"] = "80px";
+    const char* bases[] = {"0px", "content", "20px"};
+    for (int i = 0; i < 3; ++i) {
+        const std::string id = "fra_column" + std::to_string(i);
+        auto cell = flexCell(id, "a line of it");
+        cell->style["flex-basis"] = bases[i];
+        cell->style["flex-grow"] = i == 0 ? "1" : "0";
+        if (i == 1) cell->style["height"] = "70px";
+        if (i == 2) cell->style["align-self"] = "center";
+        column->addChild(std::move(cell));
+    }
+    root->addChild(std::move(column));
+
+    auto out = flexCell("fra_out", "out");
+    out->style["position"] = "absolute";
+    out->style["right"] = "0px";
+    out->style["top"] = "4px";
+    out->style["bottom"] = "4px";
+    out->style["width"] = "30px";
+    out->style["padding-top"] = "5%";
+    out->style["aspect-ratio"] = "1 / 2";
+    root->addChild(std::move(out));
+    return root;
+}
+
 }  // namespace htmlayout_oracle

@@ -36,6 +36,7 @@ namespace htmlayout::layout {
     X(BorderSpacing,       "border-spacing")        \
     X(BorderTopStyle,      "border-top-style")      \
     X(BorderTopWidth,      "border-top-width")      \
+    X(BackdropFilter,      "backdrop-filter")       \
     X(Bottom,              "bottom")                \
     X(BoxDecorationBreak,  "box-decoration-break")  \
     X(BoxSizing,           "box-sizing")            \
@@ -88,6 +89,7 @@ namespace htmlayout::layout {
     X(Height,              "height")                \
     X(HyphenateCharacter,  "hyphenate-character")   \
     X(HyphenateLimitChars, "hyphenate-limit-chars") \
+    X(HyphenateLimitLines, "hyphenate-limit-lines") \
     X(Hyphens,             "hyphens")               \
     X(Isolation,           "isolation")             \
     X(JustifyContent,      "justify-content")       \
@@ -121,6 +123,7 @@ namespace htmlayout::layout {
     X(PaddingLeft,         "padding-left")          \
     X(PaddingRight,        "padding-right")         \
     X(PaddingTop,          "padding-top")           \
+    X(Perspective,         "perspective")           \
     X(PointerEvents,       "pointer-events")        \
     X(Position,            "position")              \
     X(Right,               "right")                 \
@@ -129,7 +132,14 @@ namespace htmlayout::layout {
     X(Span,                "span")                  \
     X(TableLayout,         "table-layout")          \
     X(TextAlign,           "text-align")            \
-    X(TextEmphasisPosition, "text-emphasis-position") \
+    X(TextAlignLast,       "text-align-last")       \
+    X(TextJustify,         "text-justify")          \
+    X(TextAutospace,       "text-autospace")        \
+    X(TextSpacingTrim,     "text-spacing-trim")     \
+    X(TextBoxTrim,         "text-box-trim")         \
+    X(TextBoxEdge,         "text-box-edge")         \
+    X(BaselineSource,      "baseline-source")       \
+    X(TextEmphasisPosition,"text-emphasis-position") \
     X(TextEmphasisStyle,   "text-emphasis-style")   \
     X(TextIndent,          "text-indent")           \
     X(TextOverflow,        "text-overflow")         \
@@ -146,6 +156,7 @@ namespace htmlayout::layout {
     X(WhiteSpace,          "white-space")           \
     X(TextWrapStyle,       "text-wrap-style")       \
     X(Width,               "width")                 \
+    X(WillChange,          "will-change")           \
     X(WordBreak,           "word-break")            \
     X(WordSpacing,         "word-spacing")          \
     X(ZIndex,              "z-index")

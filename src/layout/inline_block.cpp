@@ -8,6 +8,7 @@
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
+#include "layout/text_breaks.h"
 #include "layout/bidi_line.h"
 #include <algorithm>
 #include <cctype>
@@ -71,29 +72,30 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     node->box.inlineExtentBelow = -1.0f;
 
     // Resolve margin, padding, border for the node itself
-    node->box.margin = resolveEdges(node, kMarginProps, availableWidth, fontSize);
-    node->box.padding = resolveEdges(node, kPaddingProps, availableWidth, fontSize);
+    const float edgesOf = edgeBasis(node, availableWidth);
+    node->box.margin = resolveEdges(node, kMarginProps, edgesOf, fontSize);
+    node->box.padding = resolveEdges(node, kPaddingProps, edgesOf, fontSize);
     node->box.border = resolveBorders(node, availableWidth, fontSize);
 
     float paddingH = node->box.padding.left + node->box.padding.right;
     float borderH = node->box.border.left + node->box.border.right;
 
+    // What a sizing keyword has room for: the margins count too.
+    const float keywordRoom = availableWidth - node->box.margin.left - node->box.margin.right - paddingH - borderH;
+
     // min-width / max-width as content-box limits (max wins over nothing,
     // min wins over max, CSS2 §10.4).
     auto clampInlineBlockWidth = [&](float w) {
         const bool borderBox = styleVal(node, Prop::BoxSizing) == "border-box";
+        const auto limit = [&](const std::string& v) {
+            if (isIntrinsicSizingKeyword(v))
+                return intrinsicKeywordWidth(node, v, keywordRoom, metrics);
+            return resolveLength(v, availableWidth, fontSize) - (borderBox ? paddingH + borderH : 0.0f);
+        };
         const std::string& maxV = styleVal(node, Prop::MaxWidth);
-        if (!maxV.empty() && maxV != "none" && maxV != "auto") {
-            float maxW = resolveLength(maxV, availableWidth, fontSize);
-            if (borderBox) maxW -= paddingH + borderH;
-            if (w > maxW) w = maxW;
-        }
+        if (!maxV.empty() && maxV != "none" && maxV != "auto") w = std::min(w, limit(maxV));
         const std::string& minV = styleVal(node, Prop::MinWidth);
-        if (!minV.empty() && minV != "auto" && minV != "none") {
-            float minW = resolveLength(minV, availableWidth, fontSize);
-            if (borderBox) minW -= paddingH + borderH;
-            if (w < minW) w = minW;
-        }
+        if (!minV.empty() && minV != "auto" && minV != "none") w = std::max(w, limit(minV));
         return w < 0.0f ? 0.0f : w;
     };
 
@@ -120,16 +122,16 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     // here as node->availableHeight (the same value the block path uses).
     // When that height is indefinite (<= 0), CSS treats a percentage height
     // as auto (CSS2 §10.5) — fall back to the intrinsic height below rather
-    // than collapsing the box to 0. Previously the percentage basis was
-    // hard-coded to 0, so e.g. an inline <iframe height:100%> vanished.
-    float heightRef = node->availableHeight;
-    bool heightPctIndefinite = !heightVal.empty() && heightVal.back() == '%' &&
-                               heightRef <= 0.0f;
-    float specH = resolveLength(heightVal, heightRef, fontSize);
+    // than collapsing the box to 0. Negative: the height is auto.
+    const float specH = resolveHeight(node, heightVal, fontSize);
 
     float contentAvail = availableWidth - paddingH - borderH;
+    bool fromHeight = false;   // an auto width aspect-ratio gives
 
-    if (widthVal != "auto" && !widthVal.empty()) {
+    if (isIntrinsicSizingKeyword(widthVal) && !hasIntrinsic) {
+        contentAvail = intrinsicKeywordWidth(node, widthVal, keywordRoom, metrics);
+        node->box.contentRect.width = contentAvail;
+    } else if (widthVal != "auto" && !widthVal.empty() && !isIntrinsicSizingKeyword(widthVal)) {
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
         if (boxSizing == "border-box") {
             node->box.contentRect.width = specW - paddingH - borderH;
@@ -147,9 +149,14 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         // children (divs) laid out at full `contentAvail` would expand
         // the inline-block to parent width, breaking horizontal flow of
         // sibling inline-blocks.
-        float maxContent = computeMaxContentWidth(node, metrics);
-        float minContent = computeMinContentWidth(node, metrics);
-        float fitAvail = std::min(maxContent, std::max(minContent, contentAvail));
+        float fitAvail = ratioAutoWidth(node, paddingH + borderH,
+                                        node->box.padding.top + node->box.padding.bottom +
+                                            node->box.border.top + node->box.border.bottom,
+                                        fontSize, metrics);
+        fromHeight = fitAvail >= 0.0f;
+        if (!fromHeight)
+            fitAvail = std::min(computeMaxContentWidth(node, metrics),
+                                std::max(computeMinContentWidth(node, metrics), contentAvail));
         if (fitAvail < 0) fitAvail = 0;
         contentAvail = fitAvail;
         node->box.contentRect.width = fitAvail;
@@ -171,7 +178,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         contentAvail = node->box.contentRect.width;
     }
 
-    if (heightVal != "auto" && !heightVal.empty() && !heightPctIndefinite) {
+    if (specH >= 0.0f) {
         const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
         float paddingV = node->box.padding.top + node->box.padding.bottom;
         float borderV = node->box.border.top + node->box.border.bottom;
@@ -260,7 +267,8 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                 float ws = resolveLength(styleVal(node, Prop::WordSpacing), 0, fontSize);
                 auto runs = breakTextIntoRuns(std::string(child->textContent()), contentAvail,
                     fontFamily, fontSize, fontWeight, whiteSpace, metrics,
-                    "normal", "normal", ls, ws, styleVal(node, Prop::TextTransform));
+                    "normal", "normal", ls, ws, styleVal(node, Prop::TextTransform),
+                    transformContextOf(child, styleVal(node, Prop::TextTransform)));
                 bool firstRun = true;
                 int ibPrevSrcEnd = 0;
                 child->box.textRuns.clear();
@@ -350,6 +358,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                     float runAscent = (ibAscent > 0 && ibAscent < run.height)
                         ? ibAscent : run.height * 0.8f;
                     node->box.baselineOffset = placed.y + runAscent;
+                    if (node->box.firstBaselineOffset < 0) node->box.firstBaselineOffset = node->box.baselineOffset;
                     // Record first run's position on contentRect so the
                     // draw traversal knows the text node's origin.
                     if (firstRun) {
@@ -486,6 +495,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
                         ? ibAscent : ibNatural * 0.8f;
                     float half = std::floor((ibLineHeight - ibNatural) * 0.5f);
                     node->box.baselineOffset = cursorY + asc + half;
+                    if (node->box.firstBaselineOffset < 0) node->box.firstBaselineOffset = node->box.baselineOffset;
                 }
             }
         }
@@ -641,23 +651,22 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         }
     }
 
-    if (heightVal != "auto" && !heightVal.empty()) {
-        const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
-        float paddingV = node->box.padding.top + node->box.padding.bottom;
-        float borderV = node->box.border.top + node->box.border.bottom;
-        if (boxSizing == "border-box") {
-            node->box.contentRect.height = specH - paddingV - borderV;
-            if (node->box.contentRect.height < 0) node->box.contentRect.height = 0;
-        } else {
-            node->box.contentRect.height = specH;
-        }
+    const float edgesV = node->box.padding.top + node->box.padding.bottom +
+                         node->box.border.top + node->box.border.bottom;
+    if (specH >= 0.0f) {
+        const bool borderBox = styleVal(node, Prop::BoxSizing) == "border-box";
+        node->box.contentRect.height = borderBox ? std::max(0.0f, specH - edgesV) : specH;
+    } else if (const PreferredRatio ratio = preferredRatio(node)) {
+        const float byRatio = ratio.height(node->box.contentRect.width, paddingH + borderH, edgesV);
+        node->box.contentRect.height = hasAutomaticMinimum(node, Prop::MinHeight) ? std::max(byRatio, cursorY) : byRatio;
     } else {
         node->box.contentRect.height = cursorY;
     }
+    applyCalcSizeHeight(node, fontSize);
     node->box.contentRect.height = clampContentHeight(node, node->box.contentRect.height, fontSize);
     centerButtonContent(node, cursorY);
 
-    if (widthVal == "auto" || widthVal.empty()) {
+    if ((widthVal == "auto" || widthVal.empty()) && !fromHeight) {
         // The shrink-to-fit width decided above is the box's width: the
         // lines broken inside it do not shrink it further (a max-width
         // that wraps the text leaves the box at max-width, not at its

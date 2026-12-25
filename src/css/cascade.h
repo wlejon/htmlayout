@@ -73,6 +73,10 @@ public:
     // `@import "b.css"` inside /ui/css/a.css loads /ui/css/b.css). Replaces
     // any resolver set before.
     void setImportResolver(BasedImportResolver resolver);
+    // The text it gives for one @import; "" without a resolver.
+    std::string readImport(const std::string& url, const std::string& baseUrl, std::string& importedBaseUrl) const {
+        return importResolver_ ? importResolver_(url, baseUrl, importedBaseUrl) : std::string();
+    }
 
     // Set a callback that resolves a relative url() of a sheet that has a
     // base (Stylesheet::baseUrl) against it: `url` as written, `baseUrl` the
@@ -414,6 +418,11 @@ private:
     // and container-query gates are the caller's. `distance`: how far up its
     // scoping root is, for a rule in an @scope.
     bool ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem, int& distance) const;
+    static bool appliesInTree(const ScopedRule& rule, const ElementRef& elem);
+    static bool matchesPart(const ScopedRule& rule, const ElementRef& elem, bool pseudoElement);
+    static bool matchesSlotted(const ScopedRule& rule, const ElementRef& elem, bool pseudoElement);
+    static bool isSlotted(const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement && s.value == "slotted"; }
+    static bool isPart(const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement && s.value == "part"; }
     // Put rule indices matched in source order into the order they apply in.
     static void orderByScope(std::vector<uint32_t>& rules, const std::vector<int>& distances);
 
@@ -551,6 +560,12 @@ private:
                 for (auto& s : es[i].compound.simples) {
                     if (simpleMentionsFocus(s, false)) focusHere = true;
                     if (!usesFocusWithin_ && simpleMentionsFocus(s, true)) usesFocusWithin_ = true;
+                    // `:nth-child(2 of .x)`: a class of a sibling's decides it.
+                    if (s.value.starts_with("nth-") && !(s.selectorListArg.empty() && s.chainListArg.empty())) {
+                        collectClasses(s, ancestorClasses_);
+                        collectClasses(s, siblingClasses_);
+                        usesSiblingQualifiers_ = usesStructuralQualifiers_ = true;
+                    }
                     if (!s.chainListArg.empty()) {
                         for (const auto& inner : s.chainListArg) self(self, inner, subj);
                     }
@@ -685,15 +700,18 @@ private:
                 isPseudoElementRule = true;
             }
         }
-        if (isPseudoElementRule) {
+        if (isPseudoElementRule || rule.isPartSelector || rule.isSlottedSelector) {
             // The originating element is what the rest of the selector describes:
             // `.brackets::before` is `.brackets`, `*::after` is `*`. Strip the
             // pseudo-element from the subject once; an empty subject compound
-            // matches everything, which is what `::before` alone means.
+            // matches everything, which is what `::before` alone means. Of a
+            // ::part() or ::slotted() rule what comes before is kept: it is of
+            // the host, or the slot.
             rule.pseudoSelector = rule.selector;
             auto& simples = rule.pseudoSelector.chain.entries[0].compound.simples;
             // (What follows a ::view-transition one is about it: resolvePseudo.)
             simples.erase(std::find_if(simples.begin(), simples.end(), isViewTransitionPart), simples.end());
+            simples.erase(std::find_if(simples.begin(), simples.end(), isPart), simples.end());
             std::erase_if(simples, [](const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement; });
             if (simples.empty()) {
                 SimpleSelector univ;

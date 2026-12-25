@@ -352,7 +352,8 @@ void testHostileNesting() {
     check(s.rules.size() < 64, "`& &` doubling is bounded");
 
     // Functional pseudo-class arguments nest under a bound too.
-    for (const char* fn : {":not(", ":is(", ":has(", ":where("}) {
+    check(parseSelectorList(":has(:has(.a))").empty(), "no :has() in a :has()");
+    for (const char* fn : {":not(", ":is(", ":where("}) {
         std::string nested;
         for (int i = 0; i < 100000; i++) nested += fn;
         nested += ".a";

@@ -3,6 +3,7 @@
 #include "css/math_functions.h"
 #include "css/mathml.h"
 #include "css/properties.h"
+#include "css/text_values.h"
 #include "css/value_functions.h"
 #include "css/zoom.h"
 #include <algorithm>
@@ -165,7 +166,7 @@ void blockify(ComputedStyle& style, const ComputedStyle* parentStyle) {
     }
     if (must) {
         const std::string d = own("display", "inline");
-        if (d == "inline" || d == "inline-block") style["display"] = "block";
+        if (d == "inline" || d == "inline-block" || d == "ruby" || d == "ruby-text") style["display"] = "block";
         else if (d == "inline-table") style["display"] = "table";
         else if (d == "inline-flex") style["display"] = "flex";
         else if (d == "inline-grid") style["display"] = "grid";
@@ -205,6 +206,31 @@ void resolveInlineLogical(ComputedStyle& style) {
     move("border-inline-end-style",   "border-", endSide,   "-style");
     move("border-inline-start-color", "border-", startSide, "-color");
     move("border-inline-end-color",   "border-", endSide,   "-color");
+}
+
+// What the text properties compute to that need the rest of the style or the
+// parent's: `white-space` of its two longhands, and match-parent's side.
+void computeText(ComputedStyle& style, const ComputedStyle* parentStyle) {
+    const auto collapse = style.find("white-space-collapse"), wrap = style.find("text-wrap-mode");
+    if (collapse != style.end() || wrap != style.end()) {
+        const std::string_view word = layoutWhiteSpace(collapse != style.end() ? std::string_view(collapse->second) : "collapse",
+                                                       wrap != style.end() ? std::string_view(wrap->second) : "wrap");
+        style["white-space"] = word;
+    }
+    for (const char* name : {"text-align", "text-align-last"}) {
+        const auto it = style.find(name);
+        if (it == style.end() || !it->second.ends_with("match-parent")) continue;
+        std::string side = initialValue(name);
+        if (parentStyle) {
+            if (const auto above = parentStyle->find(name); above != parentStyle->end()) side = above->second;
+            if (side == "start" || side == "end") {
+                const auto direction = parentStyle->find("direction");
+                const bool rtl = direction != parentStyle->end() && direction->second == "rtl";
+                side = rtl == (side == "start") ? "right" : "left";
+            }
+        }
+        style[name] = std::move(side);
+    }
 }
 
 } // anonymous namespace
@@ -370,6 +396,10 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             substituted = resolveValueFunctions(*valPtr, {style, parentStyle, &elem, this, *m.property}, invalid);
             // Invalid at computed-value time: the declaration acts as `unset`
             // (step 5 resolves it), not as the empty string it substituted to.
+            if (!invalid && isTextProperty(*m.property)) {
+                if (auto canonical = textValue(*m.property, substituted)) substituted = std::move(*canonical);
+                else invalid = true;
+            }
             if (invalid) substituted = "unset";
             valPtr = &substituted;
             wasSubstituted = !invalid;
@@ -515,6 +545,8 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
             }
         }
     }
+
+    computeText(style, parentStyle);
 
     // 8b. Monospace default-size quirk (Blink behavior): the font-size
     //     keyword `medium` — also font-size's initial value — resolves
@@ -703,12 +735,17 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         const auto& simples = rule.selector.chain.entries[0].compound.simples;
         const auto pseudo = std::find_if(simples.begin(), simples.end(), isViewTransitionPart);
         if (pseudo != simples.end() && !selectsPart(pseudo, simples.end(), part)) return false;
-        if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
-        // The selector with the pseudo-element already stripped from its
-        // subject (classifyLastRule); an empty subject matches everything.
         distance = INT_MAX;
-        if (rule.limits ? !matchesInScope(*rule.limits, rule.pseudoSelector, elem, distance)
-                        : !rule.pseudoSelector.matches(elem)) return false;
+        if (rule.isPartSelector || rule.isSlottedSelector) {
+            if (!(rule.isPartSelector ? matchesPart(rule, elem, true) : matchesSlotted(rule, elem, true))) return false;
+        } else {
+            if (!appliesInTree(rule, elem) || (rule.isHostSelector && !rule.scope)) return false;
+            const ShadowScopeGuard guard(rule.scope);
+            // The selector with the pseudo-element already stripped from its
+            // subject (classifyLastRule); an empty subject matches everything.
+            if (rule.limits ? !matchesInScope(*rule.limits, rule.pseudoSelector, elem, distance)
+                            : !rule.pseudoSelector.matches(elem)) return false;
+        }
         // A pseudo-element's query container is the nearest container among
         // its originating element and that element's ancestors.
         return containerQueriesHold(elem, rule.containerQueries, /*fromSelf=*/true, &elemStyle);
@@ -796,6 +833,10 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         }
         bool invalid = false;
         std::string substituted = resolveValueFunctions(*m.value, {style, &elemStyle, &elem, this, *m.property}, invalid);
+        if (!invalid && isTextProperty(*m.property)) {
+            if (auto canonical = textValue(*m.property, substituted)) substituted = std::move(*canonical);
+            else invalid = true;
+        }
         if (invalid) {
             // Invalid at computed-value time: `unset`, against the originating element.
             for (auto& e : expandShorthand(*m.property, "unset"))
@@ -832,6 +873,8 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
             }
         }
     }
+
+    computeText(style, &elemStyle);
 
     // The viewer's adjustments (user_style.h), as for an element.
     if (userStyle_.active()) {

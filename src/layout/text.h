@@ -1,5 +1,6 @@
 #pragma once
 #include "layout/box.h"
+#include "layout/text_case.h"
 #include <string>
 #include <vector>
 
@@ -53,18 +54,16 @@ struct TextRun {
     float hangWidth = 0.0f;
 };
 
-// Apply CSS text-transform ("uppercase" / "lowercase" / "capitalize"; anything
-// else is a no-op) to an ASCII string in place of return. Must be applied
-// during layout — not just at paint — so measurement and line-breaking use the
-// glyphs that are actually rendered (e.g. "rendering" laid out as "RENDERING").
 // How many letter-spacing advances a string carries: one per code point,
 // the trailing one included (CSS Text §10.1, as Chromium measures it). Every
 // intrinsic-size measurement has to count the way the layout does, or a box
 // sized to its content is narrower or wider than the text it then holds.
 size_t letterSpacingSlots(const std::string& s);
 
-std::string applyTextTransform(const std::string& text,
-                               const std::string& transform);
+// Text under CSS text-transform (text_case.h). Layout applies it before it
+// measures and breaks, so that it does both with the characters shown.
+std::string applyTextTransform(const std::string& text, const std::string& transform,
+                               const TransformContext& context = {});
 
 // Intrinsic widths of a collapsing-whitespace (white-space: normal) text string,
 // measured the SAME way block.cpp's word-granularity IFC builder reconstructs a
@@ -94,7 +93,8 @@ void measureWordModeIntrinsics(const std::string& text,
                                const std::string& textTransform,
                                TextMetrics& metrics,
                                float& outMin,
-                               float& outMax);
+                               float& outMax,
+                               const TransformContext& context = {});
 
 // Break text into runs that fit within availableWidth.
 // Uses TextMetrics for measurement.
@@ -113,7 +113,8 @@ std::vector<TextRun> breakTextIntoRuns(const std::string& text,
                                         const std::string& wordBreak = "normal",
                                         float letterSpacing = 0,
                                         float wordSpacing = 0,
-                                        const std::string& textTransform = "none");
+                                        const std::string& textTransform = "none",
+                                        const TransformContext& context = {});
 
 // Break white-space: pre-wrap text into its wrap segments, for a line builder
 // that places them itself: each source line is cut after every run of spaces
@@ -131,7 +132,8 @@ std::vector<TextRun> segmentPreservedText(const std::string& text,
                                           TextMetrics& metrics,
                                           float letterSpacing = 0,
                                           float wordSpacing = 0,
-                                          const std::string& textTransform = "none");
+                                          const std::string& textTransform = "none",
+                                          const TransformContext& context = {});
 
 // Measure `s` the way the text breaker measures a run: glyph advance plus one
 // letter-spacing slot per code point and word-spacing per space.

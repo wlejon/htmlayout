@@ -59,21 +59,8 @@ struct Option {
     bool missing = false;       // names an anchor there is not
 };
 
-// Where between the offsets a box of this (margin box) size starts: its
-// alignment, held inside the containing block (css-align-3 §4.4).
 float AxisFit::place(float boxSize) const {
-    float at = lo;
-    switch (align.at) {
-        case css::SelfAlign::Hi: at = hi - boxSize; break;
-        case css::SelfAlign::Center: at = (lo + hi - boxSize) * 0.5f; break;
-        case css::SelfAlign::AnchorCenter: at = anchorMid - boxSize * 0.5f; break;
-        default: break;
-    }
-    if (align.unsafe_) return at;
-    if (align.safe && boxSize > size()) at = endFirst ? hi - boxSize : lo;
-    const float limitLo = std::min(lo, blockLo), limitHi = std::max(hi, blockHi);
-    if (boxSize > limitHi - limitLo) return endFirst ? limitHi - boxSize : limitLo;
-    return std::max(limitLo, std::min(at, limitHi - boxSize));
+    return placeAligned(align, {lo, hi, blockLo, blockHi, anchorMid, endFirst}, boxSize);
 }
 
 class AnchorPlacer {
@@ -139,8 +126,8 @@ private:
         if (!block) return true;
         for (LayoutNode* p = node; p;) {
             const std::string& pos = styleVal(p, Prop::Position);
-            if (pos == "fixed") return false;
-            p = pos == "absolute" ? absoluteBlockOf(p, false, viewport_).node : p->parent();
+            const bool fixed = pos == "fixed";
+            p = fixed || pos == "absolute" ? absoluteBlockOf(p, fixed, viewport_).node : p->parent();
             if (p == block) return true;
         }
         return false;
@@ -392,7 +379,8 @@ private:
             node->cachedMinContentW = -1.0f;
             node->cachedMaxContentW = -1.0f;
         }
-        layoutAbsoluteChild(node, o.block, metrics_, o.x.aligned, o.y.aligned);
+        const AlignedAxes aligned{o.x.aligned, o.y.aligned};
+        layoutAbsoluteChild(node, o.block, metrics_, &aligned);
 
         const Offset parent = computeAbsolutePosition(node->parent());
         Rect m = node->box.marginBox();

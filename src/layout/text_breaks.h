@@ -9,6 +9,7 @@
 namespace htmlayout::layout {
 
 struct LayoutNode;
+struct TransformContext;   // text_case.h
 
 // Where a line may break inside a stretch of text that has no white space: at
 // soft hyphens and zero width spaces, between the characters of scripts
@@ -39,7 +40,8 @@ struct BreakRules {
     bool keepAll = false;      // word-break: keep-all
     bool phrase = false;       // word-break: auto-phrase, Japanese content
     bool softHyphens = true;   // hyphens: manual or auto
-    bool autoHyphens = false;  // hyphens: auto, English content
+    bool autoHyphens = false;  // hyphens: auto, in a language there are rules for
+    std::string lang;          // the content language, where autoHyphens
     uint8_t minWord = 5, minBefore = 2, minAfter = 2;
 };
 
@@ -72,5 +74,9 @@ float widestPiece(const LayoutNode* text, const std::string& word, const BreakRu
 
 // The content language in effect on a node, or empty.
 std::string contentLanguage(const LayoutNode* node);
+
+// What `transform` (text-transform) needs to know of a text node: its content
+// language, looked up only when there is a transform.
+TransformContext transformContextOf(const LayoutNode* text, std::string_view transform);
 
 } // namespace htmlayout::layout

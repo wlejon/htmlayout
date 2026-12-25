@@ -1,0 +1,302 @@
+#include "layout/block_internal.h"
+#include "layout/flex_items.h"
+#include "layout/formatting_context.h"
+#include "layout/replaced_size.h"
+#include "layout/style_cache.h"
+#include "layout/style_util.h"
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <limits>
+
+namespace htmlayout::layout {
+
+using layout::styleVal;
+
+namespace {
+
+bool isAuto(const std::string& v) { return v.empty() || v == "auto"; }
+
+// What an item's main size properties are resolved with.
+struct MainAxis {
+    bool isRow = true;
+    float width = 0;           // the container's content width
+    float available = -1;      // its main size, negative where that follows from the contents
+    float fontSize = 16;       // the item's
+    float edges = 0, margins = 0;   // the item's padding and border, and margins, along the axis
+};
+
+// A main size property as the size of the item's border box; negative where it
+// is the contents' to say: auto, none, `content`, a keyword on a column, and a
+// percentage of a height that is not known.
+float outerMainSize(LayoutNode* n, const std::string& v, const MainAxis& axis, const Edges& padding,
+                    const Edges& border, TextMetrics& metrics) {
+    if (isAuto(v) || v == "none" || v == "content") return -1.0f;
+    if (isStretchKeyword(v))
+        return axis.available >= 0 ? std::max(axis.edges, axis.available - axis.margins) : -1.0f;
+    if (isIntrinsicSizingKeyword(v)) {
+        if (!axis.isRow) return -1.0f;
+        // calc-size() reads the edges off the box, which is not laid out yet.
+        const Edges heldPadding = n->box.padding, heldBorder = n->box.border;
+        n->box.padding = padding;
+        n->box.border = border;
+        const float w = intrinsicKeywordWidth(n, v, axis.width - axis.margins - axis.edges, metrics);
+        n->box.padding = heldPadding;
+        n->box.border = heldBorder;
+        return w + axis.edges;
+    }
+    if (axis.available < 0 && v.find('%') != std::string::npos) return -1.0f;
+    const float px = std::max(0.0f, resolveLength(v, std::max(0.0f, axis.available), axis.fontSize));
+    return styleVal(n, Prop::BoxSizing) == "border-box" ? std::max(px, axis.edges) : px + axis.edges;
+}
+
+// The flex base size of an item with a ratio whose main size is auto (CSS
+// Flexbox §9.2 step 3B): its cross size through the ratio where that is
+// definite, stretched in a single line included. Replaced media without one
+// takes its natural size within the cross limits, and its automatic minimum is
+// the same size; any other box is left to its contents.
+void sizeByRatio(LayoutNode* container, FlexItem& item, bool isRow, const PreferredRatio& ratio, float mainAvailable,
+                 float crossAvailable, float fontSize, bool minMainAuto) {
+    LayoutNode* n = item.node;
+    const bool media = n->hasIntrinsicRatio();
+    const Edges& margin = n->box.margin;
+    const float edgesCross = isRow ? item.edgesV : item.edgesH;
+    const bool borderBox = styleVal(n, Prop::BoxSizing) == "border-box";
+    const auto cross = [&](Prop p) {
+        const std::string& v = styleVal(n, p);
+        if (isAuto(v) || v == "none" || isIntrinsicSizingKeyword(v)) return -1.0f;
+        if (crossAvailable <= 0.0f && v.find('%') != std::string::npos) return -1.0f;
+        const float px = resolveLength(v, crossAvailable, fontSize);
+        return std::max(0.0f, borderBox ? px - edgesCross : px);
+    };
+    const float lo = std::max(0.0f, cross(isRow ? Prop::MinHeight : Prop::MinWidth));
+    float hi = cross(isRow ? Prop::MaxHeight : Prop::MaxWidth);
+    if (hi >= 0) hi = std::max(hi, lo);
+
+    float size = cross(isRow ? Prop::Height : Prop::Width);
+    if (size < 0 && crossAvailable > 0) {
+        const std::string& wrap = styleVal(container, Prop::FlexWrap);
+        if ((wrap.empty() || wrap == "nowrap") && flexItemStretches(n, styleVal(container, Prop::AlignItems), isRow)) {
+            const float margins = isRow ? margin.top + margin.bottom : margin.left + margin.right;
+            size = std::max(0.0f, crossAvailable - margins - edgesCross);
+        }
+    }
+    if (size < 0) {
+        if (!media) return;
+        float w = 0, h = 0;
+        n->intrinsicSize(w, h, isRow ? mainAvailable : crossAvailable);
+        size = isRow ? ratio.height(w, item.edgesH, item.edgesV) : w;
+    }
+    if (hi >= 0) size = std::min(size, hi);
+    size = std::max(size, lo);
+    item.flexBasis = isRow ? ratio.width(size, item.edgesH, item.edgesV) + item.edgesH
+                           : ratio.height(size, item.edgesH, item.edgesV) + item.edgesV;
+    if (!minMainAuto || !media) return;
+    item.colAutoMinPending = false;
+    item.minMain = item.maxMain >= 0 ? std::min(item.flexBasis, item.maxMain) : item.flexBasis;
+}
+
+// A column item's outer height at the width the container gives it, as its
+// contents make it. Kept on the node for as long as nothing in it changes,
+// though not for an item whose contents' height is read off its box besides:
+// by then the box has been laid out at the height it was given.
+float measureOuterHeight(const FlexItem& item, float containerWidth, TextMetrics& metrics) {
+    LayoutNode* n = item.node;
+    const bool readsBox = item.contentBasis || (item.colAutoMinPending && item.minCap >= 0);
+    if (!readsBox && !n->box.dirty && n->measuredAtW == containerWidth && n->cachedAvailHeight == n->availableHeight &&
+        n->cachedOverrideWidth == item.columnWidth)
+        return n->measuredOuterMain;
+    if (n->lastLayoutPass == currentLayoutPass()) {
+        // The box holds the height an earlier visit of this pass gave it.
+        n->box.contentRect.width = n->box.contentRect.height = 0.0f;
+        n->visitPresetH = std::numeric_limits<float>::quiet_NaN();
+    } else {
+        // Or the last pass, which is no answer to this question either.
+        n->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+    }
+    n->overrideContentWidth = item.columnWidth;
+    layoutNode(n, containerWidth, metrics);
+    n->overrideContentWidth = -1.0f;
+    n->measuredAtW = containerWidth;
+    n->measuredOuterMain = n->box.fullHeight();
+    return n->measuredOuterMain;
+}
+
+// The content width of a column item that takes its contents' width (CSS
+// Flexbox §9.4 step 7): one with an auto width that is not stretched, or that
+// stands in a line whose width is not known yet. Negative for any other, and
+// for boxes that find a width of their own.
+float fittedColumnWidth(LayoutNode* container, const FlexItem& item, float containerWidth, float fontSize,
+                        TextMetrics& metrics) {
+    LayoutNode* n = item.node;
+    const std::string& wrap = styleVal(container, Prop::FlexWrap);
+    const bool oneLine = wrap.empty() || wrap == "nowrap";
+    float w = 0, h = 0;
+    if (!isAuto(styleVal(n, Prop::Width)) || styleVal(n, Prop::Display) == "table" || n->intrinsicSize(w, h, 0.0f) ||
+        (oneLine && flexItemStretches(n, styleVal(container, Prop::AlignItems), /*isRow=*/false)))
+        return -1.0f;
+    const float room = containerWidth - n->box.margin.left - n->box.margin.right - item.edgesH;
+    const float fit = std::min(computeMaxContentWidth(n, metrics), std::max(computeMinContentWidth(n, metrics), room));
+    return clampFlexCross(n, fit, /*isRow=*/false, containerWidth, item.edgesH, fontSize);
+}
+
+int orderOf(const LayoutNode* n) {
+    const float raw = resolveLength(styleVal(n, Prop::Order), 0, 16.0f);
+    if (!std::isfinite(raw)) return 0;
+    return static_cast<int>(std::clamp(raw, static_cast<float>(INT_MIN / 2), static_cast<float>(INT_MAX / 2)));
+}
+
+} // namespace
+
+float flexItemContentHeight(const FlexItem& item) {
+    const LayoutBox& b = item.node->box;
+    float w = 0, h = 0;
+    if (b.flowHeight < 0 || item.node->intrinsicSize(w, h, b.contentRect.width)) return b.fullHeight();
+    return b.flowHeight + item.edgesV;
+}
+
+bool raiseColumnMinimums(FlexLine& line) {
+    bool raised = false;
+    for (FlexItem* item : line.items) {
+        if (!item->colAutoMinPending) continue;
+        float content = flexItemContentHeight(*item);
+        if (item->minCap >= 0) content = std::min(content, item->minCap);
+        if (item->maxMain >= 0) content = std::min(content, item->maxMain);
+        if (content <= item->finalMain + 0.01f) continue;
+        item->colAutoMinPending = false;
+        item->minMain = std::max(item->minMain, content);
+        item->hypotheticalMain = std::max(item->hypotheticalMain, item->minMain);
+        raised = true;
+    }
+    return raised;
+}
+
+void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
+                      float containerMain, float mainAvailable,
+                      float childAvailableHeight, bool columnAutoHeight,
+                      TextMetrics& metrics, std::vector<FlexItem>& items) {
+    const LayoutNode* legend = fieldsetLegendOf(node);
+    for (auto* child : getLayoutChildren(node)) {
+        if (child == legend) continue;
+        FlexItem item;
+        item.node = child;
+        if (child->isTextNode()) {
+            float widestWord = 0.0f;
+            if (!measureTextItem(node, child, fontSize, metrics, isRow ? &widestWord : nullptr)) continue;
+            const std::string& ws = styleVal(node, Prop::WhiteSpace);
+            const Rect& r = child->box.contentRect;
+            item.flexBasis = isRow ? r.width : r.height;
+            item.minMain = isRow && (ws == "nowrap" || ws == "pre") ? r.width : widestWord;
+            items.push_back(item);
+            continue;
+        }
+        child->viewportHeight = node->viewportHeight;
+        child->availableHeight = childAvailableHeight;
+        if (styleVal(child, Prop::Display) == "none") {
+            clearHiddenBox(child);
+            continue;
+        }
+        const std::string& position = styleVal(child, Prop::Position);
+        if (position == "absolute" || position == "fixed") continue;
+
+        float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
+        if (fs <= 0) fs = fontSize;
+        item.flexGrow = resolveLength(styleVal(child, Prop::FlexGrow), 0, fs);
+        item.flexShrink = resolveLength(styleVal(child, Prop::FlexShrink), 0, fs);
+        if (item.flexShrink < 0) item.flexShrink = 1.0f;
+        item.order = orderOf(child);
+
+        // Percentages of all four sides are of the container's width.
+        setEdgeBasis(child, containerMain);
+        const Edges padding = resolveEdges(child, kPaddingProps, containerMain, fs);
+        Edges border = resolveBorders(child, containerMain, fs);
+        // A collapsed table's border is within its width.
+        if (styleVal(child, Prop::Display) == "table" && styleVal(child, Prop::BorderCollapse) == "collapse")
+            border = Edges{};
+        child->box.margin = resolveEdges(child, kMarginProps, containerMain, fs);
+        const Edges& margin = child->box.margin;
+        item.edgesH = padding.left + padding.right + border.left + border.right;
+        item.edgesV = padding.top + padding.bottom + border.top + border.bottom;
+
+        MainAxis axis;
+        axis.isRow = isRow;
+        axis.width = containerMain;
+        axis.available = columnAutoHeight ? -1.0f : mainAvailable;
+        axis.fontSize = fs;
+        axis.edges = isRow ? item.edgesH : item.edgesV;
+        axis.margins = isRow ? margin.left + margin.right : margin.top + margin.bottom;
+        const auto sizeOf = [&](const std::string& v) { return outerMainSize(child, v, axis, padding, border, metrics); };
+
+        const std::string& basis = styleVal(child, Prop::FlexBasis);
+        const std::string& size = styleVal(child, isRow ? Prop::Width : Prop::Height);
+        item.flexBasis = sizeOf(isAuto(basis) ? size : basis);
+        item.contentBasis = !isRow && item.flexBasis < 0 && !isAuto(basis) && !isAuto(size);
+
+        const std::string& least = styleVal(child, isRow ? Prop::MinWidth : Prop::MinHeight);
+        item.maxMain = sizeOf(styleVal(child, isRow ? Prop::MaxWidth : Prop::MaxHeight));
+        const bool minMainAuto = isAuto(least) && !isScrollContainer(child);
+        if (minMainAuto) {
+            // The automatic minimum (Flexbox §4.5): the contents' size, no
+            // more than the size the item sets.
+            item.minCap = isIntrinsicSizingKeyword(size) && !isStretchKeyword(size) ? -1.0f : sizeOf(size);
+            if (isRow) {
+                item.minMain = computeMinContentWidth(child, metrics) + item.edgesH;
+                if (item.minCap >= 0) item.minMain = std::min(item.minMain, item.minCap);
+                if (item.maxMain >= 0) item.minMain = std::min(item.minMain, item.maxMain);
+            } else {
+                item.colAutoMinPending = true;
+            }
+        } else {
+            item.minMain = std::max(0.0f, sizeOf(least));
+            item.colAutoMinPending = !isRow && isIntrinsicSizingKeyword(least);
+        }
+
+        if (item.flexBasis < 0 && !item.contentBasis) {
+            const PreferredRatio ratio = preferredRatio(child);
+            if (ratio && (isRow || child->hasIntrinsicRatio())) {
+                const float cross = !isRow ? containerMain
+                    : childAvailableHeight > 0 ? childAvailableHeight : node->box.contentRect.height;
+                sizeByRatio(node, item, isRow, ratio, mainAvailable, cross, fs, minMainAuto);
+            }
+        }
+        if (!isRow) item.columnWidth = fittedColumnWidth(node, item, containerMain, fontSize, metrics);
+        items.push_back(item);
+    }
+
+    std::stable_sort(items.begin(), items.end(),
+        [](const FlexItem& a, const FlexItem& b) { return a.order < b.order; });
+
+    for (auto& item : items) {
+        // Settles a pending minimum with the item laid out `measured` high.
+        const auto settleMinimum = [&](float measured) {
+            if (!item.colAutoMinPending) return;
+            float least = item.minCap >= 0 ? std::min(flexItemContentHeight(item), item.minCap) : measured;
+            if (item.maxMain >= 0) least = std::min(least, item.maxMain);
+            item.minMain = std::max(item.minMain, least);
+            item.colAutoMinPending = false;
+        };
+        if (item.flexBasis >= 0) {
+            item.hypotheticalMain = item.flexBasis;
+            // A column as high as its contents is as high as their minimums
+            // make it; elsewhere the minimum waits until the item is laid out.
+            const bool grows = item.flexGrow > 0;
+            const bool raises = item.colAutoMinPending && (item.minCap < 0 || item.minCap > item.flexBasis);
+            if (columnAutoHeight && (grows || raises) && !item.node->isTextNode()) {
+                const float measured = measureOuterHeight(item, containerMain, metrics);
+                settleMinimum(measured);
+                if (grows) item.contentMain = item.maxMain >= 0 ? std::min(measured, item.maxMain) : measured;
+            }
+        } else if (isRow) {
+            item.hypotheticalMain = computeMaxContentWidth(item.node, metrics) + item.edgesH;
+        } else {
+            const float measured = measureOuterHeight(item, containerMain, metrics);
+            item.hypotheticalMain = item.contentBasis ? flexItemContentHeight(item) : measured;
+            settleMinimum(measured);
+        }
+        item.baseMain = item.hypotheticalMain;
+        if (item.maxMain >= 0 && item.hypotheticalMain > item.maxMain) item.hypotheticalMain = item.maxMain;
+        if (item.hypotheticalMain < item.minMain) item.hypotheticalMain = item.minMain;
+    }
+}
+
+} // namespace htmlayout::layout

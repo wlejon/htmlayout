@@ -61,6 +61,9 @@ void InlineFeatures::prepare(const InlineCtx& blockCtx, const InlineRunEnv& env,
                              bool rtl) {
     rtl_ = rtl;
     findBreakingItems();
+    if (const std::string& limit = styleVal(block_, Prop::HyphenateLimitLines);
+        !limit.empty() && std::isdigit(static_cast<unsigned char>(limit[0])))
+        hyphenLimit_ = std::atoi(limit.c_str());
     if (partStylesInUse() && env.startsBlock) {
         letter_ = partOwner(block_, kFirstLetter);
         line_ = partOwner(block_, kFirstLine);
@@ -86,6 +89,10 @@ void InlineFeatures::findBreakingItems() {
     const LayoutNode* node = nullptr;
     bool candidate = false;
     for (auto& it : items_) {
+        if (it.ruby != 0) {   // whole, with breaks on either side of it
+            breaks_ = true;
+            continue;
+        }
         if (!isText(it) || !it.family) continue;
         if (it.node != node) {
             node = it.node;
@@ -94,7 +101,7 @@ void InlineFeatures::findBreakingItems() {
             candidate = ws != "nowrap" && ws != "pre" &&
                         (styleVal(node, Prop::Hyphens) == "auto" ||
                          std::any_of(src.begin(), src.end(), [](char c) {
-                             return static_cast<unsigned char>(c) >= 0xC2;
+                             return static_cast<unsigned char>(c) >= 0xC2 || c == '-' || c == '?' || c == '|';
                          }));
         }
         if (!candidate) continue;
@@ -117,6 +124,8 @@ bool InlineFeatures::cut(size_t i, float room, bool anywhere) {
             found_.erase(std::remove_if(found_.begin(), found_.end(),
                                         [](const TextBreak& b) { return b.poor; }),
                          found_.end());
+        if (hyphenLimit_ >= 0 && hyphened_ >= hyphenLimit_)
+            std::erase_if(found_, [](const TextBreak& b) { return b.hyphen; });
         if (found_.empty()) return false;
     }
     const IFCItem& it = items_[i];
@@ -169,10 +178,12 @@ bool InlineFeatures::cut(size_t i, float room, bool anywhere) {
 
 bool InlineFeatures::breaksBetweenItems(size_t before, size_t after) {
     if (!breaks_) return false;
+    // After a ruby annotation it is its base that the text follows.
+    while (before > 0 && (items_[before].rubyText || items_[before].edge != 0)) --before;
     const IFCItem& a = items_[before];
     const IFCItem& b = items_[after];
     if (!isText(a) || !isText(b) || a.text.empty() || b.text.empty()) return false;
-    if (!(a.inner || b.inner)) return false;
+    if (!(a.inner || b.inner || a.ruby != 0 || b.ruby != 0)) return false;
     size_t at = 0;
     const uint32_t last = codePointBefore(a.text, a.text.size(), at);
     at = 0;
@@ -181,6 +192,12 @@ bool InlineFeatures::breaksBetweenItems(size_t before, size_t after) {
     const BreakRules& r = rulesFor(a.node);
     if (last == kSoftHyphen) return r.softHyphens;
     return breaksBetween(last, first, r);
+}
+
+void InlineFeatures::lineBuilt(size_t end) {
+    if (hyphenLimit_ < 0) return;
+    while (end > 0 && items_[end - 1].edge != 0) --end;
+    hyphened_ = end > 0 && isText(items_[end - 1]) && items_[end - 1].generated > 0 ? hyphened_ + 1 : 0;
 }
 
 void InlineFeatures::endLine(size_t end) {
@@ -233,7 +250,8 @@ const InlineCtx& InlineFeatures::partCtx(LayoutNode* owner, const LayoutNode* ho
     c.weight = &value("font-weight");
     c.features = css::internFontFeatures(value("font-variant-numeric"),
                                          value("font-feature-settings"), value("font-kerning"),
-                                         value("tab-size"));
+                                         value("tab-size"), {},
+                                         css::cjkSpacing(value("text-autospace"), value("text-spacing-trim")));
     c.whiteSpace = &styleVal(owner, Prop::WhiteSpace);
     c.transform = &value("text-transform");
     c.ls = resolveLength(value("letter-spacing"), 0, c.fontSize);
@@ -259,13 +277,13 @@ std::string InlineFeatures::sourceText(const IFCItem& it, const std::string& tra
     if (it.srcStart >= 0 && it.srcEnd <= static_cast<int>(src.size()) && it.srcStart < it.srcEnd) {
         const std::string_view own = src.substr(static_cast<size_t>(it.srcStart),
                                                 static_cast<size_t>(it.srcEnd - it.srcStart));
-        if (own.size() == text.size() && std::none_of(own.begin(), own.end(), blank))
-            text = std::string(own);
+        if (std::none_of(own.begin(), own.end(), blank)) text = std::string(own);
         if (transform == "capitalize" && it.srcStart > 0 &&
             !blank(src[static_cast<size_t>(it.srcStart) - 1]))
             return text;
     }
-    return applyTextTransform(text, transform);
+    if (transform.empty() || transform == "none") return text;
+    return applyTextTransform(text, transform, {.lang = contentLanguage(it.node)});
 }
 
 void InlineFeatures::restyle(IFCItem& it, const InlineCtx& c, int part) {

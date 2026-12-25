@@ -176,15 +176,29 @@ static int scriptForm(std::string_view mathDepth) {
     return v == "1" ? 1 : 2;
 }
 
+int cjkSpacing(std::string_view autospace, std::string_view spacingTrim) {
+    int bits = 0;
+    if (autospace.empty() || autospace == "normal" || autospace == "auto") bits = 3;
+    else if (autospace != "no-autospace")
+        bits = (autospace.find("ideograph-alpha") != std::string_view::npos ? 1 : 0) |
+               (autospace.find("ideograph-numeric") != std::string_view::npos ? 2 : 0);
+    if (spacingTrim != "space-all") bits |= 4;
+    return bits;
+}
+
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
                                     std::string_view kerning,
                                     std::string_view tabSize,
-                                    std::string_view mathDepth) {
+                                    std::string_view mathDepth,
+                                    int cjkSpacing) {
+    static constexpr std::string_view kCjk[] = {{},      "cjk=1", "cjk=2", "cjk=3",
+                                                "cjk=4", "cjk=5", "cjk=6", "cjk=7"};
+    const std::string_view cjk = kCjk[cjkSpacing & 7];
     const bool unkerned = noKerning(kerning);
     const std::string tab = tabEntry(tabSize);
     const int script = scriptForm(mathDepth);
-    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty() && !script) return {};
+    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty() && !script) return cjk;
 
     // Inputs -> interned result, so a repeat costs one lookup and no parse.
     // Both containers are node-based, so a stored string never moves. The set
@@ -202,6 +216,7 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     if (unkerned) key += "\x1fk";
     if (!tab.empty()) key += "\x1ft" + tab;
     if (script) key += script == 1 ? "\x1fs1" : "\x1fs2";
+    key.append(cjk);
 
     std::lock_guard<std::mutex> lock(mu);
     if (auto it = byInput.find(key); it != byInput.end()) return it->second;
@@ -216,6 +231,10 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
         const std::string entry = script == 1 ? "ssty=1" : "ssty=2";
         if (at < resolved.size()) resolved.insert(at, entry + ",");
         else resolved += (resolved.empty() ? "" : ",") + entry;
+    }
+    if (!cjk.empty()) {
+        if (!resolved.empty()) resolved += ',';
+        resolved += cjk;
     }
     if (!tab.empty()) resolved += (resolved.empty() ? "" : ",") + tab;
     std::string_view view;

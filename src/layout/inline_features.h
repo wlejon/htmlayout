@@ -35,6 +35,9 @@ public:
     bool breaksBetweenItems(size_t before, size_t after);
     // A line is about to end before item `end`: a soft hyphen there shows.
     void endLine(size_t end);
+    // The line before item `end` is built: counts the hyphenated lines in a
+    // row, of which hyphenate-limit-lines allows so many.
+    void lineBuilt(size_t end);
 
     // -- ::first-line --
     bool styledFirstLine() const { return line_ != nullptr; }
@@ -95,6 +98,8 @@ private:
     const LayoutNode* rulesNode_ = nullptr;
     BreakRules rules_;
     std::vector<TextBreak> found_;
+    int hyphenLimit_ = -1;   // hyphenate-limit-lines; -1 for no limit
+    int hyphened_ = 0;       // hyphenated lines in a row up to here
 
     const LayoutNode* line_ = nullptr;     // whose ::first-line applies
     const LayoutNode* letter_ = nullptr;   // whose ::first-letter applies

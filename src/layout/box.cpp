@@ -872,9 +872,11 @@ static const std::vector<std::string_view>& layoutProperties() {
         "table-layout", "border-collapse", "border-spacing",
         "writing-mode", "direction",
         "word-break", "overflow-wrap", "text-overflow",
-        "hyphens", "hyphenate-character", "hyphenate-limit-chars", "line-break",
+        "hyphens", "hyphenate-character", "hyphenate-limit-chars", "hyphenate-limit-lines", "line-break",
+        "text-align-last", "text-justify", "text-autospace", "text-spacing-trim",
+        "text-transform", "letter-spacing", "word-spacing", "text-indent", "tab-size",
         "hanging-punctuation", "text-emphasis-style", "text-emphasis-position",
-        "initial-letter",
+        "initial-letter", "text-box-trim", "text-box-edge", "baseline-source", "ruby-position", "ruby-align",
         "math-style", "math-shift", "math-depth",
     };
     return props;

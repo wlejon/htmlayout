@@ -1011,10 +1011,68 @@ static void testFlexNestedRowText() {
     check(approx(root.box.contentRect.height, 20), "the outer row is the inner row's height");
 }
 
+static void testFlexContentSizes() {
+    printf("--- Flex: contents in bases and minimums, ratios, percentage padding ---\n");
+    FlexTextMetrics m;
+    // flex-basis: content looks past the width the item sets.
+    {
+        FlexMockNode root; initFlexContainer(root);
+        FlexMockNode a, t; initFlexItem(a);
+        a.style["width"] = "300px"; a.style["flex-basis"] = "content";
+        t.isText = true; t.text = "abcd"; a.addChild(&t); root.addChild(&a);
+        layoutTree(&root, 600, m);
+        check(approx(a.box.contentRect.width, 40), "flex-basis: content is the text's 40px, not the width");
+    }
+    // A flex: 1 column item is no shorter than its contents unless told so.
+    for (const char* least : {"auto", "0"}) {
+        FlexMockNode root; initFlexContainer(root);
+        root.style["flex-direction"] = "column"; root.style["height"] = "50px";
+        FlexMockNode a, b, tall; initFlexItem(a); initFlexItem(b); initFlexItem(tall);
+        a.style["height"] = "20px"; a.style["flex-shrink"] = "0";
+        b.style["flex-grow"] = "1"; b.style["flex-basis"] = "0px"; b.style["min-height"] = least;
+        tall.style["height"] = "80px"; b.addChild(&tall);
+        root.addChild(&a); root.addChild(&b);
+        layoutTree(&root, 600, m);
+        const bool automatic = std::string(least) == "auto";
+        check(approx(b.box.contentRect.height, automatic ? 80 : 30),
+              automatic ? "min-height: auto holds the item at its contents' 80px" : "min-height: 0 lets it shrink to the 30px left");
+    }
+    // Percentages of padding are of the container's width, not the item's.
+    {
+        FlexMockNode root; initFlexContainer(root);
+        FlexMockNode a; initFlexItem(a);
+        a.style["width"] = "100px"; a.style["padding-left"] = "10%"; a.style["padding-top"] = "10%";
+        root.addChild(&a);
+        layoutTree(&root, 600, m);
+        check(approx(a.box.padding.left, 60) && approx(a.box.padding.top, 60), "padding: 10% of a 600px row is 60px");
+        check(approx(a.box.contentRect.width, 100), "and the content box keeps its width");
+    }
+    // A stretched item's height gives its width; a container's width its height.
+    {
+        FlexMockNode root; initFlexContainer(root); root.style["height"] = "50px";
+        FlexMockNode a; initFlexItem(a); a.style["aspect-ratio"] = "2 / 1"; root.addChild(&a);
+        layoutTree(&root, 600, m);
+        check(approx(a.box.contentRect.width, 100), "aspect-ratio: a 2/1 item stretched to 50px is 100px wide");
+        FlexMockNode box; initFlexContainer(box);
+        box.style["width"] = "90px"; box.style["aspect-ratio"] = "3 / 1";
+        layoutTree(&box, 600, m);
+        check(approx(box.box.contentRect.height, 30), "aspect-ratio: a 3/1 container 90px wide is 30px tall");
+    }
+    // wrap-reverse starts at the bottom, and items that do not stretch stand there.
+    {
+        FlexMockNode root; initFlexContainer(root);
+        root.style["flex-wrap"] = "wrap-reverse"; root.style["height"] = "100px";
+        FlexMockNode a; initFlexItem(a); a.style["width"] = "50px"; a.style["height"] = "20px"; root.addChild(&a);
+        layoutTree(&root, 600, m);
+        check(approx(a.box.contentRect.y, 80), "wrap-reverse: a 20px item stands on the bottom edge");
+    }
+}
+
 // ========== Entry point ==========
 
 void testFlexLayout() {
     testFlexNestedRowText();
+    testFlexContentSizes();
     testFlexBorderBoxMinWidth();
     testFlexMinWidthMaxContent();
     testFlexBorderBoxColumnHeight();

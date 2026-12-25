@@ -424,7 +424,7 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
     for (const Pending& p : ordered) {
         std::vector<ContainerQuery> queries;
         if (p.container) queries = queriesOf(p.container);
-        auto selectors = parseSelectorList(p.rule->selector);
+        auto selectors = parseSelectorList(p.rule->selector, &sheet.namespaces);
         for (auto& sel : selectors) {
             rules_.push_back({std::move(sel), p.rule->declarations, scope, nextOrder_++, source,
                               p.layerIdx, origin, queries});
@@ -680,64 +680,64 @@ void Cascade::orderByScope(std::vector<uint32_t>& rules, const std::vector<int>&
 }
 
 bool Cascade::ruleMatchesElement(const ScopedRule& rule, const ElementRef& elem, int& distance) const {
-    if (rule.isHostSelector) {
-        // :host rules are scoped to a shadow root. They match the host element
-        // whose shadowRoot() equals the rule's scope.
-        if (rule.scope == nullptr) return false;  // :host must be in a shadow stylesheet
-        // Simple :host (no descendants): elem IS the host
-        // :host with descendants (e.g. :host([attr]) .child): elem is inside the shadow tree
-        bool hasDescendant = rule.selector.chain.entries.size() > 1;
-        if (hasDescendant) {
-            if (elem.scope() != rule.scope) return false;
-        } else {
-            if (elem.shadowRoot() != rule.scope) return false;
-        }
-        // The :host pseudo-class handles the rest.
-        return rule.selector.matches(elem);
-    }
-    if (rule.isSlottedSelector) {
-        // ::slotted rules are in the shadow scope. They match light DOM children
-        // that are distributed into a slot inside that shadow tree.
-        if (rule.scope == nullptr) return false;
-        auto* slot = elem.assignedSlot();
-        if (!slot || slot->scope() != rule.scope) return false;
-        // Match the ::slotted() argument against the element
-        for (auto& s : rule.selector.chain.entries[0].compound.simples) {
-            if (s.type == SimpleSelectorType::PseudoElement && s.value == "slotted") {
-                for (auto& inner : s.slottedArg)
-                    if (!matchSimple(inner, elem)) return false;
-                break;
-            }
-        }
-        return true;
-    }
-    if (rule.isPartSelector) {
-        // ::part rules are in the outer scope. They target elements inside a
-        // shadow tree by their part name.
-        if (elem.scope() == nullptr) return false;  // element must be in a shadow scope
-        if (rule.scope != nullptr) return false;     // ::part rules come from outer/document scope
-        std::string_view partName = elem.partName();
-        if (partName.empty()) return false;
-        // The element's part name list must contain the target part name.
-        // (The ancestor part of a chain, "my-element::part(foo)", is not
-        // matched against the host.)
-        for (auto& s : rule.selector.chain.entries[0].compound.simples) {
-            if (s.type == SimpleSelectorType::PseudoElement && s.value == "part") {
-                std::string elemParts(partName);
-                std::istringstream iss(elemParts);
-                std::string p;
-                while (iss >> p)
-                    if (p == s.partArg) return true;
-                return false;
-            }
-        }
-        return false;
-    }
-    // Scope check: the UA and user sheets apply in every tree; an author rule
-    // only in its own (a document sheet's to the light tree, a shadow root's
-    // to that shadow tree): document styles do not reach into a shadow tree.
-    if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
+    if (rule.isHostSelector && rule.scope == nullptr) return false;  // :host is of a shadow tree's sheet
+    if (rule.isSlottedSelector) return matchesSlotted(rule, elem, /*pseudoElement=*/false);
+    if (rule.isPartSelector) return matchesPart(rule, elem, /*pseudoElement=*/false);
+    if (!appliesInTree(rule, elem)) return false;
+    const ShadowScopeGuard guard(rule.scope);
     return rule.limits ? matchesInScope(*rule.limits, rule.selector, elem, distance) : rule.selector.matches(elem);
+}
+
+// The UA and user sheets apply in every tree; an author rule only in its own (a
+// document sheet's to the light tree, a shadow root's to that shadow tree and
+// its host): document styles do not reach into a shadow tree.
+bool Cascade::appliesInTree(const ScopedRule& rule, const ElementRef& elem) {
+    if (rule.scope == nullptr) return rule.origin != Origin::Author || elem.scope() == nullptr;
+    return elem.scope() == rule.scope || elem.shadowRoot() == rule.scope;
+}
+
+// `slot.a::slotted(b)`: a `b` of the light tree that a slot of class `a` in the
+// rule's shadow tree shows. `pseudoElement` as below.
+bool Cascade::matchesSlotted(const ScopedRule& rule, const ElementRef& elem, bool pseudoElement) {
+    if (rule.scope == nullptr) return false;
+    const ElementRef* slot = elem.assignedSlot();
+    if (!slot || slot->scope() != rule.scope) return false;
+    const auto& simples = rule.selector.chain.entries[0].compound.simples;
+    const auto it = std::find_if(simples.begin(), simples.end(), isSlotted);
+    if (it == simples.end() || (it + 1 != simples.end()) != pseudoElement) return false;
+    for (const SimpleSelector& inner : it->slottedArg)
+        if (!matchSimple(inner, elem)) return false;
+    const ShadowScopeGuard guard(rule.scope);
+    return rule.pseudoSelector.matches(*slot);
+}
+
+// `x::part(a b):hover`: an element of the shadow tree of an `x`, of both names,
+// that is hovered. `pseudoElement`: the rule is about one of its own
+// (`::part(a)::before`).
+bool Cascade::matchesPart(const ScopedRule& rule, const ElementRef& elem, bool pseudoElement) {
+    const void* tree = elem.scope();
+    const std::string_view names = elem.partName();
+    if (tree == nullptr || names.empty()) return false;
+    const auto& simples = rule.selector.chain.entries[0].compound.simples;
+    auto it = std::find_if(simples.begin(), simples.end(), isPart);
+    if (it == simples.end()) return false;
+    const std::string_view wanted = it->partArg;
+    for (size_t at = 0; at < wanted.size();) {
+        const size_t end = std::min(wanted.find(' ', at), wanted.size());
+        if (!hasClassToken(names, wanted.substr(at, end - at))) return false;
+        at = end + 1;
+    }
+    bool named = false;
+    for (++it; it != simples.end(); ++it) {
+        if (it->type == SimpleSelectorType::PseudoElement) named = true;
+        else if (!named && !matchSimple(*it, elem)) return false;
+    }
+    if (named != pseudoElement) return false;
+    const ElementRef* host = &elem;
+    while (host && host->shadowRoot() != tree) host = host->parent();
+    if (!host || (rule.scope != tree && rule.scope != host->scope())) return false;
+    const ShadowScopeGuard guard(rule.scope);
+    return rule.pseudoSelector.matches(*host);
 }
 
 void Cascade::clear() {

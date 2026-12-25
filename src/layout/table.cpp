@@ -19,8 +19,9 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (fontSize <= 0.0f) fontSize = 16.0f;
 
     // Resolve container edges
-    node->box.margin = resolveEdges(node, kMarginProps, availableWidth, fontSize);
-    node->box.padding = resolveEdges(node, kPaddingProps, availableWidth, fontSize);
+    const float edgesOf = edgeBasis(node, availableWidth);
+    node->box.margin = resolveEdges(node, kMarginProps, edgesOf, fontSize);
+    node->box.padding = resolveEdges(node, kPaddingProps, edgesOf, fontSize);
 
     // Collect rows/columns and compute intrinsic column widths.
     TableStructure ts = buildTableStructure(node, availableWidth, metrics);
@@ -50,7 +51,11 @@ void layoutTable(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (availContent < 0) availContent = 0;
     bool widthAuto = (widthVal == "auto" || widthVal.empty());
     float tableContentWidth;
-    if (!widthAuto) {
+    if (node->overrideContentWidth >= 0.0f) {
+        // The width a flex container or the absolute pass settled on.
+        tableContentWidth = node->overrideContentWidth;
+        widthAuto = false;
+    } else if (!widthAuto) {
         if (styleVal(node, Prop::BoxSizing) == "border-box") {
             tableContentWidth = specW - paddingH - borderH;
         } else {

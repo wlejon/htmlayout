@@ -41,10 +41,20 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
 // `mathDepth` (the computed math-depth) above 0 asks for the letterforms a
 // mathematical font draws for scripts, ssty=1 or 2, unless
 // font-feature-settings has an "ssty" of its own.
+//
+// `cjkSpacing` (cjkSpacing() below) goes to the shaper the same way, as
+// "cjk=7" before the tab entry: 1 for a gap between ideographs and letters,
+// 2 for one between ideographs and digits, 4 for narrowing full-width
+// punctuation that stands beside other such punctuation.
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
                                     std::string_view kerning = {},
                                     std::string_view tabSize = {},
-                                    std::string_view mathDepth = {});
+                                    std::string_view mathDepth = {},
+                                    int cjkSpacing = 0);
+
+// What text-autospace and text-spacing-trim ask for; an empty value is the
+// initial one, `normal`.
+int cjkSpacing(std::string_view autospace, std::string_view spacingTrim);
 
 } // namespace htmlayout::css

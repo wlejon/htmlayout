@@ -148,6 +148,7 @@ struct Stylesheet {
     std::vector<KeyframeBlock> keyframes;
     std::vector<FontFaceRule> fontFaces;
     std::vector<std::string> layerOrder;  // declared layer ordering from @layer statements
+    SelectorNamespaces namespaces;        // what @namespace declares, for its selectors
     // Where the sheet came from: relative URLs in it (@import, @font-face
     // src) resolve against this. parse() leaves it empty — the consumer sets
     // it (a linked sheet's own URL or directory); empty means the document.

@@ -19,10 +19,10 @@ struct FlexItem {
     int order = 0;
     bool frozen = false;
     float finalMain = 0;
-    // Column flex only: min-main is auto (min-height:auto) with visible overflow,
-    // so its content-based minimum can only be resolved once the item is laid out
-    // (its block-axis content height depends on the definite cross size). Deferred
-    // to the hypothetical-size loop where that layout happens.
+    // Column flex only: the minimum is of the contents (min-height: auto without
+    // scrolling, or a keyword), whose height is known once the item is laid out:
+    // settled by measureFlexItems where that measures it, else by
+    // raiseColumnMinimums.
     bool colAutoMinPending = false;
     // Column flex with an indefinite main size only: the item's laid-out outer
     // height, which is its max-content contribution to the container's own
@@ -32,6 +32,13 @@ struct FlexItem {
     // (a single line in a container of definite height), so its contents
     // already fill the line and the stretch needs no second layout.
     bool preStretched = false;
+    float edgesH = 0, edgesV = 0;   // padding and border, both sides
+    // The most an automatic minimum can be, the size the item sets; -1 = any.
+    float minCap = -1.0f;
+    // Column flex only: flex-basis asks for the contents' height though the
+    // item sets one, and the content width it is fitted to (-1: its own).
+    bool contentBasis = false;
+    float columnWidth = -1.0f;
 };
 
 struct FlexLine {
@@ -70,7 +77,7 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
 
 // Lays a row container's text-node item (an anonymous flex item) out at its
 // resolved `width`: when that is narrower than its one line (`natural`, the
-// width collectAndMeasureFlexItems measured) and the
+// width measureFlexItems measured) and the
 // container's white-space wraps, the text breaks into lines, recorded as the
 // node's textRuns relative to its content box (offsetFlexTextRuns moves them
 // once the item is placed). Sets and returns the content height.
@@ -88,10 +95,20 @@ void offsetFlexTextRuns(LayoutNode* text);
 // half-leading, then the ascent. A text-node item takes the container's font.
 float flexItemBaseline(LayoutNode* container, LayoutNode* item, float fontSize, TextMetrics& metrics);
 
-void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
-                                float containerMain, float mainAvailable,
-                                float childAvailableHeight, bool columnAutoHeight,
-                                TextMetrics& metrics, std::vector<FlexItem>& items);
+// The container's items in order, with their flex base sizes, minimums and
+// maximums (CSS Flexbox §9.2). A column's automatic minimum may be left
+// pending where laying the item out will tell (raiseColumnMinimums).
+void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
+                      float containerMain, float mainAvailable,
+                      float childAvailableHeight, bool columnAutoHeight,
+                      TextMetrics& metrics, std::vector<FlexItem>& items);
+
+// The outer height of a laid-out item's contents, whatever height it was given.
+float flexItemContentHeight(const FlexItem& item);
+
+// Raises the pending minimum of each laid-out column item that came out shorter
+// than its contents. True when one was: the line is to be flexed again.
+bool raiseColumnMinimums(FlexLine& line);
 
 // The items in lines no longer than `room` (negative: one line holds them all).
 // `balance` takes as few lines, and the shortest that so many can be.

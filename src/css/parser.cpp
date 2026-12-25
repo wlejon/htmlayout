@@ -1,7 +1,10 @@
 #include "css/parser.h"
 #include "css/math_functions.h"
 #include "css/nesting.h"
+#include "css/selector_text.h"
 #include "css/container_query.h"
+#include "css/text_values.h"
+#include "css/value_functions.h"
 #include "../from_chars_compat.h"
 #include <algorithm>
 #include <atomic>
@@ -48,6 +51,9 @@ public:
                     if (!kf.name.empty()) {
                         sheet.keyframes.push_back(std::move(kf));
                     }
+                } else if (kw == "namespace") {
+                    if (m_nextSourcePos == 1) readNamespaceRule(m_tokens, m_pos, sheet.namespaces);
+                    consumeAtRule();
                 } else if (peek().value == "font-face") {
                     auto ff = parseFontFaceRule();
                     if (!ff.family.empty() && !ff.src.empty()) {
@@ -464,7 +470,7 @@ private:
     void parseQualifiedRule(Scope& s, const std::vector<std::string>* parents) {
         std::string prelude;
         while (!atEnd() && peek().type != TokenType::LeftBrace) {
-            prelude += tokenToString(advance());
+            appendSelectorToken(prelude, advance());
         }
         prelude = trim(prelude);
         if (atEnd() || peek().type != TokenType::LeftBrace) {
@@ -477,6 +483,13 @@ private:
             return;
         }
         advance(); // '{'
+        // One bad selector makes the rule none (Selectors 4 §4.1). What stands
+        // alone is left to the cascade, which finds nothing to match in it.
+        if ((parents || prelude.find(',') != std::string::npos) &&
+            !isSelectorList(prelude, m_sheet ? &m_sheet->namespaces : nullptr, parents != nullptr)) {
+            skipBlockBody();
+            return;
+        }
         std::vector<std::string> selectors;
         std::string selText;
         if (parents == &scopeSelf()) {
@@ -824,6 +837,8 @@ private:
         // A custom property keeps its text; the rest is folded once, here.
         if (!decl.property.starts_with("--")) foldMath(decl.value);
         decl.problem = checkDeclaration(decl.property, decl.value);
+        if (decl.problem == DeclarationProblem::None && isTextProperty(decl.property) && !hasValueFunctions(decl.value))
+            if (auto canonical = textValue(decl.property, decl.value)) decl.value = std::move(*canonical);
 
         return decl;
     }

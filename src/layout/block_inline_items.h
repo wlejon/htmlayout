@@ -102,6 +102,10 @@ struct IFCItem {
     float leadW = 0, trailW = 0;
     // The item as it was before ::first-line restyled it.
     std::shared_ptr<IFCItem> plain;
+    // ruby.cpp's: the pair of a ruby base and its annotation the item is of,
+    // from 1; no line breaks inside one. `rubyText` is the annotation.
+    int ruby = 0;
+    bool rubyText = false;
 };
 
 inline bool isSpaceItem(const IFCItem& it) {
@@ -157,6 +161,7 @@ struct ItemCollector {
     // Floats among the block's own children become float items (anonymous
     // inline runs of a block formatting context); otherwise they cannot occur.
     bool acceptFloats = false;
+    int rubies = 0;   // pairs of ruby base and annotation so far
 
     void children(LayoutNode* parent, const std::vector<LayoutNode*>& list,
                   const InlineCtx& c);

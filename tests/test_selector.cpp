@@ -446,7 +446,15 @@ static void testInvalidSelectorsAndEscapes() {
         "[]",
         "[attr=]",
         "[attr==val]",
-        "[attr=\"unclosed]",
+        "[attr=\"broken\n\"]",
+        ":gibberish",
+        "::gibberish",
+        ":has(:has(a))",
+        ":nth-child(n- 1 2)",
+        ":nth-child(+ 1n)",
+        "div::before > a",
+        "::before:first-child",
+        "none|a",
         "div]",
         "div)",
         "div, ",
@@ -541,8 +549,60 @@ static void testBacktracking() {
     check(parseSelector(ok).matches(chain.back()), "deep matching descendant chain matches");
 }
 
+static void testCanonicalText() {
+    printf("--- Selector: canonical text ---\n");
+    const struct { const char* in; const char* out; } cases[] = {
+        {"DIV.a:before", "DIV.a::before"},
+        {"*.a>b", ".a > b"},
+        {"a , b", "a, b"},
+        {":Nth-Child( EVEN )", ":nth-child(2n)"},
+        {":nth-child(+n + 3 of .a,.b)", ":nth-child(n+3 of .a, .b)"},
+        {"[foo=bar i]", "[foo=\"bar\" i]"},
+        {".\\31 a", ".\\31 a"},
+        {"a/**/.b", "a.b"},
+        {"a:not([b", "a:not([b])"},
+        {":is(.a,:nope)", ":is(.a, :nope)"},
+    };
+    for (const auto& c : cases) {
+        std::string out;
+        const bool ok = canonicalSelectorList(c.in, out);
+        check(ok && out == c.out, (std::string(c.in) + " -> " + c.out + " [got " + out + "]").c_str());
+    }
+    std::string nested;
+    check(canonicalSelectorList("> .a, .b, .c &", nested, nullptr, true, true) && nested == "& > .a, & .b, .c &",
+          "nested list gets the & it stands for");
+}
+
+static void testNthOfAndNamespaces() {
+    printf("--- Selector: :nth-child(of), namespaces ---\n");
+    MockElement parent; parent.tag = "ul";
+    std::vector<MockElement> items(5);
+    for (size_t i = 0; i < items.size(); ++i) {
+        items[i].tag = "li";
+        if (i % 2 == 0) items[i].classes = "x";
+        parent.addChild(&items[i]);
+    }
+    const auto second = parseSelector(":nth-child(2 of .x)");
+    check(second.matches(items[2]) && !second.matches(items[1]), ":nth-child(2 of .x) is the second .x");
+    check(parseSelector(":nth-last-child(1 of .x)").matches(items[4]), ":nth-last-child(1 of .x) is the last .x");
+    check(calculateSpecificity(":nth-child(1 of #a, .b)") == 0x010100, ":nth-child(of) weighs its most specific argument");
+
+    SelectorNamespaces ns;
+    ns.prefixes = {{"h", "http://www.w3.org/1999/xhtml"}, {"s", "http://www.w3.org/2000/svg"}};
+    const auto html = parseSelectorList("h|li", &ns), svg = parseSelectorList("s|li", &ns);
+    check(html.size() == 1 && html[0].matches(items[0]), "h|li matches in its namespace");
+    check(svg.size() == 1 && !svg[0].matches(items[0]), "s|li does not match an HTML li");
+    ns.hasDefault = true;
+    ns.defaultUri = "http://www.w3.org/2000/svg";
+    const auto plain = parseSelectorList(".x", &ns), any = parseSelectorList("*|*.x", &ns);
+    check(plain.size() == 1 && !plain[0].matches(items[0]), ".x is of the default namespace");
+    check(any.size() == 1 && any[0].matches(items[0]), "*|*.x is of any");
+}
+
 void testSelector() {
     testInvalidSelectorsAndEscapes();
+    testCanonicalText();
+    testNthOfAndNamespaces();
     testScope();
     testSimpleTag();
     testSimpleClass();

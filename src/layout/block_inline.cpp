@@ -26,6 +26,9 @@
 #include "layout/block_inline_items.h"
 #include "layout/formatting_context.h"
 #include "layout/inline_features.h"
+#include "layout/justify.h"
+#include "layout/ruby.h"
+#include "layout/text_box_trim.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
@@ -35,6 +38,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -131,13 +135,18 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     features.prepare(blockCtx, env, cursorY, direction == "rtl");
 
     // Resolve text-align for line positioning
-    const std::string& textAlign = styleVal(node, Prop::TextAlign);
-    std::string resolvedAlign = textAlign;
-    if (resolvedAlign == "start" || resolvedAlign.empty()) {
-        resolvedAlign = (direction == "rtl") ? "right" : "left";
-    } else if (resolvedAlign == "end") {
-        resolvedAlign = (direction == "rtl") ? "left" : "right";
-    }
+    // (text-align-last for the last line and one a forced break ends).
+    auto alignment = [&](bool last) -> std::string {
+        std::string align = styleVal(node, Prop::TextAlign);
+        const std::string& own = styleVal(node, Prop::TextAlignLast);
+        if (align == "justify-all") align = "justify";
+        else if (last && !own.empty() && own != "auto") align = own;
+        else if (last && align == "justify") align = "start";
+        if (align.empty() || align == "start") return direction == "rtl" ? "right" : "left";
+        if (align == "end") return direction == "rtl" ? "left" : "right";
+        return align;
+    };
+    const std::string innerAlign = alignment(false), lastAlign = alignment(true);
 
     // Build line boxes first, then position with alignment.
     //
@@ -170,6 +179,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         const bool nContent = items[n].edge == 0;
         if (!pContent || !nContent) return true;   // only markers on that side
         if (items[p].isFloat || items[n].isFloat) return true;
+        if (items[p].ruby != 0 && items[p].ruby == items[n].ruby) return false;
         // Between two items the white-space of the box holding both decides
         // (CSS Text 3 §5.1): `<span nowrap><i inline-block></i>name</span>`
         // stays whole in a block that wraps, atomic inline or not.
@@ -224,10 +234,22 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // (or, for a negative indent, extended) by it, and the positioning pass
     // below offsets the first line's start by it. An inside list marker
     // occupies the start of the first line the same way.
-    float textIndent = 0.0f;
-    if (env.firstFormattedLine)
-        textIndent = resolveLength(styleVal(node, Prop::TextIndent), childAvailable, fontSize) +
-                     insideMarkerInlineSize(node, fontSize, metrics);
+    // `each-line` indents the line after a forced break too, and `hanging`
+    // every line but those.
+    std::string indentValue = styleVal(node, Prop::TextIndent);
+    auto indentWord = [&](std::string_view word) {
+        if (!indentValue.ends_with(word)) return false;
+        indentValue.resize(indentValue.size() - word.size());
+        return true;
+    };
+    const bool indentEach = indentWord(" each-line"), indentHangs = indentWord(" hanging");
+    const float indentLength = resolveLength(indentValue, childAvailable, fontSize);
+    const float marker = env.firstFormattedLine ? insideMarkerInlineSize(node, fontSize, metrics) : 0.0f;
+    auto indentOf = [&](size_t line, bool afterBreak) {
+        const bool leads = line == 0 ? env.firstFormattedLine : indentEach && afterBreak;
+        return (leads != indentHangs ? indentLength : 0.0f) + (line == 0 ? marker : 0.0f);
+    };
+    auto lineIndent = [&](size_t line) { return indentOf(line, line > 0 && lines[line - 1].endsWithBreak); };
 
     const bool canWrap = whiteSpace != "nowrap" && whiteSpace != "pre";
 
@@ -245,11 +267,11 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         // something does not fit it.
         auto linesAt = [&](float width, float& last) {
             int count = 1;
-            float x = textIndent;
+            float x = indentOf(0, false);
             size_t start = 0;
             for (size_t i = 0; i < items.size(); ++i) {
                 if (items[i].forceBreak) {
-                    if (i + 1 < items.size()) { ++count; x = 0; start = i + 1; }
+                    if (i + 1 < items.size()) { ++count; x = indentOf(1, true); start = i + 1; }
                     continue;
                 }
                 const bool space = isSpaceItem(items[i]) || items[i].dropped;
@@ -258,7 +280,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     while (at > start && !canBreakBetween(at - 1, at)) --at;
                     if (at == start) return 0;
                     ++count;
-                    x = 0;
+                    x = indentOf(1, false);
                     start = at;
                     for (size_t k = at; k < i; ++k) x += items[k].width;
                     if (x + items[i].width - items[i].hangW > width + kFitSlack) return 0;
@@ -301,6 +323,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         float cursorX = 0;
         auto emitLine = [&](size_t endIdx, bool brk) {
             if (!brk) features.endLine(endIdx);
+            features.lineBuilt(endIdx);
             float w = 0;
             for (size_t k = lineStart; k < endIdx; ++k)
                 if (!items[k].isFloat && !items[k].forceBreak) w += items[k].width;
@@ -344,7 +367,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     layoutNode(flt, childAvailable, metrics);
                     const float fw = flt->box.fullWidth() + flt->box.margin.left +
                                      flt->box.margin.right;
-                    const float lineAvail = (curR - curL) - (lines.empty() ? textIndent : 0.0f);
+                    const float lineAvail = (curR - curL) - lineIndent(lines.size());
                     // Collapsible white space ending the line so far renders
                     // no gap before the float: it does not count.
                     float used = cursorX;
@@ -381,7 +404,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             }
             if (lines.empty() && features.styledFirstLine()) features.dress(i);
             const float lineAvail = std::min(curR - curL, measure) -
-                                    (lines.empty() ? textIndent - features.startHang() : 0.0f);
+                                    lineIndent(lines.size()) + (lines.empty() ? features.startHang() : 0.0f);
             // A collapsible space never forces a wrap: trailing whitespace
             // "hangs" past the line edge (CSS Text white-space processing)
             // rather than moving to the next line. It is still added to
@@ -503,15 +526,21 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         }
         const bool firstLine = &line == &lines.front();
         line.hangLeft = features.hangLine(firstLine, &line == &lines.back(), line.start, line.end,
-                                          line.avail - (firstLine ? textIndent : 0.0f),
+                                          line.avail - lineIndent(static_cast<size_t>(&line - lines.data())),
                                           line.totalWidth);
     }
+
+    // text-box-trim: the first line starts above the content box, and the
+    // last ends below it, by what is trimmed.
+    TextBoxTrim boxTrim;
+    if (!env.anonymous && !lines.empty()) boxTrim = textBoxTrimOf(node, strut, fontSize, metrics);
+    if (boxTrim.start) cursorY -= lines.front().above - boxTrim.over;
 
     // Position items per line with text-align offset.
     const bool rtlBase = (direction == "rtl");
     for (size_t lineIdx = 0; lineIdx < lines.size(); lineIdx++) {
         auto& line = lines[lineIdx];
-        const float indent = lineIdx == 0 ? textIndent : 0.0f;
+        const float indent = lineIndent(lineIdx);
 
         if (env.anonymous && line.totalWidth <= 0 && !line.endsWithBreak) {
             // Nothing on this line (collapsed white space, an empty inline
@@ -536,18 +565,31 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 ps.itemIndex = static_cast<size_t>(-1);   // placed
             }
         }
-        bool isLastLine = (lineIdx == lines.size() - 1);
+        const std::string& align =
+            lineIdx + 1 == lines.size() || line.endsWithBreak ? lastAlign : innerAlign;
+        // Preserved white space ending the line hangs: it takes no part in
+        // alignment, on a line a forced break ends only as far as it overflows.
+        float hang = 0;
+        for (size_t k = line.end; k > line.start; --k) {
+            if (!isContent(k - 1) || items[k - 1].dropped || items[k - 1].forceBreak) continue;
+            hang = items[k - 1].hangW;
+            break;
+        }
         float extraSpace = line.avail - indent - line.totalWidth;
+        const bool softEnd = !line.endsWithBreak && lineIdx + 1 < lines.size();
+        extraSpace += softEnd ? hang : std::clamp(-extraSpace, 0.0f, hang);
         float xOffset = 0;
-        float spaceExtra = 0;
+        float gap = 0;
+        JustifyPlan plan;
         if (extraSpace > 0) {
-            if (resolvedAlign == "center") xOffset = extraSpace / 2.0f;
-            else if (resolvedAlign == "right" || resolvedAlign == "end") xOffset = extraSpace;
-            else if (resolvedAlign == "justify" && !isLastLine && !line.endsWithBreak) {
-                size_t nGaps = 0;
-                for (size_t k = line.start; k < line.end; ++k)
-                    if (isSpaceItem(items[k])) ++nGaps;
-                if (nGaps > 0) spaceExtra = extraSpace / static_cast<float>(nGaps);
+            if (align == "center") {
+                xOffset = extraSpace / 2.0f;
+            } else if (align == "right") {
+                xOffset = extraSpace;
+            } else if (align == "justify") {
+                plan = planJustify(items, line.start, line.end, justifyMode(styleVal(node, Prop::TextJustify)));
+                if (plan.gaps > 0) gap = extraSpace / static_cast<float>(plan.gaps);
+                else if (direction == "rtl") xOffset = extraSpace;
             }
         }
         float cursorX = line.left + indent + xOffset - line.hangLeft;
@@ -706,21 +748,31 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     placed.srcEnd = item.srcEnd;
                     auto& trs = item.node->box.textRuns;
                     auto& cr = item.node->box.contentRect;
-                    if (trs.empty()) {
-                        cr = {placed.x, placed.y, placed.width, placed.height};
+                    auto record = [&](PlacedTextRun&& run) {
+                        if (trs.empty()) {
+                            cr = {run.x, run.y, run.width, run.height};
+                        } else {
+                            float left = std::min(cr.x, run.x);
+                            float top  = std::min(cr.y, run.y);
+                            float right = std::max(cr.x + cr.width, run.x + run.width);
+                            float bottom = std::max(cr.y + cr.height, run.y + run.height);
+                            cr = {left, top, right - left, bottom - top};
+                        }
+                        trs.push_back(std::move(run));
+                    };
+                    if (gap != 0 && !plan.items[i - line.start].cuts.empty()) {
+                        const auto& cuts = plan.items[i - line.start].cuts;
+                        for (auto& run : partRun(placed, item, cuts, gap, metrics)) record(std::move(run));
+                        item.width += gap * static_cast<float>(cuts.size());
                     } else {
-                        float left = std::min(cr.x, placed.x);
-                        float top  = std::min(cr.y, placed.y);
-                        float right = std::max(cr.x + cr.width, placed.x + placed.width);
-                        float bottom = std::max(cr.y + cr.height, placed.y + placed.height);
-                        cr = {left, top, right - left, bottom - top};
+                        record(std::move(placed));
                     }
-                    trs.push_back(std::move(placed));
                 }
             }
             cursorX += item.width;
-            if (spaceExtra != 0 && isSpaceItem(item)) cursorX += spaceExtra;
+            if (gap != 0 && plan.items[i - line.start].after) cursorX += gap;
         }
+        placeRubyText(items, line.start, line.end);
         node->box.lineBoxes.push_back(
             {cursorY, line.maxHeight, line.left + indent, line.avail - indent});
         cursorY += line.maxHeight;
@@ -749,6 +801,8 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             node->box.firstBaselineOffset = firstTop + lines.front().above;
         }
     }
+
+    if (boxTrim.end) cursorY -= lines.back().maxHeight - lines.back().above - boxTrim.under;
 
     if (boxes.empty()) {
         features.finish([](const LayoutNode*, float& ox, float& oy) { ox = oy = 0.0f; }, cursorY);

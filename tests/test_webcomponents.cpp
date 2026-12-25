@@ -162,11 +162,13 @@ static void testPart() {
     innerTitle.tag = "h2";
     innerTitle.partNames = "title";
     innerTitle.scopePtr = &shadowRoot;
+    innerTitle.parentElem = &host;
 
     MockElement innerBody;
     innerBody.tag = "div";
     innerBody.partNames = "body content";  // multiple part names
     innerBody.scopePtr = &shadowRoot;
+    innerBody.parentElem = &host;
 
     // Document-scoped stylesheet with ::part rules
     std::string docCSS = R"(

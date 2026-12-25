@@ -106,6 +106,31 @@ const std::vector<PropertyDef>& knownProperties() {
         {"hyphenate-character",       "auto",         true},
         {"hyphenate-limit-chars",     "auto",         true},
         {"line-break",                "auto",         true},
+        // The rest of CSS Text 4, Writing Modes, Inline and Ruby. The cascade
+        // makes `white-space`, which layout reads, of white-space-collapse and
+        // text-wrap-mode (css/text_values.h).
+        {"text-align-last",           "auto",         true},
+        {"text-justify",              "auto",         true},
+        {"text-group-align",          "none",         false},
+        {"white-space-collapse",      "collapse",     true},
+        {"text-wrap-mode",            "wrap",         true},
+        {"white-space-trim",          "none",         false},
+        {"text-spacing-trim",         "normal",       true},
+        {"text-autospace",            "normal",       true},
+        {"text-autospace-size",       "0.125",        true},
+        {"text-fit",                  "none",         true},
+        {"wrap-inside",               "auto",         false},
+        {"hyphenate-limit-lines",     "no-limit",     true},
+        {"text-orientation",          "mixed",        true},
+        {"text-combine-upright",      "none",         true},
+        {"baseline-source",           "auto",         false},
+        {"text-box-trim",             "none",         false},
+        {"text-box-edge",             "auto",         true},
+        {"line-fit-edge",             "leading",      true},
+        {"ruby-position",             "alternate",    true},
+        {"ruby-align",                "space-around", true},
+        {"ruby-merge",                "separate",     true},
+        {"ruby-overhang",             "auto",         true},
         {"math-style",                "normal",       true},   // MathML Core (css/mathml.h)
         {"math-shift",                "normal",       true},
         {"math-depth",                "0",            true},
@@ -565,7 +590,8 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
         "corner-shape", "overscroll-behavior", "mask-border",
         "position-try",
-        "mask", "-webkit-mask", "-webkit-text-stroke", "text-wrap", "text-emphasis", "scroll-padding", "scroll-margin",
+        "mask", "-webkit-mask", "-webkit-text-stroke", "white-space", "text-wrap", "text-spacing",
+        "text-box", "text-emphasis", "scroll-padding", "scroll-margin",
     };
     return kExpandable;
 }

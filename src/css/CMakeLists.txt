@@ -10,9 +10,11 @@ add_library(htmlayout_css STATIC
     supports.cpp
     anchor.cpp
     check.cpp
+    canonical_value.cpp
     explain.cpp
     media_query.cpp
     selector.cpp
+    selector_parser.cpp
     selector_match.cpp
     cascade.cpp
     cascade_resolve.cpp
@@ -24,6 +26,7 @@ add_library(htmlayout_css STATIC
     shorthand_paint.cpp
     shorthand_grid.cpp
     shorthand_flex.cpp
+    text_values.cpp
     property_alias.cpp
     font_features.cpp
     ua_stylesheet.cpp
@@ -33,6 +36,7 @@ add_library(htmlayout_css STATIC
     nesting.cpp
     transform.cpp
     length.cpp
+    ratio.cpp
 )
 target_include_directories(htmlayout_css
     PUBLIC

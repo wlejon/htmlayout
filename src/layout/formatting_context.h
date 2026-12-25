@@ -38,9 +38,10 @@ constexpr float SIZING_FIT_CONTENT = -30.0f;
 constexpr float SIZING_CALC_SIZE = -40.0f;
 
 // Check if a CSS value is an intrinsic sizing keyword, or a calc-size(), which
-// is worked out from one.
+// is worked out from one. `stretch` is one too: the size there is room for.
 bool isIntrinsicSizingKeyword(const std::string& value);
 bool isCalcSize(const std::string& value);
+bool isStretchKeyword(const std::string& value);
 
 // calc-size(<basis>, <sum>) as a content size, `content` being the basis's and
 // `edges` the padding and border, which `size` includes under border-box.
@@ -62,6 +63,11 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics);
 // `available`, the content width there is room for.
 float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
                             float available, TextMetrics& metrics);
+
+// A content width held by the box's max-width and then its min-width, which
+// wins (CSS2 §10.4). Percentages are of `available`, the containing block's
+// width; the box's margin, padding and border are resolved.
+float holdWidth(LayoutNode* node, float width, float available, float fontSize, TextMetrics& metrics);
 
 // Set the viewport used to resolve vw/vh/vmin/vmax units. Called once per layout
 // pass by layoutTree() so the workhorse length resolver (which has no node/context
@@ -131,10 +137,23 @@ Edges resolveEdges(const LayoutNode* node, const EdgeProps& props,
 // and table layout — and each copy pasted together the same eight property names.
 Edges resolveBorders(const LayoutNode* node, float referenceWidth, float fontSize);
 
+// The width that percentages of the node's own margin and padding are of: the
+// one its parent named in this pass (setEdgeBasis, before every layout of the
+// node), else the available width it is laid out at. Naming another than the
+// last layout had lays a node with such percentages out again.
+float edgeBasis(const LayoutNode* node, float availableWidth);
+void setEdgeBasis(LayoutNode* node, float width);
+
 // Whether `value`, a height property of `node`, holds a percentage of a height
 // that is not known: its containing block's follows from its contents. Such a
 // height is auto, a minimum 0 and a maximum none.
+// `stretch` is of that height too.
 bool isIndefiniteHeight(const LayoutNode* node, const std::string& value);
+
+// A height property of `node` as the size box-sizing says it is of; negative
+// where it sets none: auto, none, a content keyword, or indefinite as above.
+// The node's margin, padding and border are resolved.
+float resolveHeight(const LayoutNode* node, const std::string& value, float fontSize);
 
 // How far position: relative moves a box whose containing block is `width` wide
 // and `height` high (negative: it follows from the contents, and a percentage

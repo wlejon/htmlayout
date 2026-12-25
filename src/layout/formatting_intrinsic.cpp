@@ -6,6 +6,7 @@
 #include "layout/table.h"
 #include "layout/grid.h"
 #include "layout/replaced_size.h"
+#include "layout/ruby.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -30,8 +31,11 @@ static size_t topLevelComma(const std::string& v, size_t at) {
 }
 
 bool isIntrinsicSizingKeyword(const std::string& value) {
-    return value == "min-content" || value == "max-content" || value == "fit-content" || isCalcSize(value);
+    return value == "min-content" || value == "max-content" || value == "fit-content" || isStretchKeyword(value) ||
+           isCalcSize(value);
 }
+
+bool isStretchKeyword(const std::string& value) { return value == "stretch" || value == "-webkit-fill-available"; }
 
 bool isCalcSize(const std::string& value) { return value.starts_with("calc-size("); }
 
@@ -95,7 +99,8 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
                                    const std::string& fontWeight,
                                    float letterSpacing, float wordSpacing,
                                    const std::string& textTransform,
-                                   TextMetrics& metrics) {
+                                   TextMetrics& metrics,
+                                   const TransformContext& context = {}) {
     std::string piece;
     int spaceCount = 0;
     if (collapse) {
@@ -112,7 +117,7 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
         piece.assign(text);
         for (char c : piece) if (c == ' ') ++spaceCount;
     }
-    piece = applyTextTransform(piece, textTransform);
+    piece = applyTextTransform(piece, textTransform, context);
     float w = metrics.measureWidth(piece, fontFamily, fontSize, fontWeight);
     // One advance per code point, the trailing one included — what
     // breakTextIntoRuns gives the laid-out run.
@@ -193,11 +198,27 @@ static std::optional<bool> subtreeEdgeSpace(LayoutNode* node, bool leading) {
     return std::nullopt;
 }
 
+// The width a box with a ratio takes from a height that is a length, which
+// stands for its content's on both measures (CSS Sizing 4 §5.1); negative for
+// any other. Percentages count as auto: these widths outlive the height they
+// would be of.
+static float widthThroughRatio(LayoutNode* node) {
+    const std::string& set = styleVal(node, Prop::AspectRatio);
+    if (set.empty() || set == "auto") return -1.0f;
+    float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
+    if (fs <= 0.0f) fs = 16.0f;
+    const Edges p = resolveEdges(node, kPaddingProps, 0.0f, fs), b = resolveBorders(node, 0.0f, fs);
+    return ratioContentWidth(node, p.left + p.right + b.left + b.right, p.top + p.bottom + b.top + b.bottom,
+                             /*percentages=*/false, fs);
+}
+
 float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (node->cachedMinContentW >= 0.0f) return node->cachedMinContentW;
     float w = computeMinContentWidthImpl(node, metrics);
     if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/false, metrics);
+    if (const float r = widthThroughRatio(node); r >= 0.0f)
+        w = hasAutomaticMinimum(node, Prop::MinWidth) ? std::max(w, r) : r;
     node->cachedMinContentW = w;
     return w;
 }
@@ -207,6 +228,7 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
     float w = computeMaxContentWidthImpl(node, metrics);
     if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
+    if (widthThroughRatio(node) >= 0.0f) w = computeMinContentWidth(node, metrics);
     node->cachedMaxContentW = w;
     return w;
 }
@@ -227,11 +249,74 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
         return resolveCalcSize(keyword, size, b.padding.left + b.padding.right + b.border.left + b.border.right,
                                styleVal(node, Prop::BoxSizing) == "border-box", available, fs);
     }
+    if (isStretchKeyword(keyword)) return std::max(0.0f, available);
     if (keyword == "min-content") return computeMinContentWidth(node, metrics);
     const float maxC = computeMaxContentWidth(node, metrics);
     if (keyword == "max-content") return maxC;
     return std::min(maxC, std::max(computeMinContentWidth(node, metrics),
                                    std::max(0.0f, available)));
+}
+
+float holdWidth(LayoutNode* node, float width, float available, float fontSize, TextMetrics& metrics) {
+    const LayoutBox& b = node->box;
+    const float edges = b.padding.left + b.padding.right + b.border.left + b.border.right;
+    const auto limit = [&](Prop p) {
+        const std::string& v = styleVal(node, p);
+        if (v.empty() || v == "auto" || v == "none") return -1.0f;
+        if (isIntrinsicSizingKeyword(v))
+            return intrinsicKeywordWidth(node, v, available - b.margin.left - b.margin.right - edges, metrics);
+        const float w = resolveLength(v, available, fontSize);
+        return std::max(0.0f, styleVal(node, Prop::BoxSizing) == "border-box" ? w - edges : w);
+    };
+    if (const float hi = limit(Prop::MaxWidth); hi >= 0) width = std::min(width, hi);
+    if (const float lo = limit(Prop::MinWidth); lo >= 0) width = std::max(width, lo);
+    return width;
+}
+
+// What an in-flow child adds to its container's intrinsic width (CSS Sizing 3
+// §5.2): its outer size at its min-content or max-content width, or at the
+// width it sets, held by its min-width and max-width.
+static float widthContribution(LayoutNode* child, float parentFontSize, bool maxContent, TextMetrics& metrics) {
+    float fs = resolveLength(styleVal(child, Prop::FontSize), parentFontSize, parentFontSize);
+    if (fs <= 0) fs = parentFontSize;
+    const float padding = resolveLength(styleVal(child, Prop::PaddingLeft), 0, fs) +
+                          resolveLength(styleVal(child, Prop::PaddingRight), 0, fs);
+    const Edges border = resolveBorders(child, 0, fs);
+    float edges = padding + border.left + border.right;
+    const std::string& display = styleVal(child, Prop::Display);
+    // A collapsed table's border is within its content width (it is part of
+    // computeTableIntrinsicWidths' result), not beside it.
+    if ((display == "table" || display == "inline-table") && styleVal(child, Prop::BorderCollapse) == "collapse")
+        edges = padding;
+    const float margins = resolveLength(styleVal(child, Prop::MarginLeft), 0, fs) +
+                          resolveLength(styleVal(child, Prop::MarginRight), 0, fs);
+    const auto content = [&](bool max) {
+        return max ? computeMaxContentWidth(child, metrics) : computeMinContentWidth(child, metrics);
+    };
+
+    // The width properties are not for inline boxes.
+    float iw = 0, ih = 0;
+    if (display == "inline" && !child->intrinsicSize(iw, ih, 0.0f)) return content(maxContent) + edges + margins;
+
+    // The border box a property asks for; negative for auto, none, and a
+    // percentage, which is of the very size being measured.
+    const bool borderBox = styleVal(child, Prop::BoxSizing) == "border-box";
+    const auto asked = [&](Prop p) {
+        const std::string& v = styleVal(child, p);
+        if (v == "min-content" || v == "max-content") return content(v == "max-content") + edges;
+        if (v.empty() || v == "auto" || v == "none" || v.find('%') != std::string::npos || isIntrinsicSizingKeyword(v))
+            return -1.0f;
+        const float w = std::max(0.0f, resolveLength(v, 0, fs));
+        return borderBox ? std::max(w, edges) : w + edges;
+    };
+    float size = asked(Prop::Width);
+    if (size < 0) {
+        const bool nothing = !maxContent && isCompressible(child, Prop::Width, Prop::MaxWidth);
+        size = edges + (nothing ? 0.0f : content(maxContent));
+    }
+    if (const float hi = asked(Prop::MaxWidth); hi >= 0) size = std::min(size, hi);
+    if (const float lo = asked(Prop::MinWidth); lo >= 0) size = std::max(size, lo);
+    return size + margins;
 }
 
 static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
@@ -278,7 +363,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         if (d == "grid" || d == "inline-grid") return gridIntrinsicWidth(node, metrics, false);
     }
 
-    if (isOneUnbreakableLine(node)) return computeMaxContentWidth(node, metrics);
+    if (isOneUnbreakableLine(node)) return computeMaxContentWidthImpl(node, metrics);
 
     float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;
@@ -336,13 +421,13 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                                 w = std::max(w, measureUnbreakableRun(
                                     text.substr(start, i - start), false, fontFamily,
                                     fontSize, fontWeight, letterSpacing, wordSpacing,
-                                    tt, metrics));
+                                    tt, metrics, transformContextOf(child, tt)));
                                 start = i + 1;
                             }
                         }
                     } else {
                         w = measureUnbreakableRun(text, true, fontFamily, fontSize,
-                            fontWeight, letterSpacing, wordSpacing, tt, metrics);
+                            fontWeight, letterSpacing, wordSpacing, tt, metrics, transformContextOf(child, tt));
                     }
                     maxChildMin = std::max(maxChildMin, w);
                     sumChildMin += w;
@@ -352,13 +437,18 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             }
 
             // Min-content: each word on its own line, take the widest word
+            std::string shown;
+            if (const std::string& tt = styleVal(node, Prop::TextTransform); !tt.empty() && tt != "none") {
+                shown = applyTextTransform(std::string(text), tt, {.lang = contentLanguage(child)});
+                text = shown;
+            }
             std::string word;
             float widestWord = 0.0f;
             // Unless a line may break inside it: then its widest piece.
             const bool mayBreak = !isFlexContainerMin &&
                 (styleVal(child, Prop::Hyphens) == "auto" ||
                  std::any_of(text.begin(), text.end(), [](char ch) {
-                     return static_cast<unsigned char>(ch) >= 0xC2;
+                     return static_cast<unsigned char>(ch) >= 0xC2 || ch == '-' || ch == '?' || ch == '|';
                  }));
             const BreakRules rules = mayBreak ? breakRulesOf(child) : BreakRules{};
             auto measureWord = [&](const std::string& s) {
@@ -392,66 +482,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             // Out-of-flow children contribute nothing to intrinsic sizes.
             const std::string& cpos = styleVal(child, Prop::Position);
             if (cpos == "absolute" || cpos == "fixed") continue;
-            float childFontSize = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-            if (childFontSize <= 0) childFontSize = fontSize;
-            float ph = resolveLength(styleVal(child, Prop::PaddingLeft), 0, childFontSize) +
-                       resolveLength(styleVal(child, Prop::PaddingRight), 0, childFontSize);
-            // Border widths only count when the side has a style (a styleless
-            // border's used width is 0 even though the computed width is
-            // "medium" = 3px).
-            float bh = 0;
-            if (styleVal(child, Prop::BorderLeftStyle) != "none")
-                bh += resolveLength(styleVal(child, Prop::BorderLeftWidth), 0, childFontSize);
-            if (styleVal(child, Prop::BorderRightStyle) != "none")
-                bh += resolveLength(styleVal(child, Prop::BorderRightWidth), 0, childFontSize);
-            // A border-collapse table's used border is zero: the collapsed
-            // edge half-borders live inside its content width (they're part
-            // of computeTableIntrinsicWidths' result), so adding the computed
-            // border widths on top would double-count them.
-            {
-                const std::string& cd = styleVal(child, Prop::Display);
-                if ((cd == "table" || cd == "inline-table") &&
-                    styleVal(child, Prop::BorderCollapse) == "collapse") {
-                    bh = 0;
-                }
-            }
-            float mh = resolveLength(styleVal(child, Prop::MarginLeft), 0, childFontSize) +
-                       resolveLength(styleVal(child, Prop::MarginRight), 0, childFontSize);
-            // A child with a definite (non-percentage) width contributes that
-            // width, not its content's min-content — same rule as the
-            // max-content path below. Percentages can't be resolved against an
-            // intrinsic size, so they fall back to the content measurement.
-            const std::string& wVal = styleVal(child, Prop::Width);
-            bool definiteW = !wVal.empty() && wVal != "auto" &&
-                             wVal.find('%') == std::string::npos &&
-                             !isIntrinsicSizingKeyword(wVal);
-            float childMin;
-            if (definiteW) {
-                float w = resolveLength(wVal, 0, childFontSize);
-                childMin = (styleVal(child, Prop::BoxSizing) == "border-box")
-                    ? w + mh : w + ph + bh + mh;
-            } else if (isCompressible(child, Prop::Width, Prop::MaxWidth)) {
-                childMin = ph + bh + mh;
-            } else {
-                childMin = computeMinContentWidth(child, metrics) + ph + bh + mh;
-            }
-            // Definite min-width floors the contribution; max-width caps it.
-            const std::string& minWVal = styleVal(child, Prop::MinWidth);
-            if (!minWVal.empty() && minWVal != "auto" &&
-                minWVal.find('%') == std::string::npos) {
-                float v = resolveLength(minWVal, 0, childFontSize);
-                float t = (styleVal(child, Prop::BoxSizing) == "border-box")
-                    ? v + mh : v + ph + bh + mh;
-                if (childMin < t) childMin = t;
-            }
-            const std::string& maxWVal = styleVal(child, Prop::MaxWidth);
-            if (!maxWVal.empty() && maxWVal != "none" &&
-                maxWVal.find('%') == std::string::npos) {
-                float v = resolveLength(maxWVal, 0, childFontSize);
-                float t = (styleVal(child, Prop::BoxSizing) == "border-box")
-                    ? v + mh : v + ph + bh + mh;
-                if (childMin > t) childMin = t;
-            }
+            const float childMin = widthContribution(child, fontSize, /*maxContent=*/false, metrics);
             maxChildMin = std::max(maxChildMin, childMin);
             sumChildMin += childMin;
             ++inflowCountMin;
@@ -524,6 +555,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
 
     float maxChildMax = 0.0f;
     float sumChildMax = 0.0f;
+    float rubyBase = 0.0f;   // sumChildMax where the next ruby annotation's base starts
 
     // Track whether every in-flow child is inline-level. A block container
     // whose children are all inline-level (text, inline, inline-block, and
@@ -601,7 +633,8 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 float mn, mx;
                 measureWordModeIntrinsics(std::string(text), fontFamily,
                     fontSize, fontWeight, letterSpacing, wordSpacing,
-                    styleVal(node, Prop::TextTransform), metrics, mn, mx);
+                    styleVal(node, Prop::TextTransform), metrics, mn, mx,
+                    transformContextOf(child, styleVal(node, Prop::TextTransform)));
                 w = mx;
             } else {
                 // nowrap / pre*: a line is a single whole-string measurement,
@@ -615,7 +648,8 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                     const size_t end = nowrap ? std::string_view::npos : rest.find('\n');
                     w = std::max(w, measureUnbreakableRun(rest.substr(0, end), folds, fontFamily,
                         fontSize, fontWeight, letterSpacing, wordSpacing,
-                        styleVal(node, Prop::TextTransform), metrics));
+                        styleVal(node, Prop::TextTransform), metrics,
+                        transformContextOf(child, styleVal(node, Prop::TextTransform))));
                     if (end == std::string_view::npos) break;
                     rest.remove_prefix(end + 1);
                 }
@@ -645,6 +679,19 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             const std::string& cpos = styleVal(child, Prop::Position);
             if (cpos == "absolute" || cpos == "fixed") continue;
             const std::string& cdisp = styleVal(child, Prop::Display);
+            if (cdisp == "inline-block" && isRubyText(child, node)) {
+                // Beside its base, not after it: the wider of the two counts.
+                const float text = widthContribution(child, fontSize, /*maxContent=*/true, metrics);
+                const float more = std::max(0.0f, text - (sumChildMax - rubyBase));
+                sumChildMax += more;
+                addToLine(more);
+                rubyBase = sumChildMax;
+                maxChildMax = std::max(maxChildMax, text);
+                pendingSpace = 0.0f;
+                prevInlineContent = true;
+                ++inflowCount;
+                continue;
+            }
             const bool inlineLevel = cdisp == "inline" || cdisp == "inline-block" ||
                                      cdisp == "inline-flex" || cdisp == "inline-grid" ||
                                      cdisp == "inline-table";
@@ -667,55 +714,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             if (inlineLevel && collapsingWs && prevInlineContent &&
                 subtreeEdgeSpace(child, /*leading=*/true).value_or(false))
                 pendingSpace = spaceW;
-            float childFontSize = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-            if (childFontSize <= 0) childFontSize = fontSize;
-            float ph = resolveLength(styleVal(child, Prop::PaddingLeft), 0, childFontSize) +
-                       resolveLength(styleVal(child, Prop::PaddingRight), 0, childFontSize);
-            // Styleless borders have used width 0 (computed "medium" = 3px
-            // must not inflate the contribution).
-            float bh = 0;
-            if (styleVal(child, Prop::BorderLeftStyle) != "none")
-                bh += resolveLength(styleVal(child, Prop::BorderLeftWidth), 0, childFontSize);
-            if (styleVal(child, Prop::BorderRightStyle) != "none")
-                bh += resolveLength(styleVal(child, Prop::BorderRightWidth), 0, childFontSize);
-            // A border-collapse table's used border is zero — see the
-            // matching note in computeMinContentWidth.
-            {
-                const std::string& cd = styleVal(child, Prop::Display);
-                if ((cd == "table" || cd == "inline-table") &&
-                    styleVal(child, Prop::BorderCollapse) == "collapse") {
-                    bh = 0;
-                }
-            }
-            float mh = resolveLength(styleVal(child, Prop::MarginLeft), 0, childFontSize) +
-                       resolveLength(styleVal(child, Prop::MarginRight), 0, childFontSize);
-            // A definite width is the contribution; otherwise recurse for the
-            // content. A percentage resolves against the very size being
-            // measured, so it behaves as auto here (CSS Sizing 3 §5.2.1) — a
-            // `width: 100%` menu row otherwise added nothing, and the menu
-            // sized to its min-width and cut every label.
-            const std::string& wVal = styleVal(child, Prop::Width);
-            const bool definiteW = !wVal.empty() && wVal != "auto" &&
-                                   wVal.find('%') == std::string::npos &&
-                                   !isIntrinsicSizingKeyword(wVal);
-            float childMax;
-            if (definiteW) {
-                float w = resolveLength(wVal, 0, childFontSize);
-                if (styleVal(child, Prop::BoxSizing) == "border-box")
-                    childMax = w + mh;
-                else
-                    childMax = w + ph + bh + mh;
-            } else {
-                childMax = computeMaxContentWidth(child, metrics) + ph + bh + mh;
-            }
-            // Apply min-width (specifies minimum content width)
-            const std::string& minWVal = styleVal(child, Prop::MinWidth);
-            if (!minWVal.empty() && minWVal != "auto") {
-                float minW = resolveLength(minWVal, 0, childFontSize);
-                float minTotal = (styleVal(child, Prop::BoxSizing) == "border-box")
-                    ? minW + mh : minW + ph + bh + mh;
-                if (childMax < minTotal) childMax = minTotal;
-            }
+            const float childMax = widthContribution(child, fontSize, /*maxContent=*/true, metrics);
             if (floating) {
                 const std::string& clr = styleVal(child, Prop::Clear);
                 if (clr == "left" || clr == "right" || clr == "both") floatRun = 0.0f;

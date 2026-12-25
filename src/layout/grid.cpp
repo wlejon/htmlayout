@@ -46,7 +46,7 @@ bool scrollsVertically(const LayoutNode* n) {
 
 bool hasPercentHeight(const LayoutNode* n) {
     for (Prop p : {Prop::Height, Prop::MinHeight, Prop::MaxHeight})
-        if (styleVal(n, p).find('%') != std::string::npos) return true;
+        if (const std::string& v = styleVal(n, p); v.find('%') != std::string::npos || isStretchKeyword(v)) return true;
     return false;
 }
 
@@ -125,8 +125,9 @@ public:
 
     void run(float availableWidth) {
         LayoutBox& box = node_->box;
-        box.margin = resolveEdges(node_, kMarginProps, availableWidth, fontSize_);
-        box.padding = resolveEdges(node_, kPaddingProps, availableWidth, fontSize_);
+        const float edgesOf = edgeBasis(node_, availableWidth);
+        box.margin = resolveEdges(node_, kMarginProps, edgesOf, fontSize_);
+        box.padding = resolveEdges(node_, kPaddingProps, edgesOf, fontSize_);
         box.border = resolveBorders(node_, availableWidth, fontSize_);
         resolveWidth(availableWidth);
         resolveHeights();
@@ -162,6 +163,8 @@ private:
             width_ = intrinsicKeywordWidth(node_, value, room, metrics_);
         } else if (const float set = resolveDim(value, availableWidth, fontSize_); set >= 0) {
             width_ = toContent(set);
+        } else if (const float byRatio = ratioAutoWidth(node_, edges, edgesV(box), fontSize_, metrics_); byRatio >= 0) {
+            width_ = byRatio;   // from the height
         } else {
             width_ = std::max(0.0f, room);
             // An auto-width inline-grid is an atomic inline and shrinks to fit.
@@ -169,10 +172,7 @@ private:
                 width_ = std::min(computeMaxContentWidth(node_, metrics_),
                                   std::max(computeMinContentWidth(node_, metrics_), width_));
         }
-        const float lo = toContent(resolveDim(styleVal(node_, Prop::MinWidth), availableWidth, fontSize_));
-        const float hi = toContent(resolveDim(styleVal(node_, Prop::MaxWidth), availableWidth, fontSize_));
-        if (hi >= 0) width_ = std::min(width_, hi);
-        if (lo >= 0) width_ = std::max(width_, lo);
+        width_ = holdWidth(node_, width_, availableWidth, fontSize_, metrics_);
         // A parent flex algorithm resolved this box's used width already; a
         // percentage `width` must not be taken again against that result.
         if (node_->overrideContentWidth >= 0.0f) width_ = node_->overrideContentWidth;
@@ -181,9 +181,7 @@ private:
     // A percentage against a containing block of no definite height is `auto`
     // or `none`, not 0 (CSS Sizing §5.2).
     float heightOf(Prop p) const {
-        const std::string& v = styleVal(node_, p);
-        if (node_->availableHeight <= 0.0f && v.find('%') != std::string::npos) return -1.0f;
-        return contentH(resolveDim(v, node_->availableHeight, fontSize_));
+        return contentH(resolveHeight(node_, styleVal(node_, p), fontSize_));
     }
 
     void resolveHeights() {
@@ -193,6 +191,10 @@ private:
         height_ = setHeight_;
         if (height_ >= 0) height_ = clampHeight(height_);
         else if (node_->box.contentRect.height > 0) height_ = node_->box.contentRect.height;   // a parent's preset
+        else if (const PreferredRatio ratio = preferredRatio(node_)) {
+            height_ = clampHeight(ratio.height(width_, edgesH(node_->box), edgesV(node_->box)));
+            fromRatio_ = true;
+        }
     }
 
     float clampHeight(float h) const {
@@ -346,6 +348,9 @@ private:
         naturalH_ = gutterTotal(used.sizes.size(), plan_.emptyRows, gap);
         for (float s : used.sizes) naturalH_ += s;
         finalH_ = setHeight_ >= 0 ? height_ : clampHeight(naturalH_);
+        // One the ratio gives is no less than the tracks, unless min-height or
+        // overflow says so.
+        if (fromRatio_) finalH_ = hasAutomaticMinimum(node_, Prop::MinHeight) ? std::max(height_, finalH_) : height_;
 
         // Percentages of a height the contents gave are taken of it once it is
         // known; the container keeps that height (CSS Grid §7.2.1).
@@ -440,25 +445,17 @@ private:
             return;
         }
         n->overrideContentWidth = -1.0f;
-        if (styleVal(n, Prop::Position) == "relative") shiftRelative(n);
+        if (styleVal(n, Prop::Position) == "relative") shiftRelative(item);
     }
 
     // position: relative's offsets (not sticky's: block.cpp).
-    void shiftRelative(LayoutNode* n) const {
-        float fs = resolveLength(styleVal(n, Prop::FontSize), fontSize_, fontSize_);
-        if (fs <= 0) fs = fontSize_;
-        const auto set = [&](Prop p, float of, float& out) {
-            const std::string& v = styleVal(n, p);
-            if (isAuto(v)) return false;
-            out = resolveLength(v, of, fs);
-            return true;
-        };
-        const float height = setHeight_ >= 0 ? height_ : 0.0f;
-        float d = 0;
-        if (set(Prop::Top, height, d)) n->box.contentRect.y += d;
-        else if (set(Prop::Bottom, height, d)) n->box.contentRect.y -= d;
-        if (set(Prop::Left, width_, d)) n->box.contentRect.x += d;
-        else if (set(Prop::Right, width_, d)) n->box.contentRect.x -= d;
+    void shiftRelative(const GridItem& item) const {
+        LayoutNode* n = item.node;
+        // Its containing block is its grid area, whose size is known.
+        const RelativeShift d = relativeShift(n, spanOf(item.place.col, plan_.used.columns).size,
+                                              spanOf(item.place.row, plan_.used.rows).size, fontSize_);
+        n->box.contentRect.x += d.x;
+        n->box.contentRect.y += d.y;
     }
 
     // The container's own box, its baseline, and what the absolute pass and
@@ -467,6 +464,7 @@ private:
         LayoutBox& box = node_->box;
         box.contentRect.width = width_;
         box.contentRect.height = finalH_;
+        box.flowHeight = naturalH_;
         box.naturalHeight = std::max(naturalH_, finalH_);
 
         // The first row's baseline-aligned item, else its first (Grid §10.6).
@@ -502,6 +500,7 @@ private:
     float width_ = 0;
     float height_ = -1;           // definite before the rows are sized, or negative
     float setHeight_ = -1, minHeight_ = -1, maxHeight_ = -1;   // the properties', as content sizes
+    bool fromRatio_ = false;      // height_ follows from the width
     float naturalH_ = 0, finalH_ = 0;
 };
 

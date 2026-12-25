@@ -128,7 +128,8 @@ bool partRunFont(const LayoutNode* text, const PlacedTextRun& run, RunFont& out)
     out.weight = &value("font-weight");
     out.features = css::internFontFeatures(value("font-variant-numeric"),
                                            value("font-feature-settings"), value("font-kerning"),
-                                           value("tab-size"));
+                                           value("tab-size"), {},
+                                           css::cjkSpacing(value("text-autospace"), value("text-spacing-trim")));
     out.letterSpacing = resolveLength(value("letter-spacing"), 0, run.fontSize);
     out.wordSpacing = resolveLength(value("word-spacing"), 0, run.fontSize);
     return true;

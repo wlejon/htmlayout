@@ -51,7 +51,9 @@ FontKey resolveFont(LayoutNode* textNode) {
                                           styleProp(style, "font-feature-settings"),
                                           styleProp(style, "font-kerning"),
                                           styleProp(style, "tab-size"),
-                                          styleProp(style, "math-depth"));
+                                          styleProp(style, "math-depth"),
+                                          css::cjkSpacing(styleProp(style, "text-autospace"),
+                                                          styleProp(style, "text-spacing-trim")));
     const std::string& fam = styleProp(style, "font-family");
     if (!fam.empty()) fk.family = fam;
     const std::string& sz = styleProp(style, "font-size");

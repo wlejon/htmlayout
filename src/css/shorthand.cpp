@@ -1,9 +1,9 @@
 #include "css/properties.h"
 #include "css/shorthand_internal.h"
+#include "css/text_values.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -360,18 +360,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
     if (isPaintShorthand(property)) return expandPaintShorthand(property, value);
     if (property == "position-try") return expandPositionTryShorthand(value);
 
-    // text-wrap: whether lines wrap, which white-space says here, and how.
-    if (property == "text-wrap") {
-        std::vector<ExpandedDecl> out;
-        std::string style = "auto";
-        std::istringstream words(value);
-        for (std::string w; words >> w;) {
-            if (w == "nowrap") out.push_back({"white-space", "nowrap"});
-            else if (w != "wrap") style = w;
-        }
-        out.push_back({"text-wrap-style", style});
-        return out;
-    }
+    if (isTextShorthand(property)) return expandTextShorthand(property, value);
 
     auto parts = splitValue(value);
     if (parts.empty()) return {{property, value}};

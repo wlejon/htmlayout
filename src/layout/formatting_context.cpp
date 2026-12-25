@@ -203,8 +203,23 @@ static void claimLayoutNode(LayoutNode* node, float availableWidth) {
     if (auto* p = node->pseudoAfter())  markSubtreeDirty(p);
 }
 
+// Lets go of the children's boxes when another kind of context laid them out.
+// Those of this pass are left: they hold what this context has asked already.
+static void noteChildContext(LayoutNode* node, const std::string& display) {
+    const uint8_t context = display == "flex" || display == "inline-flex" ? 2
+                          : display == "grid" || display == "inline-grid" ? 3
+                          : display == "table" || display == "inline-table" ? 4
+                                                                            : 1;
+    if (node->childContext == context) return;
+    node->childContext = context;
+    for (LayoutNode* child : getLayoutChildren(node))
+        if (child->lastLayoutPass != currentLayoutPass())
+            child->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+}
+
 void claimForParentFlow(LayoutNode* node) {
     if (!node) return;
+    noteChildContext(node, styleVal(node, Prop::Display));
     // NaN keys: never equal, so the next pass cannot mistake this box for a
     // reusable layoutNode() result.
     dropFlowMemo(node);
@@ -348,6 +363,8 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
         return;
     }
 
+    noteChildContext(node, display);
+
     // The other contexts write the children themselves.
     if (display == "flex" || display == "inline" || display.ends_with("grid") || display.ends_with("table") ||
         display == "inline-flex")
@@ -398,8 +415,39 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
     }
 }
 
+float edgeBasis(const LayoutNode* node, float availableWidth) {
+    return node->edgeBasisPass == currentLayoutPass() ? node->edgeBasisWidth : availableWidth;
+}
+
+void setEdgeBasis(LayoutNode* node, float width) {
+    const bool same = node->edgeBasisWidth == width;
+    node->edgeBasisWidth = width;
+    node->edgeBasisPass = currentLayoutPass();
+    if (same) return;
+    for (const EdgeProps& side : {kMarginProps, kPaddingProps})
+        for (Prop p : {side.top, side.right, side.bottom, side.left})
+            if (styleVal(node, p).find('%') != std::string::npos) {
+                node->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+                node->measuredAtW = std::numeric_limits<float>::quiet_NaN();
+                return;
+            }
+}
+
 bool isIndefiniteHeight(const LayoutNode* node, const std::string& value) {
-    return node->availableHeight <= 0.0f && value.find('%') != std::string::npos;
+    return node->availableHeight <= 0.0f && (value.find('%') != std::string::npos || isStretchKeyword(value));
+}
+
+float resolveHeight(const LayoutNode* node, const std::string& value, float fontSize) {
+    if (value.empty() || value == "auto" || value == "none" || isIndefiniteHeight(node, value)) return -1.0f;
+    const LayoutBox& b = node->box;
+    if (isStretchKeyword(value)) {
+        const float border = node->availableHeight - b.margin.top - b.margin.bottom;
+        const float edges = b.padding.top + b.padding.bottom + b.border.top + b.border.bottom;
+        return std::max(0.0f, styleVal(node, Prop::BoxSizing) == "border-box" ? border : border - edges);
+    }
+    // (A negative length, or a prefixed keyword, sets nothing.)
+    if (isIntrinsicSizingKeyword(value) || value[0] == '-') return -1.0f;
+    return std::max(0.0f, resolveLength(value, node->availableHeight, fontSize));
 }
 
 RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize) {

@@ -1,6 +1,7 @@
 #pragma once
 // The absolute pass's parts that anchor_place.cpp uses too: a containing block,
 // one box laid out against it, and the walk that finds the boxes.
+#include "css/anchor.h"
 #include "layout/box.h"
 #include <vector>
 
@@ -19,10 +20,26 @@ AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& vie
 struct Offset { float x, y; };
 Offset computeAbsolutePosition(LayoutNode* node);
 
-// Lay `child` out against `cb` and put it there. shrinkX and shrinkY keep an
-// `auto` size its content's between two offsets, where it would stretch.
+// The axes on which the caller aligns the box between its offsets itself: an
+// `auto` size there is its content's, where it would stretch.
+struct AlignedAxes { bool x = false, y = false; };
+
+// Lay `child` out against `cb` and put it there, by its own justify-self and
+// align-self unless `byCaller` says that is done elsewhere.
 void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics& metrics,
-                         bool shrinkX = false, bool shrinkY = false);
+                         const AlignedAxes* byCaller = nullptr);
+
+// One axis of a box between two offsets, on any one scale: what the offsets
+// leave, the containing block round it, and where the start side is.
+struct AlignedSpan {
+    float lo = 0, hi = 0;
+    float blockLo = 0, blockHi = 0;
+    float anchorMid = 0;
+    bool endFirst = false;   // the start side is the high one
+};
+// Where in it a margin box of this size starts: its alignment, held inside the
+// containing block (css-align-3 §4.4).
+float placeAligned(const css::SelfAlignment& align, const AlignedSpan& span, float boxSize);
 
 // Where a laid-out child of a flex or grid container has its margin edge, in the
 // container's content box, when its offsets are auto (static_align.cpp). False,

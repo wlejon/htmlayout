@@ -33,7 +33,7 @@ bool isDeclarationSupported(std::string prop, std::string value) {
     // Displays a page may write and that are laid out as something else.
     toLower(value);
     if (prop == "display")
-        return value.rfind("ruby", 0) != 0 && value != "run-in" && value != "subgrid";
+        return (value.rfind("ruby", 0) != 0 || value == "ruby" || value == "ruby-text") && value != "run-in" && value != "subgrid";
     return true;
 }
 
@@ -140,14 +140,20 @@ struct SupportsEvaluator {
             std::transform(func.begin(), func.end(), func.begin(),
                            [](unsigned char c) { return (char)std::tolower(c); });
             int depth = 0;
+            const size_t open = pos;
+            size_t close = s.size();
+            char quote = 0;
             while (pos < s.size()) {
-                if (s[pos] == '(') depth++;
-                else if (s[pos] == ')' && --depth == 0) { pos++; break; }
+                const char c = s[pos];
+                if (c == '\\') { pos = std::min(pos + 2, s.size()); continue; }
+                if (quote) { if (c == quote) quote = 0; }
+                else if (c == '"' || c == '\'') quote = c;
+                else if (c == '(') depth++;
+                else if (c == ')' && --depth == 0) { close = pos++; break; }
                 pos++;
             }
-            // selector(...) probes pass (we support the selector engine);
-            // other functions are unknown → false.
-            ok = (func == "selector");
+            // Functions other than selector() are unknown: false.
+            ok = func == "selector" && supportsSelector(s.substr(open + 1, close - open - 1));
             return true;
         }
         return false;

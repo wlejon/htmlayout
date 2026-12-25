@@ -3,6 +3,7 @@
 #include "layout/block_internal.h"
 #include "layout/replaced_size.h"
 #include "layout/text.h"
+#include "layout/text_breaks.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -21,54 +22,13 @@ float resolveFlexDim(const std::string& value, float available, float fontSize) 
     return resolveLength(value, available, fontSize);
 }
 
-// The flex base size of a replaced item with a ratio whose main size is auto
-// (CSS Flexbox §9.2 step 3B): its cross size through the ratio where that is
-// definite, stretched in a single line included, else its natural size within
-// the cross limits. An automatic minimum is the same size.
-void sizeMediaItem(LayoutNode* container, FlexItem& item, bool isRow, float ratio, float mainAvailable,
-                   float crossAvailable, float fontSize, bool minMainAuto) {
-    LayoutNode* n = item.node;
-    const Edges pad = resolveEdges(n, kPaddingProps, mainAvailable, fontSize);
-    const Edges bor = resolveBorders(n, mainAvailable, fontSize);
-    const Edges& margin = n->box.margin;
-    const float edgesH = pad.left + pad.right + bor.left + bor.right;
-    const float edgesV = pad.top + pad.bottom + bor.top + bor.bottom;
-    const float edgesCross = isRow ? edgesV : edgesH, edgesMain = isRow ? edgesH : edgesV;
-    const bool borderBox = styleVal(n, Prop::BoxSizing) == "border-box";
-    const auto cross = [&](Prop p) {
-        const std::string& v = styleVal(n, p);
-        if (crossAvailable <= 0.0f && v.find('%') != std::string::npos) return -1.0f;
-        const float px = resolveFlexDim(v, crossAvailable, fontSize);
-        return borderBox && px >= 0 ? std::max(0.0f, px - edgesCross) : px;
-    };
-    const float lo = std::max(0.0f, cross(isRow ? Prop::MinHeight : Prop::MinWidth));
-    float hi = cross(isRow ? Prop::MaxHeight : Prop::MaxWidth);
-    if (hi >= 0) hi = std::max(hi, lo);
-
-    float size = cross(isRow ? Prop::Height : Prop::Width);
-    if (size < 0 && crossAvailable > 0) {
-        const std::string& self = styleVal(n, Prop::AlignSelf);
-        const std::string& align = self.empty() || self == "auto" ? styleVal(container, Prop::AlignItems) : self;
-        const std::string& wrap = styleVal(container, Prop::FlexWrap);
-        const bool autoMargin = styleVal(n, isRow ? Prop::MarginTop : Prop::MarginLeft) == "auto" ||
-                                styleVal(n, isRow ? Prop::MarginBottom : Prop::MarginRight) == "auto";
-        if (!autoMargin && (align.empty() || align == "normal" || align == "stretch") &&
-            (wrap.empty() || wrap == "nowrap")) {
-            const float margins = isRow ? margin.top + margin.bottom : margin.left + margin.right;
-            size = std::max(0.0f, crossAvailable - margins - edgesCross);
-        }
+bool hasPercentHeightChild(LayoutNode* n) {
+    for (const LayoutNode* child : getLayoutChildren(n)) {
+        if (child->isTextNode()) continue;
+        for (Prop p : {Prop::Height, Prop::MinHeight, Prop::MaxHeight})
+            if (styleVal(child, p).find('%') != std::string::npos) return true;
     }
-    if (size < 0) {
-        float w = 0, h = 0;
-        n->intrinsicSize(w, h, isRow ? mainAvailable : crossAvailable);
-        size = isRow ? w / ratio : w;
-    }
-    if (hi >= 0) size = std::min(size, hi);
-    size = std::max(size, lo);
-    item.flexBasis = (isRow ? size * ratio : size / ratio) + edgesMain;
-    if (!minMainAuto) return;
-    item.colAutoMinPending = false;
-    item.minMain = item.maxMain >= 0 ? std::min(item.flexBasis, item.maxMain) : item.flexBasis;
+    return false;
 }
 
 } // namespace
@@ -107,9 +67,11 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     LayoutNode* n = item->node;
     if (item->preStretched) return;
     const float naturalH = item->crossSize - n->box.margin.top - n->box.margin.bottom - vExtra;
+    // At its natural height its contents stand as they are, reused ones too
+    // (they were laid out at it, or would not have been), but for percentages
+    // of the height, which only now is one.
     const bool grew = stretchCross > naturalH + 0.01f;
-    const bool reused = n->lastLayoutPass != currentLayoutPass();
-    if (!grew && !reused) return;
+    if (!grew && !hasPercentHeightChild(n)) return;
     const float contentW = n->box.contentRect.width;
     const float availW = item->finalMain;
     n->availableHeight = stretchCross + vExtra;
@@ -200,9 +162,10 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
     const std::string& fontFamily = styleVal(container, Prop::FontFamily);
     const std::string& fontWeight = styleVal(container, Prop::FontWeight);
     FontFeatureScope features(metrics, fontFeaturesOf(container));
+    const std::string& transform = styleVal(container, Prop::TextTransform);
     const std::string shaped = applyTextTransform(
-        collapsedFlexLineText(content, styleVal(container, Prop::WhiteSpace)),
-        styleVal(container, Prop::TextTransform));
+        collapsedFlexLineText(content, styleVal(container, Prop::WhiteSpace)), transform,
+        transformContextOf(text, transform));
     text->box.contentRect.width = metrics.measureWidth(shaped, fontFamily, fontSize, fontWeight);
     text->box.contentRect.height = metrics.lineHeight(fontFamily, fontSize, fontWeight);
     if (!widestWord) return true;
@@ -228,14 +191,15 @@ float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, flo
     const bool wraps = !(ws == "nowrap" || ws == "pre");
     const std::string& fontFamily = styleVal(container, Prop::FontFamily);
     const std::string& fontWeight = styleVal(container, Prop::FontWeight);
-    // One line's height, as collectAndMeasureFlexItems measured it.
+    // One line's height, as measureFlexItems measured it.
     const float lineH = metrics.lineHeight(fontFamily, fontSize, fontWeight);
     box.contentRect.width = width;
     box.contentRect.height = lineH;
     if (!wraps || width + kFitSlack >= natural || width <= 0) return lineH;
     FontFeatureScope features(metrics, fontFeaturesOf(container));
-    const std::string shaped = applyTextTransform(collapsedFlexLineText(text->textContent(), ws),
-                                                  styleVal(container, Prop::TextTransform));
+    const std::string& transform = styleVal(container, Prop::TextTransform);
+    const std::string shaped = applyTextTransform(collapsedFlexLineText(text->textContent(), ws), transform,
+                                                  transformContextOf(text, transform));
     const auto lines = breakTextIntoRuns(shaped, width, fontFamily, fontSize, fontWeight, ws, metrics,
                                          styleVal(container, Prop::OverflowWrap),
                                          styleVal(container, Prop::WordBreak));
@@ -278,229 +242,6 @@ float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, Tex
     float nat = metrics.naturalHeight(fam, fs, wt);
     float asc = metrics.ascent(fam, fs, wt);
     return top + std::floor((lh - nat) * 0.5f) + asc;
-}
-
-void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
-                                float containerMain, float mainAvailable,
-                                float childAvailableHeight, bool columnAutoHeight,
-                                TextMetrics& metrics, std::vector<FlexItem>& items) {
-    const LayoutNode* legend = fieldsetLegendOf(node);
-    for (auto* child : getLayoutChildren(node)) {
-        if (child == legend) continue;
-        if (child->isTextNode()) {
-            float widestWord = 0.0f;
-            if (!measureTextItem(node, child, fontSize, metrics, isRow ? &widestWord : nullptr)) continue;
-
-            FlexItem item;
-            item.node = child;
-            item.flexGrow = 0;
-            item.flexShrink = 1;
-            item.flexBasis = isRow ? child->box.contentRect.width : child->box.contentRect.height;
-            item.minMain = widestWord;
-            item.maxMain = -1;
-            item.order = 0;
-            items.push_back(item);
-            continue;
-        }
-        child->viewportHeight = node->viewportHeight;
-        child->availableHeight = childAvailableHeight;
-        auto& cs = child->computedStyle();
-        if (styleVal(child, Prop::Display) == "none") {
-            clearHiddenBox(child);
-            continue;
-        }
-        const std::string& childPos = styleVal(child, Prop::Position);
-        if (childPos == "absolute" || childPos == "fixed") continue;
-
-        FlexItem item;
-        item.node = child;
-        float childFontSize = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-        if (childFontSize <= 0) childFontSize = fontSize;
-
-        item.flexGrow = resolveLength(styleVal(child, Prop::FlexGrow), 0, childFontSize);
-        item.flexShrink = resolveLength(styleVal(child, Prop::FlexShrink), 0, childFontSize);
-        if (item.flexShrink < 0) item.flexShrink = 1.0f;
-        const float rawOrder = resolveLength(styleVal(child, Prop::Order), 0, childFontSize);
-        if (!std::isfinite(rawOrder)) item.order = 0;
-        else if (rawOrder > static_cast<float>(INT_MAX / 2)) item.order = INT_MAX / 2;
-        else if (rawOrder < static_cast<float>(INT_MIN / 2)) item.order = INT_MIN / 2;
-        else item.order = static_cast<int>(rawOrder);
-
-        child->box.margin = resolveEdges(child, kMarginProps, containerMain, childFontSize);
-
-        const std::string& basis = styleVal(child, Prop::FlexBasis);
-        bool basisFromMainDim = false;
-        if (basis == "auto" || basis.empty()) {
-            float dim = resolveFlexDim(styleVal(child, isRow ? Prop::Width : Prop::Height),
-                                       mainAvailable, childFontSize);
-            item.flexBasis = dim >= 0 ? dim : -1.0f;
-            basisFromMainDim = (dim >= 0);
-        } else {
-            item.flexBasis = resolveLength(basis, mainAvailable, childFontSize);
-            basisFromMainDim = (item.flexBasis >= 0);
-        }
-        float contentBoxEdges = 0;
-        if (styleVal(child, Prop::BoxSizing) != "border-box") {
-            float& edges = contentBoxEdges;
-            if (isRow) {
-                edges += resolveLength(styleVal(child, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                         resolveLength(styleVal(child, Prop::PaddingRight), mainAvailable, childFontSize);
-                if (styleVal(child, Prop::BorderLeftStyle) != "none")
-                    edges += resolveLength(styleVal(child, Prop::BorderLeftWidth), mainAvailable, childFontSize);
-                if (styleVal(child, Prop::BorderRightStyle) != "none")
-                    edges += resolveLength(styleVal(child, Prop::BorderRightWidth), mainAvailable, childFontSize);
-            } else {
-                edges += resolveLength(styleVal(child, Prop::PaddingTop), mainAvailable, childFontSize) +
-                         resolveLength(styleVal(child, Prop::PaddingBottom), mainAvailable, childFontSize);
-                if (styleVal(child, Prop::BorderTopStyle) != "none")
-                    edges += resolveLength(styleVal(child, Prop::BorderTopWidth), mainAvailable, childFontSize);
-                if (styleVal(child, Prop::BorderBottomStyle) != "none")
-                    edges += resolveLength(styleVal(child, Prop::BorderBottomWidth), mainAvailable, childFontSize);
-            }
-        }
-        if (basisFromMainDim) item.flexBasis += contentBoxEdges;
-
-        const std::string& minMainVal =
-            styleVal(child, isRow ? Prop::MinWidth : Prop::MinHeight);
-        bool minMainAuto = (minMainVal == "auto" || minMainVal.empty());
-        if (isRow) {
-            item.minMain = minMainAuto ? -1.0f : resolveFlexDim(minMainVal, mainAvailable, childFontSize);
-            item.maxMain = resolveFlexDim(styleVal(child, Prop::MaxWidth), mainAvailable, childFontSize);
-        } else {
-            item.minMain = minMainAuto ? -1.0f : resolveFlexDim(minMainVal, mainAvailable, childFontSize);
-            item.maxMain = resolveFlexDim(styleVal(child, Prop::MaxHeight), mainAvailable, childFontSize);
-        }
-        if (item.minMain >= 0) item.minMain += contentBoxEdges;
-        if (item.maxMain >= 0) item.maxMain += contentBoxEdges;
-        // `min-width: min-content | max-content | fit-content` on a row item:
-        // the floor is its content's own width (fit-content's floor is its
-        // min-content), plus padding and border. resolveLength reads a keyword
-        // as 0, which let `flex: 1 1 0` squeeze a button's label under its edge.
-        if (isRow && isIntrinsicSizingKeyword(minMainVal)) {
-            float content = minMainVal == "max-content" ? computeMaxContentWidth(item.node, metrics)
-                                                        : computeMinContentWidth(item.node, metrics);
-            float ph = resolveLength(styleVal(child, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                       resolveLength(styleVal(child, Prop::PaddingRight), mainAvailable, childFontSize);
-            Edges bEdges = resolveBorders(item.node, mainAvailable, childFontSize);
-            item.minMain = content + ph + bEdges.left + bEdges.right;
-            if (item.maxMain >= 0 && item.minMain > item.maxMain) item.minMain = item.maxMain;
-        }
-        if (minMainAuto && isRow) {
-            const std::string& overflow = styleVal(child, Prop::OverflowX);
-            if (overflow == "visible" || overflow.empty()) {
-                float minContent = computeMinContentWidth(item.node, metrics);
-                float ph = resolveLength(styleVal(child, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                           resolveLength(styleVal(child, Prop::PaddingRight), mainAvailable, childFontSize);
-                Edges bEdges = resolveBorders(item.node, mainAvailable, childFontSize);
-                float bh = bEdges.left + bEdges.right;
-                item.minMain = minContent + ph + bh;
-                const std::string& wProp = styleVal(child, Prop::Width);
-                if (!isIntrinsicSizingKeyword(wProp)) {
-                    float specMain = resolveFlexDim(wProp, mainAvailable, childFontSize);
-                    if (specMain >= 0) {
-                        if (styleVal(child, Prop::BoxSizing) != "border-box")
-                            specMain += ph + bh;
-                        if (item.minMain > specMain) item.minMain = specMain;
-                    }
-                }
-                if (item.maxMain >= 0 && item.minMain > item.maxMain)
-                    item.minMain = item.maxMain;
-            }
-        } else if (minMainAuto && !isRow) {
-            const std::string& overflow = styleVal(child, Prop::OverflowY);
-            if (overflow == "visible" || overflow.empty())
-                item.colAutoMinPending = true;
-        }
-        if (item.minMain < 0) item.minMain = 0;
-        if (item.flexBasis < 0) {
-            if (const float ratio = replacedRatio(child); ratio > 0) {
-                const float cross = !isRow ? containerMain
-                    : childAvailableHeight > 0 ? childAvailableHeight : node->box.contentRect.height;
-                sizeMediaItem(node, item, isRow, ratio, mainAvailable, cross, childFontSize, minMainAuto);
-            }
-        }
-
-        items.push_back(item);
-    }
-
-    std::stable_sort(items.begin(), items.end(),
-        [](const FlexItem& a, const FlexItem& b) { return a.order < b.order; });
-
-    auto measureOuterMain = [&](FlexItem& item) -> float {
-        if (item.node->box.dirty || !(item.node->measuredAtW == containerMain) ||
-            !(item.node->cachedAvailHeight == item.node->availableHeight)) {
-            layoutNode(item.node, containerMain, metrics);
-            item.node->measuredAtW = containerMain;
-            item.node->measuredOuterMain =
-                item.node->box.contentRect.height +
-                item.node->box.padding.top + item.node->box.padding.bottom +
-                item.node->box.border.top + item.node->box.border.bottom;
-        }
-        return item.node->measuredOuterMain;
-    };
-
-    for (auto& item : items) {
-        if (item.flexBasis >= 0) {
-            item.hypotheticalMain = item.flexBasis;
-            if (columnAutoHeight && item.flexGrow > 0 && !item.node->isTextNode()) {
-                item.contentMain = measureOuterMain(item);
-                if (item.maxMain >= 0 && item.contentMain > item.maxMain)
-                    item.contentMain = item.maxMain;
-            }
-            if (item.hypotheticalMain == 0 && !item.node->isTextNode()) {
-                auto& cs = item.node->computedStyle();
-                if (styleVal(item.node, Prop::BoxSizing) == "border-box") {
-                    float childFontSize = resolveLength(styleVal(item.node, Prop::FontSize), fontSize, fontSize);
-                    if (childFontSize <= 0) childFontSize = fontSize;
-                    float edges = 0;
-                    if (isRow) {
-                        edges += resolveLength(styleVal(item.node, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                                 resolveLength(styleVal(item.node, Prop::PaddingRight), mainAvailable, childFontSize);
-                        if (styleVal(item.node, Prop::BorderLeftStyle) != "none")
-                            edges += resolveLength(styleVal(item.node, Prop::BorderLeftWidth), mainAvailable, childFontSize);
-                        if (styleVal(item.node, Prop::BorderRightStyle) != "none")
-                            edges += resolveLength(styleVal(item.node, Prop::BorderRightWidth), mainAvailable, childFontSize);
-                    } else {
-                        edges += resolveLength(styleVal(item.node, Prop::PaddingTop), mainAvailable, childFontSize) +
-                                 resolveLength(styleVal(item.node, Prop::PaddingBottom), mainAvailable, childFontSize);
-                        if (styleVal(item.node, Prop::BorderTopStyle) != "none")
-                            edges += resolveLength(styleVal(item.node, Prop::BorderTopWidth), mainAvailable, childFontSize);
-                        if (styleVal(item.node, Prop::BorderBottomStyle) != "none")
-                            edges += resolveLength(styleVal(item.node, Prop::BorderBottomWidth), mainAvailable, childFontSize);
-                    }
-                    item.hypotheticalMain = edges;
-                }
-            }
-        } else {
-            if (isRow) {
-                float intrinsic = computeMaxContentWidth(item.node, metrics);
-                auto& cs = item.node->computedStyle();
-                float childFontSize = resolveLength(styleVal(item.node, Prop::FontSize), fontSize, fontSize);
-                if (childFontSize <= 0) childFontSize = fontSize;
-                float ph = resolveLength(styleVal(item.node, Prop::PaddingLeft), mainAvailable, childFontSize) +
-                           resolveLength(styleVal(item.node, Prop::PaddingRight), mainAvailable, childFontSize);
-                Edges bEdges = resolveBorders(item.node, mainAvailable, childFontSize);
-                float bh = bEdges.left + bEdges.right;
-                item.hypotheticalMain = intrinsic + ph + bh;
-                if (item.hypotheticalMain > mainAvailable)
-                    item.hypotheticalMain = mainAvailable;
-                if (item.node->box.dirty || std::isnan(item.node->cachedAvailWidth))
-                    layoutNode(item.node, item.hypotheticalMain, metrics);
-            } else {
-                item.hypotheticalMain = measureOuterMain(item);
-                if (item.colAutoMinPending && item.hypotheticalMain > item.minMain) {
-                    item.minMain = item.hypotheticalMain;
-                    if (item.maxMain >= 0 && item.minMain > item.maxMain)
-                        item.minMain = item.maxMain;
-                }
-            }
-        }
-        item.baseMain = item.hypotheticalMain;
-        if (item.maxMain >= 0 && item.hypotheticalMain > item.maxMain)
-            item.hypotheticalMain = item.maxMain;
-        if (item.hypotheticalMain < item.minMain)
-            item.hypotheticalMain = item.minMain;
-    }
 }
 
 void resolveFlexibleLineLengths(FlexLine& line, float mainAvailable, float gapMain, bool isRow) {

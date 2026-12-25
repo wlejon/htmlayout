@@ -6,6 +6,7 @@
 #include <functional>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 namespace htmlayout::css {
 
@@ -16,12 +17,28 @@ struct ElementRef {
     virtual std::string_view tagName() const = 0;
     // Whether the element is of the MathML namespace, whatever its name.
     virtual bool isMathML() const { return false; }
+    // Whether it is of the namespace `uri` (@namespace, `svg|a`).
+    virtual bool inNamespace(std::string_view uri) const {
+        return uri == (isMathML() ? "http://www.w3.org/1998/Math/MathML" : "http://www.w3.org/1999/xhtml");
+    }
+    // The value of its attribute `name` of the namespace `uri`, or false.
+    virtual bool attributeInNamespace(std::string_view /*uri*/, std::string_view /*name*/, std::string& /*value*/) const {
+        return false;
+    }
     virtual std::string_view id() const = 0;
     virtual std::string_view className() const = 0;
     virtual std::string_view getAttribute(std::string_view name) const = 0;
     virtual bool hasAttribute(std::string_view name) const = 0;
     virtual ElementRef* parent() const = 0;
     virtual std::span<ElementRef* const> children() const = 0;
+    // Its parent's children, it among them at childIndex(). A consumer whose
+    // parent() leaves a tree (a shadow root's child has the host) overrides it.
+    virtual std::span<ElementRef* const> siblings() const {
+        const ElementRef* p = parent();
+        return p ? p->children() : std::span<ElementRef* const>{};
+    }
+    // The elements at the top of its shadow tree, what `:host:has()` looks in.
+    virtual std::span<ElementRef* const> shadowChildren() const { return {}; }
     // :empty — true if the element has any text node child (even whitespace-only,
     // matching browser behavior). Elements are reported via children().
     virtual bool hasTextChildren() const { return false; }
@@ -59,12 +76,18 @@ struct ElementRef {
     // :modal — the element is in the top layer in a state that makes the rest
     // of the document inert (a dialog opened with showModal(), fullscreen).
     virtual bool isModal() const { return false; }
+    // :fullscreen — its fullscreen flag is set.
+    virtual bool isFullscreen() const { return false; }
     // :popover-open — a popover that is shown.
     virtual bool isPopoverOpen() const { return false; }
     // :active-view-transition and :active-view-transition-type() — the root
     // of a document with a view transition, and whether it is of a type.
     virtual bool inActiveViewTransition() const { return false; }
     virtual bool hasViewTransitionType(std::string_view /*type*/) const { return false; }
+
+    // The other states a pseudo-class is named for: `paused`, `muted`,
+    // `target-current`...
+    virtual bool isInState(std::string_view /*name*/) const { return false; }
 
     virtual bool isDefault() const { return false; }    // :default
     virtual bool isAutofilled() const { return false; } // :autofill
@@ -171,8 +194,18 @@ struct CompoundSelector; // forward declaration for selectorListArg
 struct RelativeSelector; // forward declaration for :has() arguments
 struct SelectorChain;    // forward declaration for chainListArg
 
+// What a type or attribute selector asks of the namespace.
+enum class NamespaceTest { Any, None, Uri };
+
+// The @namespace rules of a sheet.
+struct SelectorNamespaces {
+    bool hasDefault = false;
+    std::string defaultUri;
+    std::vector<std::pair<std::string, std::string>> prefixes;  // prefix, uri; a later one replaces
+};
+
 struct SimpleSelector {
-    SimpleSelectorType type;
+    SimpleSelectorType type = SimpleSelectorType::Universal;
     std::string value;          // tag name, class, id, pseudo name
     // Attribute selector fields
     std::string attrName;
@@ -187,9 +220,9 @@ struct SimpleSelector {
     std::vector<SimpleSelector> notArg;
     // :host() / :host-context() argument (parsed sub-selectors)
     std::vector<SimpleSelector> hostArg;
-    // :is()/:where()/:not() compound arguments
+    // :is()/:where()/:not() and :nth-child(... of) compound arguments
     std::vector<CompoundSelector> selectorListArg;
-    // :is()/:where()/:not() complex (combinator-containing) arguments
+    // the complex ones of those (combinator-containing) arguments
     std::vector<SelectorChain> chainListArg;
     // :has() arguments (relative selectors: lead combinator + complex selector)
     std::vector<RelativeSelector> relativeArgs;
@@ -200,7 +233,12 @@ struct SimpleSelector {
     // ::view-transition-group() and its kin: the name (`*` for any), then the
     // classes. :active-view-transition-type(): the types. :state(): its name.
     // :dir(): the direction. :lang(): the language ranges, in lower case.
+    // ::scroll-button(): the side. :heading(): the levels.
     std::vector<std::string> identArgs;
+    // [attr=val s]: letter case counts whatever the attribute.
+    bool attrCaseSensitive = false;
+    NamespaceTest nsTest = NamespaceTest::Any;
+    std::string nsUri;
 };
 
 struct CompoundSelector {
@@ -247,15 +285,42 @@ struct Selector {
 // Parse a selector string into a Selector
 Selector parseSelector(const std::string& text);
 
-// Parse a comma-separated selector list (invalid entries skipped, for CSS sheets)
-std::vector<Selector> parseSelectorList(const std::string& text);
+// Parse a comma-separated selector list, leaving out what is not a selector
+// (the parser drops a rule whose own list holds one: nesting joins a rule's
+// selectors with its parent's, and `.a::before .b` is only never matched).
+std::vector<Selector> parseSelectorList(const std::string& text, const SelectorNamespaces* namespaces = nullptr);
 
 // Parse a comma-separated selector list strictly for DOM APIs (querySelector,
 // matches, closest). Returns false if the list or any entry is invalid CSS.
-bool parseSelectorListChecked(const std::string& text, std::vector<Selector>& out);
+bool parseSelectorListChecked(const std::string& text, std::vector<Selector>& out,
+                              const SelectorNamespaces* namespaces = nullptr);
+
+// The list as the CSSOM writes it (CSSOM §5.2), or false when it is not one.
+// `nested`: that of a rule inside another, where `&` and a leading combinator
+// may stand; `relative`: one that has neither gets the `& ` it stands for.
+bool canonicalSelectorList(const std::string& text, std::string& out, const SelectorNamespaces* namespaces = nullptr,
+                           bool nested = false, bool relative = false);
+bool isSelectorList(const std::string& text, const SelectorNamespaces* namespaces = nullptr, bool nested = false);
+
+// @supports selector(text): one selector, every part of which is known.
+bool supportsSelector(const std::string& text);
 
 // Calculate specificity for a selector
 uint32_t calculateSpecificity(const std::string& selector);
+
+// While it lives, what is matched is of a sheet of the shadow tree `scope`
+// (null: of no shadow tree): the tree ends at its host, which is featureless
+// there, matched by :host and :host-context() alone (CSS Scoping 1 §3.2.1).
+class ShadowScopeGuard {
+public:
+    explicit ShadowScopeGuard(const void* scope);
+    ~ShadowScopeGuard();
+    ShadowScopeGuard(const ShadowScopeGuard&) = delete;
+    ShadowScopeGuard& operator=(const ShadowScopeGuard&) = delete;
+
+private:
+    const void* before_;
+};
 
 // Match a single simple selector, compound, or chain against an element
 bool matchSimple(const SimpleSelector& ss, const ElementRef& elem);

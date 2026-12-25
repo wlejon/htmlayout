@@ -6,6 +6,7 @@
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
+#include "layout/text_breaks.h"
 #include "layout/bidi_line.h"
 #include <algorithm>
 #include <cctype>
@@ -249,7 +250,8 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
             auto runs = breakTextIntoRuns(
                 std::string(child->textContent()), contentAvail,
                 fontFamily, fontSize, fontWeight, whiteSpace, metrics,
-                owrap, wbreak, ls, ws, styleVal(node, Prop::TextTransform));
+                owrap, wbreak, ls, ws, styleVal(node, Prop::TextTransform),
+                transformContextOf(child, styleVal(node, Prop::TextTransform)));
 
             // Fresh layout pass: clear any previously placed runs so we don't
             // accumulate stale geometry from the prior layout.
