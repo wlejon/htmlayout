@@ -1,4 +1,16 @@
+# The English hyphenation patterns, compiled in: the lines of the TeX file that
+# are a pattern or a word.
+set(pattern_file hyph-en-us.tex)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/${pattern_file}")
+file(STRINGS "data/${pattern_file}" pattern_copyright REGEX "^% copyright: ")
+string(REPLACE "% copyright: " "" pattern_copyright "${pattern_copyright}")
+file(STRINGS "data/${pattern_file}" pattern_list REGEX "^[a-z0-9.-]+$")
+list(TRANSFORM pattern_list REPLACE "^.+$" "    \"\\0\\\\n\"")
+list(JOIN pattern_list "\n" pattern_lines)
+configure_file(data/hyphen_patterns.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/hyphen_patterns.cpp" @ONLY)
+
 add_library(htmlayout_layout STATIC
+    "${CMAKE_CURRENT_BINARY_DIR}/hyphen_patterns.cpp"
     box.cpp
     box_rules.cpp
     anchor_place.cpp

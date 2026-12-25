@@ -222,6 +222,12 @@ void testTextRules() {
     cjkFeatures();
     lineEdges();
 
+    for (const char* word : {"grand-moth-er", "gath-er-ing", "re-spect-able", "par-tic-u-lar", "ex-traor-di-nary",
+                             "hy-phen-ation", "present", "ta-ble", "through"}) {
+        std::string whole(word);
+        std::erase(whole, '-');
+        same(divided(whole, "en"), word, "English");
+    }
     same(divided("caracol", "es"), "ca-ra-col", "Spanish");
     same(divided("instrucción", "es"), "ins-truc-ción", "Spanish clusters");
     same(divided("pasta", "it"), "pa-sta", "Italian s and a consonant");

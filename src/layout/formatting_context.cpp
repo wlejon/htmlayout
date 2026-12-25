@@ -448,6 +448,13 @@ RelativeShift relativeShift(const LayoutNode* node, float width, float height, f
     return s;
 }
 
+void moveOnLine(LayoutNode* node, float width, float fontSize) {
+    if (styleVal(node, Prop::Position) != "relative") return;
+    const RelativeShift d = relativeShift(node, width, node->availableHeight > 0 ? node->availableHeight : -1.0f, fontSize);
+    node->box.contentRect.x += d.x;
+    node->box.contentRect.y += d.y;
+}
+
 void centerButtonContent(LayoutNode* node, float flowHeight) {
     if (!node || node->isTextNode()) return;
     const std::string_view tag = node->tagName();

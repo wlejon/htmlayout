@@ -69,7 +69,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 - **Block formatting context**: vertical flow, margin collapsing, floats (`left`, `right`, `clear`).
 - **Inline formatting context**: line wrapping, text alignment (`left`, `right`, `center`, `justify`), `text-overflow: ellipsis`, `overflow-wrap`, `word-break`, `white-space`, `text-indent`, `letter-spacing`, `word-spacing`.
-- **Breaks inside words**: `hyphens` (`auto` divides English by built-in rules, other languages only at soft hyphens), `hyphenate-character`, `hyphenate-limit-chars`, `line-break`, `word-break: keep-all | auto-phrase`, zero width spaces.
+- **Breaks inside words**: `hyphens` (`auto` divides English by TeX's patterns, some forty other languages by which consonants may begin a syllable, and the rest only at soft hyphens), `hyphenate-character`, `hyphenate-limit-chars`, `line-break`, `word-break: keep-all | auto-phrase`, zero width spaces.
 - **Parts of a block's text**: `::first-letter` (in flow, floated or with `initial-letter`) and `::first-line`, whose styles the consumer supplies through `LayoutNode::partStyle`; `hanging-punctuation`; room for `text-emphasis` marks.
 - **Flexbox**: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-content`, baseline alignment, grow/shrink, `gap`, `order`.
 - **CSS Grid**: templates with `fr` units and `minmax()`, `grid-template-areas`, `span N`, 1-based line placement, `grid-auto-flow`, `grid-auto-columns`/`rows`, auto-placement, `gap`, `justify-items`, `align-items`, `justify-self`, `align-self`.

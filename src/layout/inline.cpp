@@ -501,6 +501,7 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                     item.node->box.padding.left + item.node->box.border.left;
                 item.node->box.contentRect.y = yPos + item.node->box.margin.top +
                     item.node->box.padding.top + item.node->box.border.top;
+                moveOnLine(item.node, contentAvail, fontSize);
                 if (!item.forceBreak) {
                     float extTop = yPos, extBottom = yPos + item.height;
                     if (item.sizeAscent >= 0) {

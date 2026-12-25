@@ -1,6 +1,6 @@
 // Hyphenation of the languages whose spelling tells the syllables: the
 // consonants between two vowels are shared out by which of them may begin a
-// syllable. English has rules of its own (hyphenate.cpp).
+// syllable. English goes by patterns (hyphenate.cpp).
 #include "layout/hyphenate.h"
 #include "layout/text_breaks.h"
 #include "layout/text_case.h"

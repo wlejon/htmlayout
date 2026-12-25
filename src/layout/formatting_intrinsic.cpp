@@ -146,13 +146,15 @@ static float measureUnbreakableRun(std::string_view text, bool collapse,
     return w;
 }
 
-// Is this box's content one line that cannot break: `white-space: nowrap` text
-// and plain inline boxes of it, with no <br>? Then its min-content width is the
-// whole line, not its widest piece: there is no break between
-// `<span>name</span><span>kind</span>` in a nowrap cell any more than inside
-// either of them.
-static bool isOneUnbreakableLine(LayoutNode* node) {
-    if (styleVal(node, Prop::WhiteSpace) != "nowrap") return false;
+static bool isBr(const LayoutNode* n) { return n->tagName() == "br" || n->tagName() == "BR"; }
+
+// Does this box's content break only where a <br> or a kept newline says so:
+// `white-space: nowrap` or `pre` text and plain inline boxes of it? Then its
+// min-content width is its widest line, not its widest piece: there is no break
+// between `<span>name</span><span>kind</span>` in a nowrap cell any more than
+// inside either of them.
+static bool hasUnbreakableLines(LayoutNode* node) {
+    if (!whiteSpaceForbidsWrap(styleVal(node, Prop::WhiteSpace))) return false;
     const std::string& d = styleVal(node, Prop::Display);
     if (d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid") return false;
     for (auto* child : getLayoutChildren(node)) {
@@ -163,10 +165,10 @@ static bool isOneUnbreakableLine(LayoutNode* node) {
         const std::string& fl = styleVal(child, Prop::Float);
         if (fl == "left" || fl == "right") return false;
         if (styleVal(child, Prop::Display) != "inline") return false;
-        if (child->tagName() == "br" || child->tagName() == "BR") return false;
+        if (isBr(child)) continue;
         float iw = 0, ih = 0;
         if (child->intrinsicSize(iw, ih, 0.0f)) return false;
-        if (!isOneUnbreakableLine(child)) return false;
+        if (!hasUnbreakableLines(child)) return false;
     }
     return true;
 }
@@ -415,7 +417,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         if (d == "grid" || d == "inline-grid") return gridIntrinsicWidth(node, metrics, false);
     }
 
-    if (isOneUnbreakableLine(node)) return computeMaxContentWidthImpl(node, metrics);
+    if (hasUnbreakableLines(node)) return computeMaxContentWidthImpl(node, metrics);
 
     float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;
@@ -559,6 +561,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
 
 static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
+    node->maxContentFirstLineW = node->maxContentLastLineW = -1.0f;
     if (math::isMathRoot(node)) return math::mathContentWidth(node, metrics);
 
     // Replaced elements report their own content width via intrinsicSize().
@@ -641,6 +644,15 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         lineRunMax = std::max(lineRunMax, lineRun);
     };
 
+    // A <br> or a kept newline ends the line: the first one, whose indent
+    // differs, and the widest of the others.
+    float firstLine = -1.0f, laterLines = 0.0f;
+    auto endLine = [&] {
+        if (firstLine < 0.0f) firstLine = lineRun;
+        else laterLines = std::max(laterLines, lineRun);
+        lineRun = 0.0f;
+    };
+
     auto isWhitespaceOnly = [](std::string_view s) {
         for (char c : s) {
             if (!std::isspace(static_cast<unsigned char>(c))) return false;
@@ -667,11 +679,13 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         if (child->isTextNode()) {
             // Flex containers discard whitespace-only text nodes (CSS Flexbox §4)
             if (isFlexContainer && isWhitespaceOnly(child->textContent())) continue;
-            if (collapsingWs && isWhitespaceOnly(child->textContent())) {
+            std::string_view text = child->textContent();
+            const bool endsLines = !isFlexContainer && wsModeOuter != "nowrap" && !wsModeOuter.empty() &&
+                                   wsModeOuter != "normal" && text.find('\n') != std::string_view::npos;
+            if (collapsingWs && !endsLines && isWhitespaceOnly(text)) {
                 if (prevInlineContent) pendingSpace = spaceW;
                 continue;
             }
-            std::string_view text = child->textContent();
             // The container's white-space mode decides how the FINAL layout
             // sizes this text. When it collapses and wraps at word boundaries
             // (white-space: normal, not break-word/break-all), block.cpp lays
@@ -685,6 +699,37 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             const std::string& wsMode = styleVal(node, Prop::WhiteSpace);
             bool wordMode = wsMode.empty() || wsMode == "normal";
             float w;
+            if (endsLines) {
+                // Its first line goes on from what is before it, and what is
+                // after it goes on from its last.
+                const bool folds = wsMode == "pre-line";
+                const std::string& transform = styleVal(node, Prop::TextTransform);
+                w = 0.0f;
+                for (std::string_view rest = text;;) {
+                    const size_t end = rest.find('\n');
+                    const std::string_view line = rest.substr(0, end);
+                    const float lineW = measureUnbreakableRun(line, folds, fontFamily, fontSize, fontWeight,
+                        letterSpacing, wordSpacing, transform, metrics, transformContextOf(child, transform));
+                    if (folds && !line.empty() && prevInlineContent && std::isspace(static_cast<unsigned char>(line.front())))
+                        pendingSpace = spaceW;
+                    if (lineW > 0.0f) {
+                        addToLine(pendingSpace + lineW);
+                        pendingSpace = 0.0f;
+                        prevInlineContent = true;
+                        if (folds && std::isspace(static_cast<unsigned char>(line.back()))) pendingSpace = spaceW;
+                    }
+                    w = std::max(w, lineW);
+                    if (end == std::string_view::npos) break;
+                    endLine();
+                    pendingSpace = 0.0f;
+                    prevInlineContent = false;
+                    rest.remove_prefix(end + 1);
+                }
+                maxChildMax = std::max(maxChildMax, w);
+                sumChildMax += w;
+                ++inflowCount;
+                continue;
+            }
             if (wordMode) {
                 float mn, mx;
                 measureWordModeIntrinsics(std::string(text), fontFamily,
@@ -735,6 +780,13 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             const std::string& cpos = styleVal(child, Prop::Position);
             if (cpos == "absolute" || cpos == "fixed") continue;
             const std::string& cdisp = styleVal(child, Prop::Display);
+            if (!isFlexContainer && isBr(child)) {
+                endLine();
+                pendingSpace = 0.0f;
+                prevInlineContent = false;
+                ++inflowCount;
+                continue;
+            }
             if (cdisp == "inline-block" && isRubyText(child, node)) {
                 // Beside its base, not after it: the wider of the two counts.
                 const float text = widthContribution(child, fontSize, /*maxContent=*/true, metrics);
@@ -784,7 +836,23 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 continue;
             }
             sumChildMax += pendingSpace;
-            if (inlineLevel) addToLine(pendingSpace + childMax);
+            if (cdisp == "inline" && child->maxContentFirstLineW >= 0.0f && !isFlexContainer) {
+                // Its left edge is on its first line and its right one on its last.
+                float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
+                if (fs <= 0.0f) fs = fontSize;
+                const Edges border = resolveBorders(child, 0.0f, fs);
+                const float left = border.left + resolveLength(styleVal(child, Prop::PaddingLeft), 0, fs) +
+                                   resolveLength(styleVal(child, Prop::MarginLeft), 0, fs);
+                const float right = border.right + resolveLength(styleVal(child, Prop::PaddingRight), 0, fs) +
+                                    resolveLength(styleVal(child, Prop::MarginRight), 0, fs);
+                addToLine(pendingSpace + child->maxContentFirstLineW + left);
+                endLine();
+                addToLine(childMax - left - right);   // the widest between them
+                endLine();
+                addToLine(child->maxContentLastLineW + right);
+            } else if (inlineLevel) {
+                addToLine(pendingSpace + childMax);
+            }
             pendingSpace = 0.0f;
             prevInlineContent = inlineLevel;
             maxChildMax = std::max(maxChildMax, childMax);
@@ -817,6 +885,14 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         }
         if (childCount > 1) sumChildMax += gap * (childCount - 1);
         return sumChildMax;
+    }
+    // Lines that end where the content says: the widest, beside the floats.
+    if (allInline && firstLine >= 0.0f) {
+        node->maxContentFirstLineW = firstLine;
+        node->maxContentLastLineW = lineRun;
+        endLine();
+        const IntrinsicIndent indents = intrinsicIndentOf(node, fontSize);
+        return std::max(0.0f, std::max(firstLine + indents.first, laterLines + indents.rest) + floatRunMax);
     }
     // Pure inline formatting context: all in-flow children share one line,
     // so max-content is their combined width, not the widest single piece.

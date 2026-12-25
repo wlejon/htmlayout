@@ -251,13 +251,14 @@ bool ItemCollector::hasContent() const {
 
 // The last content item ends in collapsible white space, so white space that
 // follows (across element boundaries) collapses into it. Nothing is kept next
-// to a float either: Chromium renders no space on either side of one.
+// to a float either: Chromium renders no space on either side of one. And none
+// begins the line after a forced break.
 bool ItemCollector::contentEndsInSpace() const {
     for (size_t i = items.size(); i-- > 0;) {
         const IFCItem& it = items[i];
         if (it.edge != 0) continue;
-        if (it.isFloat) return true;
-        if (it.isElement || it.forceBreak || it.preserved) return false;
+        if (it.isFloat || it.forceBreak) return true;
+        if (it.isElement || it.preserved) return false;
         return !it.text.empty() &&
                std::isspace(static_cast<unsigned char>(it.text.back()));
     }
@@ -284,6 +285,20 @@ void ItemCollector::collapsedSpace(LayoutNode* child, const InlineCtx& c) {
 }
 
 void ItemCollector::forcedBreak(LayoutNode* child, const InlineCtx& c, LayoutNode* owner) {
+    // Collapsible white space before the break takes no room: it could only
+    // push the last word onto a line of its own.
+    for (size_t i = items.size(); i-- > 0;) {
+        IFCItem& last = items[i];
+        if (last.edge != 0) continue;
+        if (last.isFloat || last.isElement || last.forceBreak || last.preserved || !last.text.ends_with(' ')) break;
+        if (last.text.size() == 1) {
+            items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            last.text.pop_back();
+            last.width = std::max(0.0f, last.width - last.spaceW);
+        }
+        break;
+    }
     IFCItem brk{};
     brk.height = c.strut.lineHeight;
     brk.above = c.strut.above;
@@ -521,8 +536,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
                                : child->box.baselineOffset;
         if (visibleOv && line >= 0) {
             it.baseline = child->box.margin.top + child->box.border.top +
-                child->box.padding.top + line;
-            if (it.baseline > it.height) it.baseline = it.height;
+                child->box.padding.top + line;   // (below the box, where its lines are lower than their text)
         } else {
             it.baseline = it.height;
         }

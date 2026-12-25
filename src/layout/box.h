@@ -469,6 +469,10 @@ struct LayoutNode {
     // -1 = not computed (intrinsic widths are never negative).
     float cachedMinContentW = -1.0f;
     float cachedMaxContentW = -1.0f;
+    // With it, where a <br> or a kept newline ends a line inside: how wide its
+    // first and its last line are. What stands before and after an inline box
+    // shares those lines, not its widest one. -1 = all on one line.
+    float maxContentFirstLineW = -1.0f, maxContentLastLineW = -1.0f;
     // The width of a box whose lines run across its parent's: its block size.
     float crossContentW = -1.0f;
     // The box as its flow laid it out, where that is not left to right and

@@ -1,0 +1,14 @@
+// Made from src/layout/data/@pattern_file@ by src/layout/CMakeLists.txt.
+// @pattern_copyright@
+// Copying and distribution of this file, with or without modification, are
+// permitted in any medium without royalty provided the copyright notice and
+// this notice are preserved.
+#include <string_view>
+
+namespace htmlayout::layout {
+
+extern const std::string_view kEnglishPatterns;
+const std::string_view kEnglishPatterns =
+@pattern_lines@;
+
+} // namespace htmlayout::layout

@@ -706,6 +706,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                         item.node->box.contentRect.y = yTop + item.node->box.margin.top +
                             item.node->box.padding.top + item.node->box.border.top;
                     }
+                    moveOnLine(item.node, childAvailable, fontSize);
                 } else {
                     // Record the placed run so caret/selection geometry
                     // queries can map DOM offsets back to (x, y, w, h).
@@ -862,6 +863,8 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         float ox, oy;
         originOf(b.owner, ox, oy);
         b.node->box.contentRect = {b.x - ox, b.y - oy, b.w, b.h};
+        // (What is in it is placed from it, and so goes along.)
+        moveOnLine(b.node, childAvailable, fontSize);
         // The strip hangs its ascent above the baseline by construction; a
         // parent line aligns this element by it.
         b.node->box.baselineOffset = b.ascent;
