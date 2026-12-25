@@ -51,6 +51,15 @@ struct Matrix3D {
     void project2D(float x, float y, float z,
                    float& ox, float& oy) const;
 
+    // The point of the z = 0 plane that is seen at (x, y), project2D's inverse.
+    // False when there is none: the plane is seen edge on, or the point would
+    // be behind the eye.
+    bool unprojectToPlane(float x, float y, float& ox, float& oy) const;
+
+    // The bounds (x, y, width, height) of where a rectangle of the z = 0 plane
+    // is seen. False when some of it is not before the eye, and so has none.
+    bool projectRect(float x, float y, float w, float h, float (&out)[4]) const;
+
     // True if the matrix has only 2D-affine components (third row/col = identity,
     // no perspective). Useful to fast-path the existing 2D rendering pipeline.
     bool is2D() const;

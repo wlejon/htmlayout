@@ -135,6 +135,27 @@ static void testParseTransform2D() {
     check(mat2Eq(m, 2,0,0,2,96,0), "absolute units, then the next function");
     Matrix3D m3 = parseTransform3D("translate3d(calc(50% + 1px), 0, 0)", 100, 100);
     check(approx(m3.m[12], 51), "translate3d with calc");
+
+    // Numbers, angles and depths may be math functions too.
+    m = parseTransform("rotate(calc(0.125turn * 2)) scale(calc(1 + 1), max(1, 3))", 100, 100);
+    check(mat2Eq(m, 0,2,-3,0,0,0, 1e-3f), "calc() angle and numbers");
+    m3 = parseTransform3D("translateZ(calc(1px + 1in))", 100, 100);
+    check(approx(m3.m[14], 97), "translateZ with calc");
+}
+
+// ===== What is seen of the z = 0 plane =====
+static void testProjectPlane() {
+    printf("--- Matrix3D plane ---\n");
+    const Matrix3D m = parseTransform3D("perspective(200px) translate(10px, 5px) rotateY(60deg)", 100, 100);
+    float x, y, bx, by;
+    m.project2D(30, 40, 0, x, y);
+    check(m.unprojectToPlane(x, y, bx, by) && approx(bx, 30, 1e-2f) && approx(by, 40, 1e-2f), "there and back");
+    float r[4];
+    check(m.projectRect(0, 0, 30, 40, r) && approx(r[0] + r[2], x, 1e-2f), "a rectangle reaches as far as its corner");
+
+    check(!parseTransform3D("scale(0)", 100, 100).unprojectToPlane(0, 0, bx, by), "nothing of scale(0)");
+    const Matrix3D past = parseTransform3D("perspective(100px) translateZ(150px)", 100, 100);
+    check(!past.unprojectToPlane(10, 10, bx, by) && !past.projectRect(0, 0, 10, 10, r), "nothing behind the eye");
 }
 
 // ===== Matrix3D =====
@@ -383,6 +404,7 @@ void testTransform() {
     testMatrix2D();
     testParseTransform2D();
     testMatrix3D();
+    testProjectPlane();
     testParseTransform3D();
     testPerspective();
     testTransformOrigin();

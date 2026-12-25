@@ -4,6 +4,8 @@ add_library(htmlayout_layout STATIC
     anchor_place.cpp
     anchor_follow.cpp
     hit_lines.cpp
+    hit_3d.cpp
+    overflow_clip.cpp
     block.cpp
     block_floats.cpp
     block_inline.cpp
@@ -23,6 +25,7 @@ add_library(htmlayout_layout STATIC
     static_align.cpp
     counter_style.cpp
     table.cpp
+    table_sizing.cpp
     table_structure.cpp
     text.cpp
     text_geometry.cpp
@@ -39,6 +42,7 @@ add_library(htmlayout_layout STATIC
     bidi_line.cpp
     multicol.cpp
     replaced_size.cpp
+    flow_axes.cpp
     formatting_context.cpp
     formatting_intrinsic.cpp
     formatting_abs.cpp

@@ -51,6 +51,10 @@ float resolveCalcSize(const std::string& value, float content, float edges, bool
 // The same for a calc-size() height, over the height the box took as auto.
 void applyCalcSizeHeight(LayoutNode* node, float fontSize);
 
+// Holds the box's height to a max-height and a min-height that are calc-size(),
+// `content` being the height of what is in it.
+void applyCalcSizeLimits(LayoutNode* node, float content, float fontSize);
+
 // Compute min-content width: the narrowest an element can be without overflow.
 // Each word goes on its own line.
 float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics);

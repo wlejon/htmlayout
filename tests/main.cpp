@@ -30,9 +30,13 @@
 #include "test_margin_collapse.h"
 #include "test_math.h"
 #include "test_text_rules.h"
+#include "test_font_rules.h"
 #include "test_sizing_fixes.h"
 #include "test_inline_boxes.h"
 #include "test_parity_fixes.h"
+#include "test_position.h"
+#include "test_table_sizing.h"
+#include "test_writing_modes.h"
 #include <cstdio>
 #include <cstring>
 
@@ -80,10 +84,14 @@ constexpr Suite kSuites[] = {
     {"line_clamp", testLineClamp, true},
     {"math", testMath, true},
     {"text_rules", testTextRules, true},
+    {"font_rules", testFontRules, true},
     {"margin_collapse", testMarginCollapse, true},
     {"sizing_fixes", testSizingFixes, false},
     {"inline_boxes", testInlineBoxes, true},
     {"parity_fixes", testParityFixes, true},
+    {"position", testPosition, true},
+    {"table_sizing", testTableSizing, true},
+    {"writing_modes", testWritingModes, true},
 };
 
 } // namespace

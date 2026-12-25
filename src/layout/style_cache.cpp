@@ -1,6 +1,7 @@
 #include "layout/style_cache.h"
 #include "css/font_features.h"
 #include "css/properties.h"
+#include "layout/flow_axes.h"
 #include "layout/style_util.h"
 #include <unordered_map>
 
@@ -40,6 +41,8 @@ bool g_passActive = false;
 
 } // namespace
 
+const Prop* g_flowProps = nullptr;
+
 bool styleCachePassActive() { return g_passActive; }
 void beginStyleCachePass() { g_passActive = true; }
 void endStyleCachePass() { g_passActive = false; }
@@ -56,6 +59,13 @@ static const std::string* layoutDisplay(const std::string* v) {
     static const std::string kInlineBlock = "inline-block", kInline = "inline";
     if (*v == "ruby") return &kInline;
     return *v == "-webkit-inline-box" || *v == "math" || *v == "inline math" || *v == "ruby-text" ? &kInlineBlock : v;
+}
+
+// An inline box whose lines go another way than its parent's is an inline-block
+// (CSS Writing Modes §3.1).
+static const std::string* displayInFlow(const LayoutNode* node, const std::string* v) {
+    static const std::string kInlineBlock = "inline-block";
+    return *v == "inline" && !node->isTextNode() && breaksFlow(node) ? &kInlineBlock : v;
 }
 
 const std::string& styleValLive(const LayoutNode* node, Prop p) {
@@ -95,10 +105,13 @@ const std::string& styleValLive(const LayoutNode* node, Prop p) {
     const auto& cs = node->computedStyle();
     auto it = cs.find(kPropNames[size_t(p)]);
     if (it != cs.end()) {
-        return p == Prop::Display ? *layoutDisplay(&it->second) : it->second;
+        if (p != Prop::Display) return it->second;
+        const std::string* v = layoutDisplay(&it->second);
+        return !g_passActive || flowsInUse() ? *displayInFlow(node, v) : *v;
     }
     layoutStatsMut().styleMisses++;
-    return initialValues()[size_t(p)];
+    const std::string* v = &initialValues()[size_t(p)];
+    return p == Prop::Display && (!g_passActive || flowsInUse()) ? *displayInFlow(node, v) : *v;
 #endif
 }
 
@@ -133,13 +146,27 @@ void buildStyleCache(const LayoutNode* node) {
     }
     auto& disp = cache->slot[size_t(Prop::Display)];
     disp = layoutDisplay(disp);
+    if (const std::string& mode = *cache->slot[size_t(Prop::WritingMode)]; !mode.empty() && mode[0] != 'h') noteFlow();
+    if (flowsInUse()) disp = displayInFlow(node, disp);
 
     node->styleCachePass = currentLayoutPass();
 }
 
 std::string_view fontFeaturesOf(const LayoutNode* node) {
     if (!node) return {};
-    return css::internFontFeatures(styleVal(node, Prop::FontVariantNumeric),
+    css::FontVariants variants(styleVal(node, Prop::FontVariantNumeric));
+    variants.ligatures = styleVal(node, Prop::FontVariantLigatures);
+    variants.caps = styleVal(node, Prop::FontVariantCaps);
+    variants.eastAsian = styleVal(node, Prop::FontVariantEastAsian);
+    variants.position = styleVal(node, Prop::FontVariantPosition);
+    variants.alternates = styleVal(node, Prop::FontVariantAlternates);
+    variants.synthesisWeight = styleVal(node, Prop::FontSynthesisWeight);
+    variants.synthesisStyle = styleVal(node, Prop::FontSynthesisStyle);
+    variants.synthesisSmallCaps = styleVal(node, Prop::FontSynthesisSmallCaps);
+    variants.stretch = styleVal(node, Prop::FontStretch);
+    variants.opticalSizing = styleVal(node, Prop::FontOpticalSizing);
+    variants.variations = styleVal(node, Prop::FontVariationSettings);
+    return css::internFontFeatures(variants,
                                    styleVal(node, Prop::FontFeatureSettings),
                                    styleVal(node, Prop::FontKerning),
                                    styleVal(node, Prop::TabSize),

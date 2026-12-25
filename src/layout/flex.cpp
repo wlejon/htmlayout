@@ -832,6 +832,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->box.flowHeight = naturalH;
     node->box.naturalHeight = std::max(naturalH, node->box.contentRect.height);
     node->box.contentRect.height = clampHeight(node->box.contentRect.height);
+    applyCalcSizeLimits(node, naturalH, fontSize);
 }
 
 } // namespace htmlayout::layout

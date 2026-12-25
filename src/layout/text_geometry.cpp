@@ -47,7 +47,8 @@ FontKey resolveFont(LayoutNode* textNode) {
     fk.node = textNode;
     // Text nodes inherit their parent's computed style through the adapter.
     const auto& style = textNode->computedStyle();
-    fk.features = css::internFontFeatures(styleProp(style, "font-variant-numeric"),
+    const auto value = [&](const char* name) -> const std::string& { return styleProp(style, name); };
+    fk.features = css::internFontFeatures(css::fontVariantsOf(value),
                                           styleProp(style, "font-feature-settings"),
                                           styleProp(style, "font-kerning"),
                                           styleProp(style, "tab-size"),

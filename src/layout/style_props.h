@@ -70,6 +70,17 @@ namespace htmlayout::layout {
     X(FontKerning,         "font-kerning")          \
     X(FontSize,            "font-size")             \
     X(FontVariantNumeric,  "font-variant-numeric")  \
+    X(FontVariantLigatures, "font-variant-ligatures") \
+    X(FontVariantCaps,     "font-variant-caps")     \
+    X(FontVariantEastAsian, "font-variant-east-asian") \
+    X(FontVariantPosition, "font-variant-position") \
+    X(FontVariantAlternates, "font-variant-alternates") \
+    X(FontSynthesisWeight, "font-synthesis-weight") \
+    X(FontSynthesisStyle,  "font-synthesis-style")  \
+    X(FontSynthesisSmallCaps, "font-synthesis-small-caps") \
+    X(FontStretch,         "font-stretch")          \
+    X(FontOpticalSizing,   "font-optical-sizing")   \
+    X(FontVariationSettings, "font-variation-settings") \
     X(TabSize,             "tab-size")              \
     X(FontWeight,          "font-weight")           \
     X(GridArea,            "grid-area")             \
@@ -124,6 +135,7 @@ namespace htmlayout::layout {
     X(PaddingRight,        "padding-right")         \
     X(PaddingTop,          "padding-top")           \
     X(Perspective,         "perspective")           \
+    X(PerspectiveOrigin,   "perspective-origin")    \
     X(PointerEvents,       "pointer-events")        \
     X(Position,            "position")              \
     X(Right,               "right")                 \
@@ -150,6 +162,7 @@ namespace htmlayout::layout {
     X(Rotate,              "rotate")                \
     X(Scale,               "scale")                 \
     X(TransformOrigin,     "transform-origin")      \
+    X(TransformStyle,      "transform-style")       \
     X(OffsetPath,          "offset-path")           \
     X(VerticalAlign,       "vertical-align")        \
     X(Visibility,          "visibility")            \
@@ -159,6 +172,7 @@ namespace htmlayout::layout {
     X(WillChange,          "will-change")           \
     X(WordBreak,           "word-break")            \
     X(WordSpacing,         "word-spacing")          \
+    X(WritingMode,         "writing-mode")          \
     X(ZIndex,              "z-index")
 
 enum class Prop : uint8_t {

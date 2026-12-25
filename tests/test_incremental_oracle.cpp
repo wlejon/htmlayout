@@ -10,9 +10,11 @@
 // Shifts, Multicol, Box-Sizing, Display, and Structural DOM mutations.
 
 #include "flex_oracle_fixtures.h"
+#include "flow_oracle_fixtures.h"
 #include "grid_oracle_fixtures.h"
 #include "incremental_oracle_fixtures.h"
 #include "long_list_fixtures.h"
+#include "position_oracle_fixtures.h"
 
 #include <cmath>
 #include <cstdint>
@@ -143,6 +145,7 @@ constexpr StyleMutation kStyleMutations[] = {
     {"flex-grow=3", "flex-grow", "3"},
     {"order=3", "order", "3"},
     {"font-size=22px", "font-size", "22px"},
+    {"writing-mode=vertical-rl", "writing-mode", "vertical-rl"},
 };
 
 struct XorShift64 {
@@ -208,6 +211,9 @@ int main() {
         {"float_clear", buildFloatClearTree},
         {"inline_clamp", buildInlineClampTree},
         {"abs_containing", buildAbsContainingBlockTree},
+        {"abs_between_offsets", buildAbsBetweenOffsetsTree},
+        {"fixed_in_transformed", buildFixedInTransformedTree},
+        {"vertical_flows", buildVerticalFlowsTree},
         {"multicol", buildMulticolTree},
         {"table", buildTableTree},
         {"mixed_abs", buildMixedAbsTree},

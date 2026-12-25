@@ -28,13 +28,17 @@ add_library(htmlayout_css STATIC
     shorthand_flex.cpp
     text_values.cpp
     property_alias.cpp
+    font_design.cpp
+    font_face.cpp
     font_features.cpp
+    font_variants.cpp
     ua_stylesheet.cpp
     color.cpp
     color_calc.cpp
     color_space.cpp
     nesting.cpp
     transform.cpp
+    depth.cpp
     length.cpp
     ratio.cpp
 )

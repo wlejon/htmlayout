@@ -1,6 +1,7 @@
 #pragma once
 #include "css/at_rules.h"
 #include "css/check.h"
+#include "css/font_face.h"
 #include "css/tokenizer.h"
 #include <string>
 #include <vector>
@@ -112,15 +113,13 @@ struct KeyframeBlock {
     std::vector<KeyframeStop> stops;
 };
 
-// A @font-face rule: declares a custom font family
-struct FontFaceRule {
+// A @font-face rule: declares a face of a custom font family
+struct FontFaceRule : FontFaceDescriptors {
     std::string family;       // font-family name
     std::string src;          // url(...) source: the first of `sources`
     // Every url() of the src list a loader can use, in order: a loader that
     // cannot read one goes on to the next (CSS Fonts 4 §4.3).
     std::vector<std::string> sources;
-    int weight = 400;         // font-weight (100-900)
-    bool italic = false;      // font-style: italic
     // URL of the stylesheet that declared the rule; `src` is relative to it
     // (CSS Values 4 §4.5.1). Copied from Stylesheet::baseUrl when the sheet
     // is added to a cascade; empty means the document's base.

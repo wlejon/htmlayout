@@ -302,9 +302,9 @@ static void testTransitionAnimation() {
           val("transition-behavior") == "normal, allow-discrete, normal",
           "transition lists one entry per transition, allow-discrete included");
     r = expandShorthand("animation", "fadeIn 1s linear");
-    check(r.size() == 12 && r[0].property == "animation" && val("animation-name") == "fadeIn" &&
-              val("animation-timeline") == "auto",
-          "animation keeps its full value, expands to its longhands and resets the timeline");
+    check(r.size() == 13 && r[0].property == "animation" && val("animation-name") == "fadeIn" &&
+              val("animation-timeline") == "auto" && val("animation-composition") == "replace",
+          "animation keeps its full value, expands to its longhands and resets the timeline and composition");
     r = expandShorthand("animation-range", "entry 10% cover, 20px");
     check(val("animation-range-start") == "entry 10%, 20px" && val("animation-range-end") == "cover, normal",
           "animation-range splits into a start and an end per animation");

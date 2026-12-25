@@ -248,7 +248,7 @@ const InlineCtx& InlineFeatures::partCtx(LayoutNode* owner, const LayoutNode* ho
     c.fontSize = size > 0 ? size : resolveLength(value("font-size"), fontSize_, fontSize_);
     c.family = &value("font-family");
     c.weight = &value("font-weight");
-    c.features = css::internFontFeatures(value("font-variant-numeric"),
+    c.features = css::internFontFeatures(css::fontVariantsOf(value),
                                          value("font-feature-settings"), value("font-kerning"),
                                          value("tab-size"), {},
                                          css::cjkSpacing(value("text-autospace"), value("text-spacing-trim")));

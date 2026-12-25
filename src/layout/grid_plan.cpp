@@ -1,6 +1,7 @@
 #include "layout/grid_plan.h"
 #include "layout/block_internal.h"
 #include "layout/flex_items.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/grid.h"
 #include "layout/replaced_size.h"
@@ -125,7 +126,7 @@ GridPlan planGrid(LayoutNode* node, float fontSize, const GridRoom& room, TextMe
             continue;
         }
         float mediaW = 0.0f, mediaH = 0.0f;
-        const bool media = child->hasIntrinsicRatio() && child->intrinsicSize(mediaW, mediaH, 0.0f);
+        const bool media = child->hasIntrinsicRatio() && naturalSize(child, mediaW, mediaH, 0.0f);
         // A box with an aspect-ratio is sized as a block is: as wide as its
         // area unless its height gives the width, and as high as that makes it.
         const bool ratio = !media && preferredRatio(child);

@@ -2,6 +2,7 @@
 // position option's values, trying them, and laying out the one that fits.
 #include "layout/abs_internal.h"
 #include "layout/anchor.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/style_cache.h"
 #include "css/properties.h"
@@ -352,6 +353,8 @@ private:
         for (size_t i = css::PosMarginTop; i < css::PosPropCount; ++i) { k += o.style.v[i]; k += ';'; }
         const bool pinned = !isAuto(o.style.v[css::PosTop]) && !isAuto(o.style.v[css::PosBottom]) && !o.y.aligned;
         k += pinned ? numbers({o.y.size()}) : "-";
+        // (The width is what is stretched so in a vertical flow.)
+        if (flowsInUse() && !o.x.aligned) k += numbers({o.x.size()});
         return k;
     }
 
@@ -377,7 +380,7 @@ private:
             state.laidKey = std::move(key);
             node->box.dirty = true;
             node->cachedMinContentW = -1.0f;
-            node->cachedMaxContentW = -1.0f;
+            node->cachedMaxContentW = node->crossContentW = -1.0f;
         }
         const AlignedAxes aligned{o.x.aligned, o.y.aligned};
         layoutAbsoluteChild(node, o.block, metrics_, &aligned);

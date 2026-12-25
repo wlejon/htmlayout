@@ -1,4 +1,5 @@
 #include "layout/inline.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/line_clamp.h"
@@ -101,7 +102,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
 
     // Check for intrinsic size (replaced elements like <input>)
     float intrW = 0, intrH = 0;
-    bool hasIntrinsic = node->intrinsicSize(intrW, intrH, availableWidth - paddingH - borderH);
+    bool hasIntrinsic = naturalSize(node, intrW, intrH, availableWidth - paddingH - borderH);
 
     // For inline-block or inline replaced elements: resolve explicit width/height
     if (display != "inline-block" && !hasIntrinsic) {
@@ -664,6 +665,7 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     }
     applyCalcSizeHeight(node, fontSize);
     node->box.contentRect.height = clampContentHeight(node, node->box.contentRect.height, fontSize);
+    applyCalcSizeLimits(node, cursorY, fontSize);
     centerButtonContent(node, cursorY);
 
     if ((widthVal == "auto" || widthVal.empty()) && !fromHeight) {

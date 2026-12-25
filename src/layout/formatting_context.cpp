@@ -9,6 +9,7 @@
 #include "layout/long_flow.h"
 #include "layout/math/math_layout.h"
 #include "layout/flex.h"
+#include "layout/flow_axes.h"
 #include "layout/table.h"
 #include "layout/grid.h"
 #include "layout/style_util.h"
@@ -196,20 +197,26 @@ static void claimLayoutNode(LayoutNode* node, float availableWidth) {
     const bool textsStand = flowKeepsTexts(node);
     node->box = LayoutBox{};
     node->box.dirty = false;
+    dropFlowPlace(node);
     if (!textsStand)
         for (auto* child : node->children())
-            if (child->isTextNode()) child->box = LayoutBox{};
+            if (child->isTextNode()) {
+                child->box = LayoutBox{};
+                dropFlowPlace(child);
+            }
     if (auto* p = node->pseudoBefore()) markSubtreeDirty(p);
     if (auto* p = node->pseudoAfter())  markSubtreeDirty(p);
 }
 
 // Lets go of the children's boxes when another kind of context laid them out.
 // Those of this pass are left: they hold what this context has asked already.
+// Boxes written in another flow's terms are no more use.
 static void noteChildContext(LayoutNode* node, const std::string& display) {
-    const uint8_t context = display == "flex" || display == "inline-flex" ? 2
-                          : display == "grid" || display == "inline-grid" ? 3
-                          : display == "table" || display == "inline-table" ? 4
-                                                                            : 1;
+    const int kind = display == "flex" || display == "inline-flex" ? 2
+                   : display == "grid" || display == "inline-grid" ? 3
+                   : display == "table" || display == "inline-table" ? 4
+                                                                     : 1;
+    const auto context = static_cast<uint8_t>(kind | static_cast<int>(currentFlow()) << 4);
     if (node->childContext == context) return;
     node->childContext = context;
     for (LayoutNode* child : getLayoutChildren(node))
@@ -322,7 +329,8 @@ void layoutNode(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->visitPresetH = node->box.contentRect.height;
 
     layoutStatsMut().visits++;
-    layoutNodeInner(node, availableWidth, metrics);
+    if (flowOf(node) != currentFlow()) layoutAcrossFlows(node, availableWidth, metrics, layoutNodeInner);
+    else layoutNodeInner(node, availableWidth, metrics);
 }
 
 // The layout itself: pick the formatting context from `display` and run it.
@@ -477,12 +485,21 @@ void centerButtonContent(LayoutNode* node, float flowHeight) {
 
 void shiftContentY(LayoutNode* node, float dy) {
     if (!node || dy == 0.0f) return;
-    for (auto& part : node->box.partBoxes) part.contentRect.y += dy;
+    float dx = 0.0f;
+    if (flowsInUse()) turnMove(node, dx, dy);
+    for (auto& part : node->box.partBoxes) {
+        part.contentRect.x += dx;
+        part.contentRect.y += dy;
+    }
     for (auto* child : getLayoutChildren(node)) {
         if (!child) continue;
+        child->box.contentRect.x += dx;
         child->box.contentRect.y += dy;
         if (child->isTextNode())
-            for (auto& tr : child->box.textRuns) tr.y += dy;
+            for (auto& tr : child->box.textRuns) {
+                tr.x += dx;
+                tr.y += dy;
+            }
     }
 }
 

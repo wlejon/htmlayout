@@ -674,16 +674,8 @@ private:
             } else if (d.property == "src") {
                 rule.sources = fontFaceSources(d.value);
                 rule.src = rule.sources.empty() ? std::string() : rule.sources.front();
-            } else if (d.property == "font-weight") {
-                if (d.value == "bold") rule.weight = 700;
-                else if (d.value == "normal") rule.weight = 400;
-                else {
-                    char* end = nullptr;
-                    int v = static_cast<int>(std::strtof(d.value.c_str(), &end));
-                    if (end != d.value.c_str() && v > 0) rule.weight = v;
-                }
-            } else if (d.property == "font-style") {
-                rule.italic = (d.value == "italic" || d.value == "oblique");
+            } else {
+                readFontFaceDescriptor(d.property, d.value, rule);
             }
         }
         return rule;

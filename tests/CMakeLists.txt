@@ -10,6 +10,9 @@ add_executable(htmlayout_test
     test_layout.cpp
     test_inline.cpp
     test_flex.cpp
+    test_position.cpp
+    test_table_sizing.cpp
+    test_writing_modes.cpp
     test_hittest.cpp
     test_calc.cpp
     test_grid.cpp
@@ -34,6 +37,7 @@ add_executable(htmlayout_test
     test_line_clamp.cpp
     test_math.cpp
     test_text_rules.cpp
+    test_font_rules.cpp
     test_margin_collapse.cpp
     test_sizing_fixes.cpp
     test_inline_boxes.cpp

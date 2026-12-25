@@ -83,7 +83,16 @@ const std::vector<PropertyDef>& knownProperties() {
         // OpenType feature selection (css/font_features.h resolves them into
         // one feature list); measurement and paint shape with it.
         {"font-variant-numeric",  "normal", true},
+        {"font-variant-ligatures",  "normal", true},
+        {"font-variant-east-asian", "normal", true},
+        {"font-variant-position",   "normal", true},
+        {"font-variant-alternates", "normal", true},
+        {"font-synthesis-weight",     "auto", true},
+        {"font-synthesis-style",      "auto", true},
+        {"font-synthesis-small-caps", "auto", true},
         {"font-feature-settings", "normal", true},
+        {"font-variation-settings", "normal", true},
+        {"font-optical-sizing",     "auto",   true},
         // The width of a preserved tab: a number of spaces, or px.
         {"tab-size",              "8",      true},
         {"font-kerning",          "auto",   true},
@@ -229,6 +238,7 @@ const std::vector<PropertyDef>& knownProperties() {
         {"animation-direction",   "normal", false},
         {"animation-fill-mode",   "none",   false},
         {"animation-play-state",  "running", false},
+        {"animation-composition", "replace", false},
         // Scroll-driven Animations 1.
         {"animation-timeline",    "auto",   false},
         {"animation-range-start", "normal", false},
@@ -591,7 +601,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "corner-shape", "overscroll-behavior", "mask-border",
         "position-try",
         "mask", "-webkit-mask", "-webkit-text-stroke", "white-space", "text-wrap", "text-spacing",
-        "text-box", "text-emphasis", "scroll-padding", "scroll-margin",
+        "text-box", "text-emphasis", "scroll-padding", "scroll-margin", "font-variant", "font-synthesis",
     };
     return kExpandable;
 }
@@ -647,8 +657,10 @@ std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value) {
         "animation-delay", "animation-iteration-count", "animation-direction",
         "animation-fill-mode", "animation-play-state",
     };
-    // What the shorthand resets and cannot set (Scroll-driven Animations 1).
-    static const char* kReset[] = {"animation-timeline", "animation-range-start", "animation-range-end"};
+    // What the shorthand resets and cannot set (Scroll-driven Animations 1, CSS
+    // Animations 2).
+    static const char* kReset[] = {"animation-timeline", "animation-range-start", "animation-range-end",
+                                   "animation-composition"};
     std::vector<ExpandedDecl> out;
     out.push_back({"animation", value});
 

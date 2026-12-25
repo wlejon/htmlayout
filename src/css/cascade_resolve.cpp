@@ -115,6 +115,46 @@ bool selectsPart(std::vector<SimpleSelector>::const_iterator it, std::vector<Sim
     return true;
 }
 
+// Whether a ::scroll-button()'s argument names the button on `side`, one of
+// the four flow-relative ones, of a scroller styled `from`.
+bool namesScrollSide(std::string_view arg, std::string_view side, const ComputedStyle& from) {
+    if (arg == "*" || arg == side) return true;
+    if (arg == "prev") return side == "block-start";
+    if (arg == "next") return side == "block-end";
+    const auto value = [&](const char* prop) {
+        const auto it = from.find(prop);
+        return it == from.end() ? std::string_view{} : std::string_view(it->second);
+    };
+    const std::string_view mode = value("writing-mode");
+    const bool vertical = mode.starts_with("vertical") || mode.starts_with("sideways");
+    const bool rtl = value("direction") == "rtl";
+    const bool blockLeft = mode == "vertical-rl" || mode == "sideways-rl";   // lines go on to the left
+    const bool end = side.ends_with("end");
+    std::string_view physical;
+    if (side.starts_with("block") != vertical) {   // up and down
+        const bool flip = vertical && (rtl != (mode == "sideways-lr"));
+        physical = end != flip ? "down" : "up";
+    } else {
+        const bool flip = vertical ? blockLeft : rtl;
+        physical = end != flip ? "right" : "left";
+    }
+    return arg == physical;
+}
+
+// Whether the ::scroll-marker, ::scroll-marker-group or ::scroll-button() at
+// `it` of a subject names the box `pseudo` (on `side`) that `box` stands for,
+// with what follows it. One of a ::column is no element's.
+bool selectsScrollPart(const std::vector<SimpleSelector>& simples, std::vector<SimpleSelector>::const_iterator it,
+                       std::string_view pseudo, std::string_view side, const ComputedStyle& from, const ElementRef* box) {
+    if (it->value != pseudo) return false;
+    for (auto before = simples.begin(); before != it; ++before)
+        if (before->type == SimpleSelectorType::PseudoElement) return false;
+    if (!it->identArgs.empty() && !namesScrollSide(it->identArgs[0], side, from)) return false;
+    for (++it; it != simples.end(); ++it)
+        if (it->type == SimpleSelectorType::PseudoElement || !box || !matchSimple(*it, *box)) return false;
+    return true;
+}
+
 // A checkbox or radio drawn as one (appearance: auto) is a mark of its own
 // size: a page's `input { padding; border; background }` is for its text
 // fields, and does not reach it.
@@ -702,7 +742,8 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
 
 ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
                                       const std::string& pseudoName,
-                                      const ComputedStyle& elemStyle) const {
+                                      const ComputedStyle& elemStyle,
+                                      const PseudoBox* box) const {
     // Collect rules whose selector targets ::pseudoName on this element.
     // Pointers into the rules: nothing here is copied per element.
     struct MatchedDecl {
@@ -725,16 +766,23 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     // when it stands alone in its image pair.
     const size_t named = pseudoName.find('(');
     auto bucket = pseudoRules_.find(named == std::string::npos ? pseudoName : pseudoName.substr(0, named));
-    if (bucket == pseudoRules_.end()) return {};
+    const bool boxed = box && !box->defaults.empty();
+    if (bucket == pseudoRules_.end() && !boxed) return {};
+    static const std::vector<size_t> kNoRules;
+    const std::vector<size_t>& candidates = bucket == pseudoRules_.end() ? kNoRules : bucket->second;
     const TransitionPart part = named == std::string::npos ? TransitionPart{} : transitionPart(pseudoName, named);
 
     int distance = INT_MAX;  // to the scoping root of the rule last asked about
     auto applies = [&](const ScopedRule& rule) {
-        // Pseudo-elements have no starting style here.
-        if (rule.startingStyle) return false;
+        if (rule.startingStyle && !(box && box->startingStyle)) return false;
         const auto& simples = rule.selector.chain.entries[0].compound.simples;
         const auto pseudo = std::find_if(simples.begin(), simples.end(), isViewTransitionPart);
         if (pseudo != simples.end() && !selectsPart(pseudo, simples.end(), part)) return false;
+        const auto scroll = std::find_if(simples.begin(), simples.end(), isScrollPart);
+        if (scroll != simples.end() &&
+            !selectsScrollPart(simples, scroll, std::string_view(pseudoName).substr(0, named), part.name, elemStyle,
+                               box ? box->element : nullptr))
+            return false;
         distance = INT_MAX;
         if (rule.isPartSelector || rule.isSlottedSelector) {
             if (!(rule.isPartSelector ? matchesPart(rule, elem, true) : matchesSlotted(rule, elem, true))) return false;
@@ -761,7 +809,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     // box that exists regardless, so they are not gated.
     if (pseudoName == "before" || pseudoName == "after") {
         bool generatesBox = false;
-        for (size_t ruleIdx : bucket->second) {
+        for (size_t ruleIdx : candidates) {
             const auto& rule = rules_[ruleIdx];
             if (!rule.declaresContent) continue;
             if (applies(rule)) { generatesBox = true; break; }
@@ -771,7 +819,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
 
     std::vector<uint32_t> applying;
     std::vector<int> distances;
-    for (size_t ruleIdx : bucket->second) {
+    for (size_t ruleIdx : candidates) {
         if (!applies(rules_[ruleIdx])) continue;
         applying.push_back(static_cast<uint32_t>(ruleIdx));
         distances.push_back(distance);
@@ -793,7 +841,7 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         }
     }
 
-    if (matched.empty()) return {};
+    if (matched.empty() && !boxed) return {};
 
     // Sort by cascade precedence: the same origin / layer / specificity /
     // order rules as an element's own declarations.
@@ -845,6 +893,8 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
         }
         for (auto& e : expandShorthand(*m.property, substituted)) style[e.property] = e.value;
     }
+    if (boxed)
+        for (const auto& [prop, value] : box->defaults) style.try_emplace(prop, value);
 
     const double zoom = zoomDeclared(style, &elemStyle, fromElement);
 

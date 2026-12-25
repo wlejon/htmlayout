@@ -1,5 +1,6 @@
 #include "layout/replaced_size.h"
 #include "css/ratio.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
@@ -101,10 +102,12 @@ PreferredRatio preferredRatio(const LayoutNode* node) {
     const bool isAuto = set.empty() || set.find("auto") != std::string::npos;
     PreferredRatio out;
     out.value = parseAspectRatio(set);
+    // (Of the page's width to its height, whichever of them the lines run along.)
+    if (out && isVertical(currentFlow())) out.value = 1.0f / out.value;
     out.ofBorderBox = !isAuto && styleVal(node, Prop::BoxSizing) == "border-box";
     float w = 0, h = 0;
     if (node->hasIntrinsicRatio()) {
-        if (!node->intrinsicSize(w, h, 0.0f) || !(w > 0.0f) || !(h > 0.0f)) return {};
+        if (!naturalSize(node, w, h, 0.0f) || !(w > 0.0f) || !(h > 0.0f)) return {};
         if (isAuto || !out) return {w / h, false};
         return out;
     }
@@ -154,7 +157,7 @@ bool replacedSize(const LayoutNode* node, float availableWidth, float fontSize, 
     if (!ratio) return false;
     const float eh = edgesH(node->box), ev = edgesV(node->box);
     float naturalW = 0, naturalH = 0;
-    node->intrinsicSize(naturalW, naturalH, availableWidth - eh);
+    naturalSize(node, naturalW, naturalH, availableWidth - eh);
     if (!(naturalW > 0.0f)) return false;
 
     const bool heightKnown = node->availableHeight > 0.0f;

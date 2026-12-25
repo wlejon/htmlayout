@@ -1,4 +1,5 @@
 #pragma once
+#include "css/font_variants.h"
 #include <string>
 #include <string_view>
 
@@ -26,7 +27,10 @@ namespace htmlayout::css {
 // keyword, two values from one group, a tag that is not four printable ASCII
 // characters) makes that property contribute nothing, as an invalid
 // declaration would.
-std::string resolveFontFeatures(std::string_view variantNumeric,
+//
+// The other font-variant longhands come in `variants` with the numeric one,
+// which alone may stand for it (css/font_variants.h has their features).
+std::string resolveFontFeatures(const FontVariants& variants,
                                 std::string_view featureSettings,
                                 std::string_view kerning = {});
 
@@ -45,8 +49,9 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
 // `cjkSpacing` (cjkSpacing() below) goes to the shaper the same way, as
 // "cjk=7" before the tab entry: 1 for a gap between ideographs and letters,
 // 2 for one between ideographs and digits, 4 for narrowing full-width
-// punctuation that stands beside other such punctuation.
-std::string_view internFontFeatures(std::string_view variantNumeric,
+// punctuation that stands beside other such punctuation. What variantEntries()
+// has of `variants` comes before it.
+std::string_view internFontFeatures(const FontVariants& variants,
                                     std::string_view featureSettings,
                                     std::string_view kerning = {},
                                     std::string_view tabSize = {},

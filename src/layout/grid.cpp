@@ -464,8 +464,13 @@ private:
         LayoutBox& box = node_->box;
         box.contentRect.width = width_;
         box.contentRect.height = finalH_;
+        if (isCalcSize(styleVal(node_, Prop::Height))) {
+            box.contentRect.height = naturalH_;
+            applyCalcSizeHeight(node_, fontSize_);
+        }
+        applyCalcSizeLimits(node_, naturalH_, fontSize_);
         box.flowHeight = naturalH_;
-        box.naturalHeight = std::max(naturalH_, finalH_);
+        box.naturalHeight = std::max(naturalH_, box.contentRect.height);
 
         // The first row's baseline-aligned item, else its first (Grid §10.6).
         const GridItem* first = nullptr;

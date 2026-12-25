@@ -17,16 +17,13 @@ Alignment selfOf(const LayoutNode* child, Prop self, const LayoutNode* parent, P
 
 }  // namespace
 
-bool staticInContainer(const LayoutNode* child, float& x, float& y) {
+bool staticInContainer(const LayoutNode* child, float freeX, float freeY, float& x, float& y) {
     const LayoutNode* parent = child->parent();
     if (!parent) return false;
     const std::string& display = styleVal(parent, Prop::Display);
     const bool flex = display == "flex" || display == "inline-flex";
     if (!flex && display != "grid" && display != "inline-grid") return false;
 
-    const LayoutBox& b = child->box;
-    const float freeX = parent->box.contentRect.width - b.fullWidth() - b.margin.left - b.margin.right;
-    const float freeY = parent->box.contentRect.height - b.fullHeight() - b.margin.top - b.margin.bottom;
     const bool rtl = styleVal(parent, Prop::Direction) == "rtl";
     if (!flex) {
         x = alignedOffset(selfOf(child, Prop::JustifySelf, parent, Prop::JustifyItems), freeX, rtl);

@@ -1,5 +1,6 @@
 #include "layout/block_internal.h"
 #include "layout/flex_items.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/replaced_size.h"
 #include "layout/style_cache.h"
@@ -84,7 +85,7 @@ void sizeByRatio(LayoutNode* container, FlexItem& item, bool isRow, const Prefer
     if (size < 0) {
         if (!media) return;
         float w = 0, h = 0;
-        n->intrinsicSize(w, h, isRow ? mainAvailable : crossAvailable);
+        naturalSize(n, w, h, isRow ? mainAvailable : crossAvailable);
         size = isRow ? ratio.height(w, item.edgesH, item.edgesV) : w;
     }
     if (hi >= 0) size = std::min(size, hi);

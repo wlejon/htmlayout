@@ -1,10 +1,13 @@
 #include <chrono>
 #include "layout/box.h"
+#include "css/depth.h"
 #include "css/transform.h"
 #include "css/zoom.h"
 #include "layout/anchor.h"
 #include "layout/box_rules.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
+#include "layout/hit_3d.h"
 #include "layout/hit_lines.h"
 #include "layout/long_flow.h"
 #include "layout/style_util.h"
@@ -77,7 +80,7 @@ static void markAllDirty(LayoutNode* node) {
     dropFlowMemo(node);
     node->box.dirty = true;
     node->cachedMinContentW = -1.0f;
-    node->cachedMaxContentW = -1.0f;
+    node->cachedMaxContentW = node->crossContentW = -1.0f;
     node->measuredAtW = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
@@ -120,6 +123,7 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consume
         ~StylePassScope() { endStyleCachePass(); }
     } stylePass;
 
+    setFlowsInUse(root->flowsSeen);
     setLayoutViewport(viewport.width, viewport.height);
     // rem resolves against the root element's font-size. The root's computed
     // font-size is already absolute (px/unitless) by the time it reaches layout,
@@ -142,16 +146,30 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consume
         root->cachedRootFontSize = rootFontSize;
     }
 
-    root->availableHeight = viewport.height;
-    root->viewportHeight = viewport.height;
+    // The boxes as their flows left them, and the page in the terms of the
+    // root's flow (flow_axes.h).
+    const FlowMode flow = flowOf(root);
+    if (flowsInUse()) restoreFlows(root);
+    setFlowPage(viewport.width, viewport.height);
+    Viewport page = viewport;
+    if (isVertical(flow)) page = {viewport.height > 0.0f ? viewport.height : viewport.width, viewport.width};
+    root->availableHeight = page.height;
+    root->viewportHeight = page.height;
     using clk = std::chrono::steady_clock;
     const auto ms = [](clk::time_point a, clk::time_point b) {
         return std::chrono::duration<double, std::milli>(b - a).count();
     };
     auto t0 = clk::now();
-    layoutNode(root, viewport.width, metrics);
+    {
+        FlowScope scope(flow);
+        layoutNode(root, page.width, metrics);
+    }
     root->box.contentRect.x = root->box.margin.left + root->box.padding.left + root->box.border.left;
     root->box.contentRect.y = root->box.margin.top + root->box.padding.top + root->box.border.top;
+    if (flowsInUse()) {
+        placeFlowBox(root, flow, viewport.width, page.width);
+        placeFlows(root);
+    }
     auto t1 = clk::now();
 
     // Pass 2: position all absolute/fixed elements against their correct containing blocks
@@ -161,6 +179,7 @@ void layoutTree(LayoutNode* root, const Viewport& viewport, TextMetrics& consume
     // Pass 3: cache per-node subtree hit-bounds so hit testing can prune whole
     // branches instead of walking every element on each mouse move.
     computeSubtreeHitBounds(root, false);
+    root->flowsSeen = flowsInUse();
     auto t3 = clk::now();
 
     g_layoutStats.treeMs = ms(t0, t1);
@@ -218,23 +237,6 @@ bool createsStackingContext(const LayoutNode* node) {
     return false;
 }
 
-// The node's whole transform list: translate, rotate, scale, the offset-path's,
-// transform. Empty or "none" for none.
-std::string nodeTransform(const LayoutNode* node, float bw, float bh) {
-    const std::string& path = styleVal(node, Prop::OffsetPath);
-    if (path.empty() || path == "none")
-        return css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
-                                     styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
-    std::string out = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
-                                            styleVal(node, Prop::Scale), {});
-    for (const std::string& part : {node->offsetTransform(bw, bh), styleVal(node, Prop::Transform)}) {
-        if (part.empty() || part == "none") continue;
-        if (!out.empty()) out += ' ';
-        out += part;
-    }
-    return out;
-}
-
 bool isPositionedNode(const LayoutNode* node) {
     const std::string& p = styleVal(node, Prop::Position);
     return p == "relative" || p == "absolute" || p == "fixed" || p == "sticky";
@@ -278,7 +280,8 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     // re-derive bounds for every node in the document. (A node that stays dirty
     // is one no pass lays out, a `display: contents`: its children may have.)
     if (node->lastLayoutPass != currentLayoutPass() && !node->box.dirty && node->box.hitBounds.width >= 0 &&
-        (node->subtreeHasPositioned == 0 || (contentsKept && node->subtreeHasPositioned == 2))) {
+        !node->hitBounds3D && (node->subtreeHasPositioned == 0 || (contentsKept && node->subtreeHasPositioned == 2)) &&
+        !holds3D(node->parent())) {
         float dx = node->box.contentRect.x - node->hitBoundsOriginX;
         float dy = node->box.contentRect.y - node->hitBoundsOriginY;
         if (dx != 0.0f || dy != 0.0f) {
@@ -320,7 +323,11 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     // The same union for scrollBounds, less the unabsorbed fixed boxes.
     float sMinX = lMinX, sMinY = lMinY, sMaxX = lMaxX, sMaxY = lMaxY;
 
-    bool clips = clipsHitTesting(node);
+    // Its children are planes of a 3D rendering context: the context's root
+    // takes them all in (reach3D), each before its own transform.
+    const bool depth = holds3D(node);
+    const bool plane = holds3D(node->parent());
+    const bool clips = clipsHitTesting(node) || depth;
     // Which escaping descendants stop here: this node is the containing block
     // an absolutely positioned box was looking for if it is positioned at all
     // (or carries a transform), and the one a fixed box was looking for only
@@ -342,7 +349,8 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     Rect escFixed{0.0f, 0.0f, -1.0f, -1.0f};
     // This node's own scrollable overflow: how far right its content reaches.
     // A long run of block children that did not all change folds itself.
-    const FlowFold fold = foldFlowHitBounds(node, computeSubtreeHitBounds, reach);
+    if (depth && node->flowMemo) node->flowMemo->hitsKnown = false;
+    const FlowFold fold = depth ? FlowFold::None : foldFlowHitBounds(node, computeSubtreeHitBounds, reach);
     float contentRight = reach.right;
     if (clips) reach = FlowReach{};
     const auto children = fold == FlowFold::Folded ? std::span<LayoutNode* const>{} : node->children();
@@ -433,31 +441,26 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     Rect scrollBounds{sMinX, sMinY, sMaxX - sMinX, sMaxY - sMinY};
 
     // Fold in this node's own transform — its whole box + subtree move together,
-    // mirroring hitTestRecursive's forward transform about transform-origin.
-    const std::string transform = nodeTransform(node, bw, bh);
-    if (!transform.empty() && transform != "none") {
-        css::Matrix2D mat = css::parseTransform(transform, bw, bh);
-        if (!mat.isIdentity()) {
-            float ox, oy;
-            css::parseTransformOrigin(styleVal(node, Prop::TransformOrigin), bw, bh, ox, oy);
-            css::Matrix2D toOrigin{1, 0, 0, 1, lbx + ox, lby + oy};
-            css::Matrix2D fromOrigin{1, 0, 0, 1, -(lbx + ox), -(lby + oy)};
-            css::Matrix2D full = toOrigin * mat * fromOrigin;
-            auto project = [&full](const Rect& r) -> Rect {
-                float cxs[4] = {r.x, r.x + r.width, r.x, r.x + r.width};
-                float cys[4] = {r.y, r.y, r.y + r.height, r.y + r.height};
-                float tMinX = 1e30f, tMinY = 1e30f, tMaxX = -1e30f, tMaxY = -1e30f;
-                for (int i = 0; i < 4; ++i) {
-                    float tx = full.a * cxs[i] + full.c * cys[i] + full.e;
-                    float ty = full.b * cxs[i] + full.d * cys[i] + full.f;
-                    tMinX = std::min(tMinX, tx); tMinY = std::min(tMinY, ty);
-                    tMaxX = std::max(tMaxX, tx); tMaxY = std::max(tMaxY, ty);
-                }
-                return {tMinX, tMinY, tMaxX - tMinX, tMaxY - tMinY};
-            };
-            bounds = project(bounds);
-            scrollBounds = project(scrollBounds);
-        }
+    // mirroring hitTestRecursive's. What comes behind the eye has no bounds: it
+    // may be hit anywhere, and scrolls as far as it did without the transform.
+    css::Matrix3D seen;
+    node->hitBounds3D = depth || plane;
+    const Rect everywhere{-1e7f, -1e7f, 2e7f, 2e7f};
+    if (!plane && seenThrough(node, lbx, lby, bw, bh, -offX, -offY, seen)) {
+        node->hitBounds3D = depth || !seen.is2D();
+        float r[4];
+        if (seen.projectRect(bounds.x, bounds.y, bounds.width, bounds.height, r)) bounds = {r[0], r[1], r[2], r[3]};
+        else bounds = everywhere;
+        if (seen.projectRect(scrollBounds.x, scrollBounds.y, scrollBounds.width, scrollBounds.height, r))
+            scrollBounds = {r[0], r[1], r[2], r[3]};
+    }
+    if (depth && !plane) {
+        FlowExtents grow, scroll;
+        if (!reach3D(node, seen, grow, scroll)) bounds = everywhere;
+        else if (!grow.empty())
+            unionInto(bounds, {grow.minX, grow.minY, grow.maxX - grow.minX, grow.maxY - grow.minY});
+        if (!scroll.empty())
+            unionInto(scrollBounds, {scroll.minX, scroll.minY, scroll.maxX - scroll.minX, scroll.maxY - scroll.minY});
     }
 
     node->hitBoundsLocal = {bounds.x, bounds.y, scrollBounds.x, scrollBounds.y};
@@ -494,24 +497,129 @@ struct HitViewport {
     float scrollY = 0.0f;
 };
 
+// `placed`: the offsets are the node's own already, and the point is one of its
+// own plane (hitDepth).
 LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
                               float offsetX, float offsetY,
                               const HitViewport& viewport, bool underFixedCB,
-                              ClipEscape escape = {}) {
-    if (!node) return nullptr;
+                              ClipEscape escape = {}, bool placed = false);
 
+// Neither the node nor anything in it is painted.
+bool outOfReach(const LayoutNode* node) {
+    // display:none (no layout, no descendants to test).
+    if (styleVal(node, Prop::Display) == "none") return true;
+    // visibility:hidden still occupies space but is not hit-testable
+    if (styleVal(node, Prop::Visibility) == "hidden") return true;
+    // Flow-collapsed content (closed <details> body) has real geometry but
+    // is never rendered or interactive — see -x-flow-collapse in block.cpp.
+    if (styleVal(node, Prop::XFlowCollapse) == "collapse") return true;
+    // Content past a line-clamp container's clamp point: likewise laid out
+    // but neither painted nor interactive.
+    if (node->box.clampHidden) return true;
+    const AnchorPlacement* a = node->box.anchor.get();
+    return a && a->hidden;
+}
+
+// From its parent's content origin to the one the node is painted against.
+void settleOffset(const LayoutNode* node, const HitViewport& viewport, bool underFixedCB, float& offsetX,
+                  float& offsetY) {
+    const std::string& position = styleVal(node, Prop::Position);
     // A fixed box against the viewport stays put while the document and its
     // scrolling ancestors move: it sits at its ancestors' content origins
     // summed (where layout placed it) plus the viewport scroll, not at the
     // scroll-shifted offset the walk carried down.
-    if (!underFixedCB && styleVal(node, Prop::Position) == "fixed") {
-        float px = 0.0f, py = 0.0f;
-        for (LayoutNode* p = node->parent(); p; p = p->parent()) {
-            px += p->box.contentRect.x;
-            py += p->box.contentRect.y;
+    if (!underFixedCB && position == "fixed") {
+        offsetX = viewport.scrollX;
+        offsetY = viewport.scrollY;
+        for (const LayoutNode* p = node->parent(); p; p = p->parent()) {
+            offsetX += p->box.contentRect.x;
+            offsetY += p->box.contentRect.y;
         }
-        offsetX = px + viewport.scrollX;
-        offsetY = py + viewport.scrollY;
+    }
+    // A sticky box, and all in it, is hit where the host's clamp paints it.
+    if (position == "sticky") {
+        float sdx = 0.0f, sdy = 0.0f;
+        node->stickyOffsetPx(sdx, sdy);
+        offsetX += sdx;
+        offsetY += sdy;
+    }
+    // So is one its anchor has drawn along since it was laid out.
+    if (const AnchorPlacement* a = node->box.anchor.get()) {
+        offsetX += a->dx;
+        offsetY += a->dy;
+    }
+}
+
+// The planes of the node's 3D rendering context the point (x, y) is on, in
+// paint order: the node's own, and those of its children. `above` takes the
+// space the offsets are in to where the context's root is seen.
+void collectPlanes(LayoutNode* node, float x, float y, float offsetX, float offsetY, const css::Matrix3D& above,
+                   const HitViewport& viewport, std::vector<HitPlane>& out) {
+    const LayoutBox& box = node->box;
+    const float absX = box.contentRect.x + offsetX, absY = box.contentRect.y + offsetY;
+    css::Matrix3D m;
+    m = seenThrough(node, absX - box.padding.left - box.border.left, absY - box.padding.top - box.border.top,
+                    box.fullWidth(), box.fullHeight(), offsetX, offsetY, m) ? above * m : above;
+    HitPlane plane;
+    plane.node = node;
+    plane.offsetX = offsetX;
+    plane.offsetY = offsetY;
+    plane.own = holds3D(node);
+    if (!(css::hidesBackface(node->computedStyle()) && css::facesAway(m)) &&
+        m.unprojectToPlane(x, y, plane.x, plane.y)) {
+        float px, py, pz, pw;
+        m.mapPoint4(plane.x, plane.y, 0.0f, 1.0f, px, py, pz, pw);
+        plane.z = pz / pw;
+        out.push_back(plane);
+    }
+    if (!plane.own) return;
+
+    struct Child { int z; bool stacked; LayoutNode* node; };
+    std::vector<Child> children;
+    for (LayoutNode* child : node->children())
+        if (child && !outOfReach(child))
+            children.push_back({getZIndex(child), isPositionedNode(child) || createsStackingContext(child), child});
+    std::stable_sort(children.begin(), children.end(), [](const Child& a, const Child& b) {
+        return a.z != b.z ? a.z < b.z : a.stacked < b.stacked;
+    });
+    for (const Child& c : children) {
+        float ox = absX - node->scrollLeftPx(), oy = absY - node->scrollTopPx();
+        settleOffset(c.node, viewport, true, ox, oy);
+        collectPlanes(c.node, x, y, ox, oy, m, viewport, out);
+    }
+}
+
+// hitTestRecursive of the root of a 3D rendering context: the nearest of its
+// planes that is hit.
+LayoutNode* hitDepth(LayoutNode* root, float x, float y, float offsetX, float offsetY, const HitViewport& viewport) {
+    std::vector<HitPlane> planes;
+    collectPlanes(root, x, y, offsetX, offsetY, css::Matrix3D{}, viewport, planes);
+    sortNearestFirst(planes);
+    for (const HitPlane& p : planes) {
+        if (!p.own) {
+            if (LayoutNode* hit = hitTestRecursive(p.node, p.x, p.y, p.offsetX, p.offsetY, viewport, true, {}, true))
+                return hit;
+            continue;
+        }
+        const LayoutBox& box = p.node->box;
+        const float absX = box.contentRect.x + p.offsetX, absY = box.contentRect.y + p.offsetY;
+        const float bx = absX - box.padding.left - box.border.left, by = absY - box.padding.top - box.border.top;
+        if (p.x >= bx && p.x < bx + box.fullWidth() && p.y >= by && p.y < by + box.fullHeight() &&
+            styleVal(p.node, Prop::PointerEvents) != "none" &&
+            onOwnLines(p.node, p.x, p.y, p.offsetX, p.offsetY, absX, absY))
+            return p.node;
+    }
+    return nullptr;
+}
+
+LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
+                              float offsetX, float offsetY,
+                              const HitViewport& viewport, bool underFixedCB,
+                              ClipEscape escape, bool placed) {
+    if (!node) return nullptr;
+    if (!placed) {
+        if (outOfReach(node)) return nullptr;
+        settleOffset(node, viewport, underFixedCB, offsetX, offsetY);
     }
 
     // Descending past a clip the point is outside of: this box is reachable
@@ -527,36 +635,10 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
         }
     }
 
-    auto& style = node->computedStyle();
-
-    // Skip display:none entirely (no layout, no descendants to test).
-    if (styleVal(node, Prop::Display) == "none") return nullptr;
-    // visibility:hidden still occupies space but is not hit-testable
-    if (styleVal(node, Prop::Visibility) == "hidden") return nullptr;
-    // Flow-collapsed content (closed <details> body) has real geometry but
-    // is never rendered or interactive — see -x-flow-collapse in block.cpp.
-    if (styleVal(node, Prop::XFlowCollapse) == "collapse") return nullptr;
-    // Content past a line-clamp container's clamp point: likewise laid out
-    // but neither painted nor interactive.
-    if (node->box.clampHidden) return nullptr;
     // pointer-events:none makes *this node* non-hittable, but descendants
     // with pointer-events:auto must still be reachable. Track it and skip
     // returning `node` below — children are still traversed normally.
     bool pointerEventsNone = (styleVal(node, Prop::PointerEvents) == "none");
-
-    // A sticky box, and all in it, is hit where the host's clamp paints it.
-    if (styleVal(node, Prop::Position) == "sticky") {
-        float sdx = 0.0f, sdy = 0.0f;
-        node->stickyOffsetPx(sdx, sdy);
-        offsetX += sdx;
-        offsetY += sdy;
-    }
-    // So is one its anchor has drawn along since it was laid out.
-    if (const AnchorPlacement* a = node->box.anchor.get()) {
-        if (a->hidden) return nullptr;
-        offsetX += a->dx;
-        offsetY += a->dy;
-    }
 
     // Subtree prune: box.hitBounds (cached at layout time) is the union of this
     // node and every descendant, in the same space as the incoming point + the
@@ -568,10 +650,13 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // is in hitBounds where layout put it, but it paints wherever the scroll
     // offsets have since left it, so only its own bounds can rule it out.
     const Rect& hb = node->box.hitBounds;
-    if (hb.width >= 0.0f && node->escapeFixedBounds.width < 0.0f &&
+    if (hb.width >= 0.0f && node->escapeFixedBounds.width < 0.0f && !node->hitBounds3D && !placed &&
         (x < hb.x + offsetX || x >= hb.x + offsetX + hb.width ||
          y < hb.y + offsetY || y >= hb.y + offsetY + hb.height))
         return nullptr;
+
+    // The root of a 3D rendering context holds every escaping box in it.
+    if (!placed && holds3D(node)) return escape.active ? nullptr : hitDepth(node, x, y, offsetX, offsetY, viewport);
 
     // Compute this node's absolute content position
     float absX = node->box.contentRect.x + offsetX;
@@ -583,28 +668,13 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     float bw = node->box.fullWidth();
     float bh = node->box.fullHeight();
 
-    // Apply CSS transform: map the test point through the inverse transform
-    // around transform-origin. Must be computed after bw/bh are known so
-    // percentage translates/origins resolve against the element's border box.
+    // The point of the box's own plane that is seen at (x, y). Through scale(0)
+    // or edge on, nothing of it is, nor from behind when it hides its back.
     float testX = x, testY = y;
-    const std::string transform = nodeTransform(node, bw, bh);
-    if (!transform.empty() && transform != "none") {
-        css::Matrix2D mat = css::parseTransform(transform, bw, bh);
-        if (!mat.isIdentity()) {
-            float ox, oy;
-            css::parseTransformOrigin(styleVal(node, Prop::TransformOrigin),
-                                       bw, bh, ox, oy);
-            // Build full transform about the origin: T(origin) * M * T(-origin)
-            css::Matrix2D toOrigin{1,0,0,1, bx+ox, by+oy};
-            css::Matrix2D fromOrigin{1,0,0,1, -(bx+ox), -(by+oy)};
-            css::Matrix2D full = toOrigin * mat * fromOrigin;
-            css::Matrix2D inv;
-            if (full.invert(inv)) {
-                testX = inv.a * x + inv.c * y + inv.e;
-                testY = inv.b * x + inv.d * y + inv.f;
-            }
-        }
-    }
+    if (css::Matrix3D seen; !placed && seenThrough(node, bx, by, bw, bh, offsetX, offsetY, seen) &&
+                            (!seen.unprojectToPlane(x, y, testX, testY) ||
+                             (css::facesAway(seen) && css::hidesBackface(node->computedStyle()))))
+        return nullptr;
 
     bool insideBounds =
         (testX >= bx && testX < bx + bw && testY >= by && testY < by + bh);
@@ -709,83 +779,7 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     return nullptr;
 }
 
-// Clip a child's content rect to a parent's padding box (content + padding).
-void clipToParentPaddingBox(LayoutBox& childBox, const LayoutBox& parentBox) {
-    // Parent's padding box boundaries
-    float px = parentBox.contentRect.x - parentBox.padding.left;
-    float py = parentBox.contentRect.y - parentBox.padding.top;
-    float pw = parentBox.contentRect.width + parentBox.padding.left + parentBox.padding.right;
-    float ph = parentBox.contentRect.height + parentBox.padding.top + parentBox.padding.bottom;
-
-    float cx = childBox.contentRect.x;
-    float cy = childBox.contentRect.y;
-    float cw = childBox.contentRect.width;
-    float ch = childBox.contentRect.height;
-
-    // Clip left
-    if (cx < px) {
-        float diff = px - cx;
-        cw -= diff;
-        cx = px;
-    }
-    // Clip top
-    if (cy < py) {
-        float diff = py - cy;
-        ch -= diff;
-        cy = py;
-    }
-    // Clip right
-    if (cx + cw > px + pw) {
-        cw = px + pw - cx;
-    }
-    // Clip bottom
-    if (cy + ch > py + ph) {
-        ch = py + ph - cy;
-    }
-
-    // Clamp to non-negative
-    if (cw < 0) cw = 0;
-    if (ch < 0) ch = 0;
-
-    childBox.contentRect.x = cx;
-    childBox.contentRect.y = cy;
-    childBox.contentRect.width = cw;
-    childBox.contentRect.height = ch;
-}
-
-void applyOverflowClippingRecursive(LayoutNode* node, bool parentClips, const LayoutBox* clipBox) {
-    if (!node) return;
-
-    auto& style = node->computedStyle();
-    if (styleVal(node, Prop::Display) == "none") return;
-
-    // If parent clips and this node extends outside, clip it
-    if (parentClips && clipBox) {
-        clipToParentPaddingBox(node->box, *clipBox);
-    }
-
-    // Check if this node clips its children
-    const std::string& overflow = styleVal(node, Prop::Overflow);
-    bool thisClips = (overflow == "hidden" || overflow == "scroll" || overflow == "auto" || overflow == "clip");
-    // CSS Containment L2: contain: paint clips children to padding box
-    if (!thisClips) {
-        const std::string& contain = styleVal(node, Prop::Contain);
-        if (!contain.empty() && contain != "none") {
-            thisClips = (contain == "strict" || contain == "content" ||
-                         contain.find("paint") != std::string::npos);
-        }
-    }
-
-    for (auto* child : node->children()) {
-        applyOverflowClippingRecursive(child, thisClips, thisClips ? &node->box : nullptr);
-    }
-}
-
 } // anonymous namespace
-
-void applyOverflowClipping(LayoutNode* root) {
-    applyOverflowClippingRecursive(root, false, nullptr);
-}
 
 LayoutNode* hitTest(LayoutNode* root, float x, float y,
                     float viewportScrollX, float viewportScrollY) {
@@ -810,7 +804,7 @@ void markDirty(LayoutNode* node) {
     if (!node) return;
     node->box.dirty = true;
     node->cachedMinContentW = -1.0f;
-    node->cachedMaxContentW = -1.0f;
+    node->cachedMaxContentW = node->crossContentW = -1.0f;
     node->measuredAtW = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
     node->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
@@ -832,7 +826,7 @@ void markDirty(LayoutNode* node) {
         noteFlowDirty(p, below);
         p->box.dirty = true;
         p->cachedMinContentW = -1.0f;
-        p->cachedMaxContentW = -1.0f;
+        p->cachedMaxContentW = p->crossContentW = -1.0f;
         p->measuredAtW = std::numeric_limits<float>::quiet_NaN();
         p->gridNaturalOuterH = std::numeric_limits<float>::quiet_NaN();
         p->gridNaturalContentH = std::numeric_limits<float>::quiet_NaN();
@@ -864,6 +858,10 @@ static const std::vector<std::string_view>& layoutProperties() {
         "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
         "aspect-ratio", "line-clamp", "-webkit-line-clamp",
         "font-size", "font-family", "font-weight", "line-height",
+        "font-feature-settings", "font-kerning", "font-variant-numeric", "font-variant-ligatures", "font-variant-caps",
+        "font-variant-east-asian", "font-variant-position", "font-variant-alternates",
+        "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
+        "font-stretch", "font-optical-sizing", "font-variation-settings",
         "white-space", "text-wrap-style", "text-align", "vertical-align",
         "top", "right", "bottom", "left",
         "anchor-name", "anchor-scope", "position-anchor", "position-area",

@@ -2,6 +2,8 @@
 
 #include "../from_chars_compat.h"
 #include "css/color.h"
+#include "css/font_design.h"
+#include "css/font_variants.h"
 #include "css/math_functions.h"
 #include "css/properties.h"
 #include "css/ratio.h"
@@ -25,14 +27,14 @@ using Words = std::vector<std::string_view>;
 
 // What painting and the engine read that knownProperties() has no default for.
 constexpr std::string_view kAlsoRead[] = {
-    "backdrop-filter", "caret-color", "scrollbar-color", "scrollbar-width", "background-attachment", "font-variant",
-    "list-style-image", "color-interpolation-filters", "flood-color", "flood-opacity", "lighting-color",
+    "backdrop-filter", "caret-color", "scrollbar-color", "scrollbar-width", "background-attachment", "list-style-image",
+    "color-interpolation-filters", "flood-color", "flood-opacity", "lighting-color",
 };
 // Properties of CSS whose absence nobody sees: hints, printing, and what
 // asks for the look or the behaviour there is anyway.
 constexpr std::string_view kMissedByNobody[] = {
     "all", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
-    "font-smooth", "font-synthesis", "font-optical-sizing", "page", "page-break-before", "page-break-after",
+    "font-smooth", "page", "page-break-before", "page-break-after",
     "page-break-inside", "speak", "string-set", "bookmark-level", "bookmark-label", "bookmark-state",
     "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
     "vector-effect", "color-rendering",
@@ -102,6 +104,7 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("list-style-position", "inside outside");
         put("resize", "none both horizontal vertical block inline");
         put("font-kerning", "auto normal none");
+        put("font-optical-sizing", "auto none");
         put("column-fill", "auto balance balance-all");
         put("column-span", "none all auto");
         put("break-before break-after",
@@ -457,6 +460,21 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
     if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
     if (isTextProperty(p))
         return hasValueFunctions(value) || textValue(p, value) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    if (p.starts_with("font-variant") || p.starts_with("font-synthesis")) {
+        const std::string v = lower(trimmed(value));
+        if (hasValueFunctions(value) || v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
+            return DeclarationProblem::None;
+        const bool takes = known->shorthand ? !expandShorthand(p, std::string(value)).empty() : isFontVariantValue(p, value);
+        return takes ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    }
+    if (p == "font-stretch" || p == "font-width" || p == "font-variation-settings") {
+        const std::string v = lower(trimmed(value));
+        if (hasValueFunctions(value) || v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
+            return DeclarationProblem::None;
+        FontAxes axes;
+        const bool takes = p == "font-variation-settings" ? parseFontVariations(value, axes) : fontStretchOf(value).has_value();
+        return takes ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    }
     const bool mathDepth = p == "math-depth", flexLonghand = isFlexLonghand(p);
     const auto svg = svgProperties().find(p);
     const bool isSvg = svg != svgProperties().end(), aspectRatio = p == "aspect-ratio", zIndex = p == "z-index";

@@ -1,5 +1,6 @@
 #include "layout/block.h"
 #include "layout/block_internal.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/multicol.h"
 #include "layout/replaced_size.h"
@@ -134,7 +135,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                                              fontSize, metrics);
         if (byRatio >= 0.0f) {
             contentWidth = byRatio;   // from the height
-        } else if (node->intrinsicSize(intrW, intrH, availableWidth - paddingH - borderH)) {
+        } else if (naturalSize(node, intrW, intrH, availableWidth - paddingH - borderH)) {
             contentWidth = intrW;
         } else if (selfDisp == "inline-block" ||
                    selfFloat == "left" || selfFloat == "right") {
@@ -758,7 +759,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // size, use that; otherwise shrink to fit content.
         float intrW = 0, intrH = 0;
         float ctW = node->box.contentRect.width;
-        if (cursorY == 0.0f && node->intrinsicSize(intrW, intrH, ctW)) {
+        if (cursorY == 0.0f && naturalSize(node, intrW, intrH, ctW)) {
             node->box.contentRect.height = intrH;
         } else {
             node->box.contentRect.height = cursorY;
@@ -791,6 +792,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     }
     if (minH >= 0.0f && node->box.contentRect.height < minH) node->box.contentRect.height = minH;
     if (maxH >= 0.0f && node->box.contentRect.height > maxH) node->box.contentRect.height = maxH;
+    applyCalcSizeLimits(node, cursorY, fontSize);
 
     // Propagate available height to in-flow children for percentage height resolution.
     // Children can use percentage heights only when the parent has a definite height.

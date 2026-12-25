@@ -1,4 +1,5 @@
 #include "layout/formatting_context.h"
+#include "layout/flow_axes.h"
 #include "layout/text.h"
 #include "layout/math/math_layout.h"
 #include "layout/text_breaks.h"
@@ -65,6 +66,20 @@ void applyCalcSizeHeight(LayoutNode* node, float fontSize) {
                                            b.padding.top + b.padding.bottom + b.border.top + b.border.bottom,
                                            styleVal(node, Prop::BoxSizing) == "border-box",
                                            std::max(0.0f, node->availableHeight), fontSize);
+}
+
+void applyCalcSizeLimits(LayoutNode* node, float content, float fontSize) {
+    LayoutBox& b = node->box;
+    for (Prop p : {Prop::MaxHeight, Prop::MinHeight}) {   // min-height wins
+        const std::string& value = styleVal(node, p);
+        if (!isCalcSize(value)) continue;
+        const float limit = resolveCalcSize(value, content,
+                                            b.padding.top + b.padding.bottom + b.border.top + b.border.bottom,
+                                            styleVal(node, Prop::BoxSizing) == "border-box",
+                                            std::max(0.0f, node->availableHeight), fontSize);
+        b.contentRect.height = p == Prop::MaxHeight ? std::min(b.contentRect.height, limit)
+                                                    : std::max(b.contentRect.height, limit);
+    }
 }
 
 // The uncached walks. Callers go through the caching wrappers below — the
@@ -214,6 +229,7 @@ static float widthThroughRatio(LayoutNode* node) {
 
 float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
+    if (crossesFlow(node)) return crossContentWidth(node, metrics);
     if (node->cachedMinContentW >= 0.0f) return node->cachedMinContentW;
     float w = computeMinContentWidthImpl(node, metrics);
     if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/false, metrics);
@@ -225,6 +241,7 @@ float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
 
 float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
+    if (crossesFlow(node)) return crossContentWidth(node, metrics);
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
     float w = computeMaxContentWidthImpl(node, metrics);
     if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
@@ -338,7 +355,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     // resizes the canvas to the new larger rect, growing without bound.
     {
         float iw = 0, ih = 0;
-        if (node->intrinsicSize(iw, ih, 0.0f)) {
+        if (naturalSize(node, iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
             if (wVal.find('%') != std::string::npos) return 0.0f;
             float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
@@ -509,7 +526,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     // See the same note in computeMinContentWidth above.
     {
         float iw = 0, ih = 0;
-        if (node->intrinsicSize(iw, ih, 0.0f)) {
+        if (naturalSize(node, iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
             if (wVal.find('%') != std::string::npos) return 0.0f;
             float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);

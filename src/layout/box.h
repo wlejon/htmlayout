@@ -52,6 +52,7 @@ struct PlacedTextRun {
 
 struct AnchorPlacement;   // layout/anchor.h
 struct AnchorState;
+struct FlowPlace;         // layout/flow_axes.cpp
 struct GridUsed;          // layout/grid_used.h
 namespace math {          // layout/math/math_font.h
 class MathFont;
@@ -141,6 +142,10 @@ struct LayoutBox {
     // Placed text runs — filled for text nodes during inline layout. Empty
     // for every other kind of node. Cleared on each relayout.
     std::vector<PlacedTextRun> textRuns;
+    // How those runs go, a FlowMode (flow_axes.h): 0 left to right; 1 and 2
+    // down, turned a quarter right; 3 up, turned left. A turned run's width and
+    // height are those of the upright rectangle it fills.
+    uint8_t textFlow = 0;
 
     // Floats established by descendants that this block does NOT contain
     // (it is not a block-formatting-context root, so per CSS2 §9.4.1 the
@@ -437,6 +442,10 @@ struct LayoutNode {
     // Where hitBounds and scrollBounds begin (x, y of each) in this box's own
     // content space.
     std::array<float, 4> hitBoundsLocal{};
+    // Its transform leaves the plane, so where it is seen also depends on its
+    // parent's perspective: the bounds are worked out in every pass, and
+    // hitTest() does not prune by them.
+    bool hitBounds3D = false;
 
     // Out-of-flow descendants that this node's own `overflow` does NOT clip,
     // because their containing block is above it: absolutely positioned boxes
@@ -459,6 +468,12 @@ struct LayoutNode {
     // -1 = not computed (intrinsic widths are never negative).
     float cachedMinContentW = -1.0f;
     float cachedMaxContentW = -1.0f;
+    // The width of a box whose lines run across its parent's: its block size.
+    float crossContentW = -1.0f;
+    // The box as its flow laid it out, where that is not left to right and
+    // down: `box` is given back to the next pass from here (flow_axes.h).
+    std::shared_ptr<FlowPlace> flowPlace;
+    bool flowsSeen = false;   // on a root: some box in it has been in a vertical writing mode
 
     // Flex measure cache. A flex container computes an auto-basis item's
     // hypothetical size by laying it out once before the real layout — for a

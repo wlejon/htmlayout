@@ -1,6 +1,8 @@
 #include "css/transform.h"
 #include "css/length.h"
+#include "css/math_functions.h"
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 #include <cctype>
@@ -70,13 +72,21 @@ float parseLength(std::string_view s, size_t& pos, float ref) {
                                kTransformFontSize);
 }
 
-// Length without percentage (z-axis lengths in 3D transforms). Skips unit.
-float parseLengthPx(std::string_view s, size_t& pos) {
-    float v = parseNumber(s, pos);
-    while (pos < s.size() && std::isalpha(static_cast<unsigned char>(s[pos])))
-        ++pos;
-    if (pos < s.size() && s[pos] == '%') ++pos;
-    return v;
+// Length without percentage (z-axis lengths in 3D transforms).
+float parseLengthPx(std::string_view s, size_t& pos) { return parseLength(s, pos, 0.0f); }
+
+// `val` with the numbers and angles its math functions come to in their place:
+// `rotate(calc(0.25turn * 2))`. What holds a length stays, for parseLength.
+// Script's values arrive unfolded; a stylesheet's were folded as it was parsed.
+std::string_view foldedArguments(std::string_view val, std::string& held) {
+    int depth = 0;
+    for (char c : val) {
+        if (c == ')') --depth;
+        if (c != '(' || ++depth < 2) continue;
+        held = std::string(val);
+        return foldMath(held) ? std::string_view(held) : val;
+    }
+    return val;
 }
 
 // Parse an angle value. Defaults to degrees if no unit.
@@ -162,6 +172,41 @@ void Matrix3D::project2D(float x, float y, float z,
     if (std::abs(ww) < 1e-9f) ww = (ww < 0 ? -1e-9f : 1e-9f);
     ox = xx / ww;
     oy = yy / ww;
+}
+
+bool Matrix3D::unprojectToPlane(float x, float y, float& ox, float& oy) const {
+    // On z = 0 the matrix is the 3x3 | a c e |  | b d f |  | g h i |.
+    const double a = m[0], b = m[1], g = m[3], c = m[4], d = m[5], h = m[7], e = m[12], f = m[13], i = m[15];
+    const double det = a * (d * i - f * h) - c * (b * i - f * g) + e * (b * h - d * g);
+    if (!(std::fabs(det) > 1e-12)) return false;
+    const double px = (d * i - f * h) * x + (e * h - c * i) * y + (c * f - e * d);
+    const double py = (f * g - b * i) * x + (a * i - e * g) * y + (e * b - a * f);
+    const double pw = (b * h - d * g) * x + (c * g - a * h) * y + (a * d - c * b);
+    // The point's own w is det / pw.
+    if (pw == 0 || (det > 0) != (pw > 0)) return false;
+    ox = static_cast<float>(px / pw);
+    oy = static_cast<float>(py / pw);
+    return true;
+}
+
+bool Matrix3D::projectRect(float x, float y, float w, float h, float (&out)[4]) const {
+    float minX = 0, minY = 0, maxX = 0, maxY = 0;
+    for (int i = 0; i < 4; ++i) {
+        float px, py, pz, pw;
+        mapPoint4(i & 1 ? x + w : x, i & 2 ? y + h : y, 0.0f, 1.0f, px, py, pz, pw);
+        if (pw <= 1e-4f) return false;
+        px /= pw;
+        py /= pw;
+        minX = i ? std::min(minX, px) : px;
+        maxX = i ? std::max(maxX, px) : px;
+        minY = i ? std::min(minY, py) : py;
+        maxY = i ? std::max(maxY, py) : py;
+    }
+    out[0] = minX;
+    out[1] = minY;
+    out[2] = maxX - minX;
+    out[3] = maxY - minY;
+    return true;
 }
 
 bool Matrix3D::is2D() const {
@@ -259,6 +304,8 @@ float parsePerspective(std::string_view val) {
 Matrix2D parseTransform(std::string_view val, float refW, float refH) {
     Matrix2D result;
     if (val.empty() || val == "none") return result;
+    std::string held;
+    val = foldedArguments(val, held);
 
     size_t pos = 0;
     while (pos < val.size()) {
@@ -325,6 +372,8 @@ Matrix2D parseTransform(std::string_view val, float refW, float refH) {
 Matrix3D parseTransform3D(std::string_view val, float refW, float refH) {
     Matrix3D result;
     if (val.empty() || val == "none") return result;
+    std::string held;
+    val = foldedArguments(val, held);
 
     size_t pos = 0;
     while (pos < val.size()) {

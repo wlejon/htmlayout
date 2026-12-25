@@ -56,7 +56,8 @@ bool establishesFixedContainingBlock(const LayoutNode* node) {
         return !v.empty() && v != "none";
     };
     if (set(Prop::Transform) || set(Prop::Translate) || set(Prop::Rotate) || set(Prop::Scale) || set(Prop::OffsetPath) ||
-        set(Prop::Filter) || set(Prop::BackdropFilter) || set(Prop::Perspective))
+        set(Prop::Filter) || set(Prop::BackdropFilter) || set(Prop::Perspective) ||
+        styleVal(node, Prop::TransformStyle) == "preserve-3d")
         return true;
     if (const std::string& w = styleVal(node, Prop::WillChange); !w.empty() && w != "auto") {
         for (const char* later : {"transform", "translate", "rotate", "scale", "offset-path", "filter", "perspective"})

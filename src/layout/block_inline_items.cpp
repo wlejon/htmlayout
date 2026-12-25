@@ -11,6 +11,7 @@
 
 #include "layout/block_inline_items.h"
 #include "layout/counter_style.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/ruby.h"
 #include "layout/style_util.h"
@@ -464,7 +465,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
     else if (va == "sub") it.shift -= c.fontSize / 5.0f + 1.0f;
 
     float iw = 0, ih = 0;
-    bool replaced = child->intrinsicSize(iw, ih, childAvailable);
+    bool replaced = naturalSize(child, iw, ih, childAvailable);
 
     if (replaced) {
         // Replaced elements keep their replaced-baseline rules regardless of

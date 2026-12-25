@@ -2,6 +2,7 @@
 #include "layout/abs_internal.h"
 #include "layout/anchor.h"
 #include "layout/box_rules.h"
+#include "layout/flow_axes.h"
 #include "layout/grid_place.h"
 #include "layout/long_flow.h"
 #include "layout/replaced_size.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace htmlayout::layout {
@@ -69,7 +71,21 @@ float placeAligned(const css::SelfAlignment& align, const AlignedSpan& span, flo
 // Layout and position a single absolute/fixed child.
 void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics& metrics,
                          const AlignedAxes* byCaller) {
-    const float cbWidth = cb.width, cbHeight = cb.height;
+    const LayoutNode* blockNode = cb.node;
+    if (!blockNode)
+        for (blockNode = child; blockNode->parent();) blockNode = blockNode->parent();
+    // All of it is worked out in the terms of the containing block's flow.
+    if (flowsInUse()) restoreFlows(child);
+    const FlowMode flow = flowOf(blockNode);
+    const FlowScope scope(flow);
+    noteFlowAround(child, flow);
+    AlignedAxes turnedAxes;
+    if (byCaller && isVertical(flow)) {
+        turnedAxes = {byCaller->y, byCaller->x};
+        byCaller = &turnedAxes;
+    }
+    const float cbWidth = isVertical(flow) ? cb.height : cb.width;
+    const float cbHeight = isVertical(flow) ? cb.width : cb.height;
     const float cbOriginOffsetX = cb.x, cbOriginOffsetY = cb.y;
     const Offset domParent = computeAbsolutePosition(child->parent());
     const float domParentOffsetX = domParent.x, domParentOffsetY = domParent.y;
@@ -88,9 +104,6 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     std::optional<float> top = resolveDimAbs(styleVal(child, Prop::Top), cbHeight, fontSize);
     std::optional<float> bottom = resolveDimAbs(styleVal(child, Prop::Bottom), cbHeight, fontSize);
     // Offsets that leave less than nothing: the end one gives way (css-position-3 §4.1).
-    const LayoutNode* blockNode = cb.node;
-    if (!blockNode)
-        for (blockNode = child; blockNode->parent();) blockNode = blockNode->parent();
     const bool blockRtl = styleVal(blockNode, Prop::Direction) == "rtl";
     if (left && right && *left + *right > cbWidth) {
         if (blockRtl) left = cbWidth - *right;
@@ -292,10 +305,23 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     // the one from the pass that last laid that flow out still describes where
     // the box belongs, and it is expressed in the parent's coordinates, which
     // are re-derived below. Only a box the flow has never reached has none.
+    // (The parent's flow may be another than the containing block's.)
     float staticX = child->staticPosX, staticY = child->staticPosY;
-    const bool haveStatic = staticInContainer(child, staticX, staticY) || child->staticPosPass != 0;
-    const float staticInCBX = staticX + domParentOffsetX - cbOriginOffsetX;
-    const float staticInCBY = staticY + domParentOffsetY - cbOriginOffsetY;
+    const Rect& parentRect = child->parent()->box.contentRect;
+    const FlowMode parentFlow = flowOf(child->parent());
+    const LayoutBox& laid = child->box;
+    float outerW = laid.fullWidth() + laid.margin.left + laid.margin.right;
+    float outerH = laid.fullHeight() + laid.margin.top + laid.margin.bottom;
+    if (isVertical(parentFlow) != isVertical(flow)) std::swap(outerW, outerH);
+    float parentW = parentRect.width, parentH = parentRect.height;
+    if (isVertical(parentFlow)) std::swap(parentW, parentH);
+    const bool haveStatic =
+        staticInContainer(child, parentW - outerW, parentH - outerH, staticX, staticY) || child->staticPosPass != 0;
+    Rect staticBox = toPage(parentFlow, {staticX, staticY, outerW, outerH}, parentRect.width, parentRect.height);
+    staticBox.x = staticBox.x + domParentOffsetX - cbOriginOffsetX;
+    staticBox.y = staticBox.y + domParentOffsetY - cbOriginOffsetY;
+    staticBox = fromPage(flow, staticBox, cb.width, cb.height);
+    const float staticInCBX = staticBox.x, staticInCBY = staticBox.y;
 
     float xInCB = (haveStatic ? staticInCBX : 0.0f) +
                   child->box.margin.left + child->box.padding.left + child->box.border.left;
@@ -326,16 +352,22 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
                 child->box.padding.bottom - child->box.border.bottom - child->box.contentRect.height;
     }
 
-    child->box.placed = {xInCB - child->box.margin.left - child->box.padding.left - child->box.border.left,
-                         yInCB - child->box.margin.top - child->box.padding.top - child->box.border.top,
-                         cbWidth, cbHeight};
+    // From the block's flow to the page.
+    child->box.contentRect.x = xInCB;
+    child->box.contentRect.y = yInCB;
+    placeFlowBox(child, flow, cb.width, cb.height);
+    const Rect onPage = child->box.contentRect;
+    child->box.placed = {onPage.x - child->box.margin.left - child->box.padding.left - child->box.border.left,
+                         onPage.y - child->box.margin.top - child->box.padding.top - child->box.border.top,
+                         cb.width, cb.height};
 
     // Transform from CB space to DOM-parent-relative space.
     // cbOriginOffset: the CB's padding-box origin in absolute coordinates
     // domParentOffset: the DOM parent's content-area origin in absolute coordinates
     // contentRect must be relative to the DOM parent's content area
-    child->box.contentRect.x = xInCB + cbOriginOffsetX - domParentOffsetX;
-    child->box.contentRect.y = yInCB + cbOriginOffsetY - domParentOffsetY;
+    child->box.contentRect.x = onPage.x + cbOriginOffsetX - domParentOffsetX;
+    child->box.contentRect.y = onPage.y + cbOriginOffsetY - domParentOffsetY;
+    if (flowsInUse()) placeFlows(child);
 }
 
 // Compute the absolute position of a node's content area origin
@@ -367,7 +399,14 @@ AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& vie
     const std::string& display = styleVal(cb, Prop::Display);
     if (cb->box.grid && (display == "grid" || display == "inline-grid")) {
         // A grid container's is the grid area the box names (Grid §9.1).
-        const Rect area = gridAreaOf(child, cb->box, *cb->box.grid);
+        // The tracks are in the grid's own flow.
+        const FlowMode flow = flowOf(cb);
+        LayoutBox own;
+        own.contentRect = fromPage(flow, cb->box.contentRect, 0.0f, 0.0f);
+        own.padding = fromPage(flow, pad);
+        const Rect area = toPage(flow, gridAreaOf(child, own, *cb->box.grid),
+                                 cb->box.contentRect.width + pad.left + pad.right,
+                                 cb->box.contentRect.height + pad.top + pad.bottom);
         return {cb, pos.x - pad.left + area.x, pos.y - pad.top + area.y, area.width, area.height};
     }
     return {cb, pos.x - pad.left, pos.y - pad.top,

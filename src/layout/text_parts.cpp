@@ -126,7 +126,7 @@ bool partRunFont(const LayoutNode* text, const PlacedTextRun& run, RunFont& out)
     out.fontSize = run.fontSize;
     out.family = &value("font-family");
     out.weight = &value("font-weight");
-    out.features = css::internFontFeatures(value("font-variant-numeric"),
+    out.features = css::internFontFeatures(css::fontVariantsOf(value),
                                            value("font-feature-settings"), value("font-kerning"),
                                            value("tab-size"), {},
                                            css::cjkSpacing(value("text-autospace"), value("text-spacing-trim")));

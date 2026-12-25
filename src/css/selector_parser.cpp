@@ -96,6 +96,7 @@ bool mayFollow(std::string_view element, std::string_view name) {
     if (element == "selection" && name == "window-inactive") return true;
     if (element.starts_with("scroll-marker") && name.starts_with("target-")) return true;
     if (element.starts_with("scroll-button") && (name == "disabled" || name == "enabled")) return true;
+    if (element == "picker:select" && name == "popover-open") return true;
     return oneOf(name, kUserActions) || oneOf(name, kLogical);
 }
 
@@ -104,6 +105,7 @@ bool elementMayFollow(std::string_view element, std::string_view next) {
     if (next == "part" || next == "slotted") return element == "slotted" ? false : element == "details-content";
     if (element == "part" || element == "slotted" || element == "details-content") return true;
     if (element == "column") return next == "scroll-marker";
+    if (element == "picker:select") return next == "before" || next == "after";
     return (element == "before" || element == "after") && next == "marker";
 }
 
@@ -324,6 +326,9 @@ private:
                 } else {
                     if (!element.empty() && !mayFollow(element, s.value)) { m_invalid = true; break; }
                     if (m_context.afterPart && !mayFollow("part", s.value)) { m_invalid = true; break; }
+                    // What follows a pseudo-element is asked of its originating
+                    // element: a <select> whose picker is shown is :open.
+                    if (element == "picker:select" && s.value == "popover-open") s.value = "open";
                     host = host || s.value == "host" || s.value == "host-context";
                 }
                 compound.simples.push_back(std::move(s));

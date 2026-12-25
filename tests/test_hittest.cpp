@@ -554,6 +554,142 @@ static void testHitWrappedInline() {
     check(owner(hitTest(&root, 190, 30)) != &a, "and nothing of the first is there");
 }
 
+// A box turned out of the plane is hit where its projection is seen.
+static void testHit3D() {
+    printf("--- HitTest: 3D transforms ---\n");
+    HitMockNode root; initBlock(root);
+    root.style["width"] = "200px"; root.style["height"] = "200px";
+    HitMockNode card; initBlock(card);
+    card.style["width"] = "200px"; card.style["height"] = "100px";
+    root.addChild(&card);
+    HitTextMetrics m;
+    const auto at = [&](float x, float y) { return hitTest(&root, x, y); };
+    const auto as = [&](const char* perspective, const char* transform) {
+        root.style["perspective"] = perspective;
+        card.style["transform"] = transform;
+        markSubtreeDirty(&root);
+        layoutTree(&root, 200, m);
+    };
+
+    as("none", "translate3d(0, 50px, 0)");
+    check(at(100, 20) == &root && at(100, 120) == &card, "translate3d moves it");
+
+    as("none", "rotateY(60deg)");   // half as wide, about x = 100
+    check(at(60, 50) == &card && at(40, 50) == &root, "narrower turned about y");
+
+    as("100px", "translateZ(-100px)");   // half the size, towards the root's middle
+    check(at(100, 75) == &card && at(100, 40) == &root, "smaller further away");
+
+    as("100px", "translateZ(150px)");
+    check(at(100, 50) == &root, "nothing of what is behind the eye");
+
+    as("none", "scale(0)");
+    check(at(100, 50) == &root, "nor of a box of no size");
+}
+
+// A 100px box at (50, 50) that keeps what is in it in depth, and planes of its
+// own size in it.
+struct HitDepthScene {
+    HitMockNode root, solid;
+    HitTextMetrics metrics;
+
+    HitDepthScene() {
+        initBlock(root);
+        for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"})
+            root.style[side] = "50px";
+        initBlock(solid);
+        for (HitMockNode* n : {&root, &solid}) n->style["width"] = n->style["height"] = "100px";
+        solid.style["transform-style"] = "preserve-3d";
+        root.addChild(&solid);
+    }
+    void plane(HitMockNode& n, const char* transform) {
+        initBlock(n);
+        n.style["position"] = "absolute";
+        n.style["left"] = n.style["top"] = "0px";
+        n.style["width"] = n.style["height"] = "100px";
+        n.style["transform"] = transform;
+        solid.addChild(&n);
+    }
+    void turn(const char* transform) {
+        solid.style["transform"] = transform;
+        markSubtreeDirty(&root);
+        layoutTree(&root, 200, metrics);
+    }
+    LayoutNode* at(float x, float y) { return hitTest(&root, x, y); }
+};
+
+// The nearest face of a cube is hit, and its hidden ones are not.
+static void testHitCube() {
+    printf("--- HitTest: a cube ---\n");
+    HitDepthScene s;
+    HitMockNode front, back, left, right, top, bottom;
+    s.plane(front, "translateZ(50px)");
+    s.plane(back, "rotateY(180deg) translateZ(50px)");
+    s.plane(right, "rotateY(90deg) translateZ(50px)");
+    s.plane(left, "rotateY(-90deg) translateZ(50px)");
+    s.plane(top, "rotateX(90deg) translateZ(50px)");
+    s.plane(bottom, "rotateX(-90deg) translateZ(50px)");
+
+    s.turn("none");
+    check(s.at(100, 100) == &front, "from the front, its front");
+    check(s.at(45, 100) == &s.root, "and nothing beside it");
+    s.turn("rotateY(180deg)");
+    check(s.at(100, 100) == &back, "from behind, its back");
+    s.turn("rotateY(30deg)");
+    check(s.at(120, 100) == &front && s.at(55, 100) == &left, "turned right, the front and the left");
+    s.turn("rotateX(-45deg)");
+    check(s.at(100, 130) == &front && s.at(100, 70) == &top, "tipped forward, the front and the top");
+
+    s.root.style["perspective"] = "200px";
+    s.turn("none");   // the front face, 50px nearer an eye 200px away, is 133px wide
+    check(s.at(40, 100) == &front && s.at(30, 100) == &s.root, "larger in perspective");
+}
+
+// Two sides of a card back to back, each seen from its own.
+static void testHitCardFlip() {
+    printf("--- HitTest: a card's sides ---\n");
+    HitDepthScene s;
+    HitMockNode front, back, label;
+    s.plane(front, "none");
+    s.plane(back, "rotateY(180deg)");
+    front.style["backface-visibility"] = back.style["backface-visibility"] = "hidden";
+    initBlock(label);
+    label.style["height"] = "40px";
+    back.addChild(&label);
+
+    s.turn("none");
+    check(s.at(100, 100) == &front, "its front");
+    s.turn("rotateY(180deg)");
+    check(s.at(100, 120) == &back && s.at(100, 70) == &label, "turned over, its back and what is on it");
+
+    s.solid.style["backface-visibility"] = "hidden";
+    front.style["transform"] = "translateX(200px)";
+    check((s.turn("rotateY(180deg)"), s.at(100, 120)) == &back, "the card's own hidden back hides no side");
+}
+
+// A grouping property on the box makes one plane of what is in it.
+static void testHitFlattened() {
+    printf("--- HitTest: a flattened group ---\n");
+    HitDepthScene s;
+    HitMockNode nearer, farther;
+    s.plane(nearer, "translateZ(10px)");
+    s.plane(farther, "translateZ(-10px)");
+    s.turn("none");
+    check(s.at(100, 100) == &nearer, "the nearer one, though painted first");
+    for (const auto& [property, value] : {std::pair{"opacity", "0.5"}, std::pair{"overflow", "hidden"},
+                                          std::pair{"filter", "blur(1px)"}, std::pair{"isolation", "isolate"}}) {
+        const std::string was = s.solid.style[property];
+        s.solid.style[property] = value;
+        s.turn("none");
+        check(s.at(100, 100) == &farther, "flattened, the later one");
+        if (was.empty()) s.solid.style.erase(std::string(property));
+        else s.solid.style[property] = was;
+    }
+    s.solid.style["transform-style"] = "flat";
+    s.turn("none");
+    check(s.at(100, 100) == &farther, "and without preserve-3d");
+}
+
 static void testHitNull() {
     printf("--- HitTest: null ---\n");
     check(hitTest(nullptr, 50, 50) == nullptr, "null root returns null");
@@ -576,5 +712,9 @@ void testHitTest() {
     testNaturalWidthWideChild();
     testNaturalWidthAbsoluteCells();
     testHitWrappedInline();
+    testHit3D();
+    testHitCube();
+    testHitCardFlip();
+    testHitFlattened();
     testHitNull();
 }

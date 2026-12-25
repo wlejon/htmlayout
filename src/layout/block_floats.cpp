@@ -1,5 +1,6 @@
 #include "layout/block.h"
 #include "layout/block_internal.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "../from_chars_compat.h"
 #include "layout/style_util.h"
@@ -35,6 +36,9 @@ bool nodeEstablishesBFC(LayoutNode* node) {
         disp == "table-cell" || disp == "table-caption" ||
         disp == "-webkit-box")  // (-webkit-inline-box reads as inline-block)
         return true;
+    // So does one whose lines go another way than its parent's (CSS Writing
+    // Modes §3.1).
+    if (flowsInUse() && breaksFlow(node)) return true;
     const std::string& position = styleVal(node, Prop::Position);
     if (position == "absolute" || position == "fixed")
         return true;

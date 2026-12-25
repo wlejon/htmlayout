@@ -1,5 +1,6 @@
 #include "layout/multicol.h"
 #include "layout/block_internal.h"
+#include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
@@ -59,7 +60,7 @@ AtomicInlineGeom atomicInlineGeometry(LayoutNode* child, float height,
     else if (va == "bottom" || va == "text-bottom") g.valign = 3;
 
     float iw = 0, ih = 0;
-    if (child->intrinsicSize(iw, ih, availWidth)) {
+    if (naturalSize(child, iw, ih, availWidth)) {
         std::string_view tag = child->tagName();
         bool isTextarea = (tag == "textarea" || tag == "TEXTAREA");
         if (child->hasIntrinsicRatio() || isTextarea) {

@@ -128,12 +128,13 @@ bool parseFeatureSettings(std::string_view value, FeatureMap& out) {
 
 } // namespace
 
-std::string resolveFontFeatures(std::string_view variantNumeric,
+std::string resolveFontFeatures(const FontVariants& variants,
                                 std::string_view featureSettings,
                                 std::string_view kerning) {
     FeatureMap features;
     if (noKerning(kerning)) features["kern"] = 0;
-    if (!isNormal(variantNumeric)) parseVariantNumeric(trim(variantNumeric), features);
+    if (!isNormal(variants.numeric)) parseVariantNumeric(trim(variants.numeric), features);
+    addVariantFeatures(variants, features);
     if (!isNormal(featureSettings)) parseFeatureSettings(trim(featureSettings), features);
     std::string out;
     for (const auto& [tag, v] : features) {
@@ -186,7 +187,7 @@ int cjkSpacing(std::string_view autospace, std::string_view spacingTrim) {
     return bits;
 }
 
-std::string_view internFontFeatures(std::string_view variantNumeric,
+std::string_view internFontFeatures(const FontVariants& variants,
                                     std::string_view featureSettings,
                                     std::string_view kerning,
                                     std::string_view tabSize,
@@ -198,7 +199,7 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     const bool unkerned = noKerning(kerning);
     const std::string tab = tabEntry(tabSize);
     const int script = scriptForm(mathDepth);
-    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty() && !script) return cjk;
+    if (variants.initial() && isNormal(featureSettings) && !unkerned && tab.empty() && !script) return cjk;
 
     // Inputs -> interned result, so a repeat costs one lookup and no parse.
     // Both containers are node-based, so a stored string never moves. The set
@@ -208,9 +209,7 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     static std::unordered_map<std::string, std::string_view> byInput;
     static std::unordered_set<std::string> interned;
 
-    std::string key;
-    key.reserve(variantNumeric.size() + featureSettings.size() + 3);
-    key.append(variantNumeric);
+    std::string key = variants.key();
     key += '\x1f';
     key.append(featureSettings);
     if (unkerned) key += "\x1fk";
@@ -220,7 +219,7 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
 
     std::lock_guard<std::mutex> lock(mu);
     if (auto it = byInput.find(key); it != byInput.end()) return it->second;
-    std::string resolved = resolveFontFeatures(variantNumeric, featureSettings, kerning);
+    std::string resolved = resolveFontFeatures(variants, featureSettings, kerning);
     if (script && resolved.find("ssty=") == std::string::npos) {
         // In its place by tag, before the first that is after it.
         size_t at = 0;
@@ -232,6 +231,8 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
         if (at < resolved.size()) resolved.insert(at, entry + ",");
         else resolved += (resolved.empty() ? "" : ",") + entry;
     }
+    if (const std::string entries = variantEntries(variants); !entries.empty())
+        resolved += (resolved.empty() ? "" : ",") + entries;
     if (!cjk.empty()) {
         if (!resolved.empty()) resolved += ',';
         resolved += cjk;

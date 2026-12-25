@@ -1,6 +1,8 @@
+#include "css/font_variants.h"
 #include "css/properties.h"
 #include "css/shorthand_internal.h"
 #include "css/text_values.h"
+#include "css/value_functions.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -456,6 +458,19 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return {{"-webkit-text-stroke-width", width}, {"-webkit-text-stroke-color", color}};
     }
 
+    if (property == "font-variant" || property == "font-synthesis") {
+        const bool variant = property == "font-variant";
+        std::vector<ExpandedDecl> out;
+        const bool later = hasValueFunctions(value);  // var() and the like: each longhand is to wait for it
+        const std::string kw = later ? value : parts.size() == 1 ? asciiLower(parts[0]) : std::string();
+        const bool wide = later || kw == "inherit" || kw == "initial" || kw == "unset" || kw == "revert" || kw == "revert-layer";
+        // For a keyword that sets every longhand, those of any valid value.
+        const std::string_view from = !wide ? std::string_view(value) : variant ? "normal" : "none";
+        for (auto& [name, v] : variant ? expandFontVariant(from) : expandFontSynthesis(from))
+            out.push_back({std::move(name), wide ? kw : std::move(v)});
+        return out;
+    }
+
     if (property == "font") {
         std::vector<ExpandedDecl> out;
         // A CSS-wide keyword sets every longhand to itself (CSS Cascade 4
@@ -467,7 +482,10 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
                 kw == "revert-layer") {
                 for (const char* p : {"font-style", "font-weight", "font-size", "line-height",
                                       "font-family", "font-stretch", "font-variant-caps",
-                                      "font-variant-numeric", "font-kerning"})
+                                      "font-variant-numeric", "font-kerning", "font-variant-ligatures",
+                                      "font-variant-east-asian", "font-variant-position",
+                                      "font-variant-alternates", "font-variation-settings",
+                                      "font-optical-sizing"})
                     out.push_back({p, kw});
                 return out;
             }
@@ -531,6 +549,10 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         out.push_back({"font-variant-caps", fontVariant});
         out.push_back({"font-variant-numeric", "normal"});
         out.push_back({"font-kerning", "auto"});
+        for (const char* p : {"font-variant-ligatures", "font-variant-east-asian", "font-variant-position",
+                              "font-variant-alternates", "font-variation-settings"})
+            out.push_back({p, "normal"});
+        out.push_back({"font-optical-sizing", "auto"});
         return out;
     }
 

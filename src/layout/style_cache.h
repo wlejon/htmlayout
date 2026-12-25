@@ -66,7 +66,13 @@ const std::string& styleValLive(const LayoutNode* node, Prop p);
 // True only while layoutTree() is running.
 bool styleCachePassActive();
 
+// The property each one stands for in the writing mode being laid out: in a
+// vertical one the top margin of layout's terms is a side margin of the page's
+// (flow_axes.h). Null in horizontal-tb, where each stands for itself.
+extern const Prop* g_flowProps;
+
 inline const std::string& styleVal(const LayoutNode* node, Prop p) {
+    if (g_flowProps) p = g_flowProps[size_t(p)];
     if (styleCachePassActive() && node->styleCachePass == currentLayoutPass())
         return *node->styleCache->slot[size_t(p)];
     return styleValLive(node, p);

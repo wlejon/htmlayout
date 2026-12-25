@@ -187,13 +187,24 @@ public:
     // consumer can skip the starting-style resolve on pages with none.
     bool usesStartingStyle() const { return usesStartingStyle_; }
 
+    // A pseudo-element the consumer has a box of its own for: `element` stands
+    // for it (what follows ::scroll-marker or ::scroll-button() is asked of
+    // it), and `defaults` lie below every rule. With any, the style is never empty.
+    struct PseudoBox {
+        const ElementRef* element = nullptr;
+        std::vector<std::pair<std::string, std::string>> defaults;
+        bool startingStyle = false;   // its starting style: the rules in @starting-style match too
+    };
     // Resolve computed style for a pseudo-element (::before or ::after).
     // Returns an empty style if no rules target this pseudo-element.
     // The "content" property determines what text to generate.
     // elemStyle is the computed style of the originating element (for inheritance).
     ComputedStyle resolvePseudo(const ElementRef& elem,
                                 const std::string& pseudoName,
-                                const ComputedStyle& elemStyle) const;
+                                const ComputedStyle& elemStyle,
+                                const PseudoBox* box = nullptr) const;
+    // Any rule uses :target-current or one of its kin.
+    bool usesScrollTargets() const { return usesScrollTargets_; }
 
     // Access stored @keyframes rules (populated by addStylesheet)
     const std::vector<KeyframeBlock>& keyframes() const { return keyframes_; }
@@ -675,6 +686,7 @@ private:
         for (auto& entry : rule.selector.chain.entries) {
             for (auto& s : entry.compound.simples) {
                 usesHover_ = usesHover_ || mentionsPseudo(s, [](const std::string& n) { return n == "hover"; });
+                usesScrollTargets_ = usesScrollTargets_ || mentionsPseudo(s, [](const std::string& n) { return n.starts_with("target-"); });
                 usesValidity_ = usesValidity_ || mentionsPseudo(s, [](const std::string& n) {
                     return n == "valid" || n == "invalid" || n == "user-valid" || n == "user-invalid" || n == "in-range" || n == "out-of-range";
                 });
@@ -683,7 +695,7 @@ private:
         if (rule.selector.chain.entries.empty()) return;
         size_t idx = rules_.size() - 1;
         const auto& subject = rule.selector.chain.entries[0].compound;
-        bool isPseudoElementRule = false;
+        bool isPseudoElementRule = false, inPicker = false;
         for (auto& s : subject.simples) {
             if (s.type == SimpleSelectorType::PseudoClass &&
                 (s.value == "host" || s.value == "host-context")) {
@@ -696,7 +708,15 @@ private:
                 // Bucket by pseudo-element name so resolvePseudo() considers only
                 // the handful of rules that could target it, rather than rescanning
                 // every rule in the sheet (UA sheet included) once per element.
-                pseudoRules_[s.value].push_back(idx);
+                // (`::picker(select)::before` is "picker:select::before", and
+                // about neither of the two.)
+                if (inPicker) {
+                    std::erase(pseudoRules_["picker:select"], idx);
+                    pseudoRules_["picker:select::" + s.value].push_back(idx);
+                } else {
+                    pseudoRules_[s.value].push_back(idx);
+                }
+                inPicker = s.value == "picker:select";
                 isPseudoElementRule = true;
             }
         }
@@ -709,8 +729,9 @@ private:
             // the host, or the slot.
             rule.pseudoSelector = rule.selector;
             auto& simples = rule.pseudoSelector.chain.entries[0].compound.simples;
-            // (What follows a ::view-transition one is about it: resolvePseudo.)
+            // (What follows a ::view-transition or ::scroll- one is about it: resolvePseudo.)
             simples.erase(std::find_if(simples.begin(), simples.end(), isViewTransitionPart), simples.end());
+            simples.erase(std::find_if(simples.begin(), simples.end(), isScrollPart), simples.end());
             simples.erase(std::find_if(simples.begin(), simples.end(), isPart), simples.end());
             std::erase_if(simples, [](const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement; });
             if (simples.empty()) {
@@ -820,6 +841,8 @@ private:
 
     static bool isViewTransitionPart(const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement && s.value.starts_with("view-transition"); }
 
+    static bool isScrollPart(const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement && s.value.starts_with("scroll-"); }
+
     static std::string toLowerKey(std::string_view s) {
         std::string out(s);
         for (auto& c : out)
@@ -849,6 +872,7 @@ private:
     size_t nextOrder_ = 0;
     uint64_t generation_ = 0;
     bool usesValidity_ = false;  // see usesValidity()
+    bool usesScrollTargets_ = false;
     bool usesHover_ = false;  // any rule uses :hover (set in classifyLastRule)
     bool usesContainers_ = false; // any @container rule added
     bool usesScrollState_ = false;

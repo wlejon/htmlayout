@@ -1,4 +1,5 @@
 #include "layout/long_flow.h"
+#include "layout/flow_axes.h"
 #include "layout/flow_memo.h"
 #include "layout/formatting_context.h"
 #include "layout/layout_stats.h"
@@ -90,6 +91,8 @@ bool containerQualifies(LayoutNode* node, size_t childCount) {
     // A cell's contents are moved by the row that aligns them.
     if (startsWith(styleVal(node, Prop::Display), "table")) return false;
     if (LayoutNode* p = node->parent(); p && startsWith(styleVal(p, Prop::Display), "table")) return false;
+    // Its entries are in the page's coordinates.
+    if (flowsInUse() && isVertical(flowOf(node))) return false;
     return !isMulticolContainer(node) && !partStylesInUse();
 }
 
@@ -512,6 +515,11 @@ int8_t worsePositioned(int8_t a, int8_t b) {
 bool walkFlowPositioned(LayoutNode* node, const std::function<int8_t(LayoutNode*)>& visit, int8_t& worst) {
     FlowMemo* m = currentMemo(node);
     if (!m || !m->dirty.empty()) return false;
+    // Every absolute box is turned to the page's coordinates as it is placed.
+    if (flowsInUse()) {
+        m->posKnown = false;
+        return false;
+    }
     beginPass(*m);
     const std::span<LayoutNode* const> kids = node->children();
     const auto look = [&](uint32_t i) {

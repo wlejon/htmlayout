@@ -42,9 +42,10 @@ struct AlignedSpan {
 float placeAligned(const css::SelfAlignment& align, const AlignedSpan& span, float boxSize);
 
 // Where a laid-out child of a flex or grid container has its margin edge, in the
-// container's content box, when its offsets are auto (static_align.cpp). False,
-// and nothing written, for a child of any other box.
-bool staticInContainer(const LayoutNode* child, float& x, float& y);
+// container's content box, when its offsets are auto (static_align.cpp): both in
+// the terms of the container's flow, as is the room its margin box leaves there.
+// False, and nothing written, for a child of any other box.
+bool staticInContainer(const LayoutNode* child, float freeX, float freeY, float& x, float& y);
 
 // Lay out every absolute and fixed box under `node`. One held by an anchor is
 // left, with all in it, for layoutAnchoredBoxes(), and added to `anchored`.
