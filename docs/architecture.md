@@ -92,7 +92,7 @@ src/
     block_inline.cpp       Anonymous inline runs inside block containers
     block_inline_items.h/cpp Inline item collection and measurement helpers
     inline.h/cpp           Inline formatting context (line boxes and IFC)
-    inline_block.cpp       Inline-block layout inside IFC
+    inline_block.cpp       Inline-blocks (laid out by block.cpp) and elements with a size of their own
     flex.h/cpp             Flexbox layout
     flex_items.h/cpp       Flex item collection and intrinsic sizing
     grid.h/cpp             CSS Grid layout

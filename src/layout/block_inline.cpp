@@ -381,7 +381,14 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             if (items[i].forceBreak) {
                 // <br>: terminate line after including the break marker so it
                 // advances cursorY by a full line even if the line was empty.
-                emitLine(i + 1, true);
+                // Where nothing but the ends of inline elements comes after
+                // the last one, they are on its line: `<pre><span>a\n</span>`
+                // is one line, as `<pre>a\n` is.
+                size_t next = i + 1;
+                while (next < items.size() && items[next].edge != 0 && items[next].width == 0) ++next;
+                if (next < items.size()) next = i + 1;
+                emitLine(next, true);
+                i = next - 1;
                 continue;
             }
             if (lines.empty() && features.styledFirstLine()) features.dress(i);
