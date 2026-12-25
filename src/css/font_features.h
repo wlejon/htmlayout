@@ -37,9 +37,14 @@ std::string resolveFontFeatures(std::string_view variantNumeric,
 // `tabSize` (tab-size) is no OpenType feature, but goes the same way from the
 // style to the shaper, which widens tabs: other than the initial 8 it is the
 // last entry, "tab=4" in spaces or "tabpx=30".
+//
+// `mathDepth` (the computed math-depth) above 0 asks for the letterforms a
+// mathematical font draws for scripts, ssty=1 or 2, unless
+// font-feature-settings has an "ssty" of its own.
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
                                     std::string_view kerning = {},
-                                    std::string_view tabSize = {});
+                                    std::string_view tabSize = {},
+                                    std::string_view mathDepth = {});
 
 } // namespace htmlayout::css

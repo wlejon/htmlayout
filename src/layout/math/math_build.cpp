@@ -122,6 +122,11 @@ Face Builder::face(const LayoutNode* node) {
     f.size = std::max(fontSizeOf(node), 0.01f);
     f.xHeight = metrics_.xHeight(f.family, f.size, f.weight);
     f.font = metrics_.mathFont(f.family, f.size, f.weight);
+    constexpr std::string_view kScript = "ssty=";
+    const std::string_view features = fontFeaturesOf(node);
+    if (const size_t at = features.find(kScript); at != std::string_view::npos)
+        for (size_t i = at + kScript.size(); i < features.size() && features[i] >= '0' && features[i] <= '9'; ++i)
+            f.script = f.script * 10 + static_cast<uint32_t>(features[i] - '0');
     return f;
 }
 

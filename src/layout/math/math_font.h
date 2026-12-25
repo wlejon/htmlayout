@@ -18,6 +18,7 @@ enum class Constant : uint8_t {
     DisplayOperatorMinHeight,
     AxisHeight,
     AccentBaseHeight,
+    FlattenedAccentBaseHeight,
     SubscriptShiftDown,
     SubscriptTopMax,
     SubscriptBaselineDropMin,
@@ -106,6 +107,13 @@ public:
     virtual float constant(Constant c) const = 0;
     // The glyph of a character; 0 when the face has none.
     virtual uint32_t glyph(char32_t c) const = 0;
+    // The glyph an OpenType feature ("ssty", "flac") at `value` puts in place
+    // of that one, or that one.
+    virtual uint32_t alternate(char32_t c, const char* feature, uint32_t value) const {
+        (void)feature;
+        (void)value;
+        return glyph(c);
+    }
     virtual GlyphInk ink(uint32_t glyph) const = 0;
     virtual float italicCorrection(uint32_t glyph) const = 0;
     // Where an accent is centred over the glyph, from its origin.

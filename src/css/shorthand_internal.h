@@ -24,7 +24,16 @@ std::vector<ExpandedDecl> expandBackgroundShorthand(const std::string& value);
 // value that is not one.
 bool isGridShorthand(std::string_view property);
 std::vector<ExpandedDecl> expandGridShorthand(const std::string& property, const std::string& value);
-// cover, contain, entry, exit, entry-crossing, exit-crossing, scroll
+// flex, flex-flow (shorthand_flex.cpp); empty for a value that is not one.
+bool isFlexShorthand(std::string_view property);
+std::vector<ExpandedDecl> expandFlexShorthand(const std::string& property, const std::string& value);
+// The longhands of flex layout, order and box alignment, and whether one takes
+// a value (css-wide keywords and var() aside).
+bool isFlexLonghand(std::string_view property);
+bool flexLonghandTakes(std::string_view property, std::string_view value);
+// A flex factor (not negative), or an integer.
+bool isFlexNumber(std::string_view value, bool integer);
+// cover, contain, entry, exit,entry-crossing, exit-crossing, scroll
 bool isTimelineRangeName(std::string_view name);
 
 } // namespace htmlayout::css

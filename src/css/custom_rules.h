@@ -25,6 +25,10 @@ public:
     // same name. False when the name is registered already or the initial value
     // is not of the syntax.
     bool registerProperty(const PropertyRule& rule);
+    bool isRegisteredByScript(std::string_view name) const {
+        for (const PropertyRule& r : scripted_) if (r.name == name) return true;
+        return false;
+    }
 
     // Null when nothing is registered.
     const std::shared_ptr<const RegisteredVars>& registeredVars() const { return registered_; }

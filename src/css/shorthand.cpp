@@ -452,50 +452,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
         return out;
     }
 
-    if (property == "flex") {
-        std::vector<ExpandedDecl> out;
-        if (value == "none") {
-            out.push_back({"flex-grow", "0"});
-            out.push_back({"flex-shrink", "0"});
-            out.push_back({"flex-basis", "auto"});
-        } else if (value == "auto") {
-            out.push_back({"flex-grow", "1"});
-            out.push_back({"flex-shrink", "1"});
-            out.push_back({"flex-basis", "auto"});
-        } else if (parts.size() == 1) {
-            out.push_back({"flex-grow", parts[0]});
-            out.push_back({"flex-shrink", "1"});
-            out.push_back({"flex-basis", "0%"});
-        } else if (parts.size() == 2) {
-            out.push_back({"flex-grow", parts[0]});
-            if (isBorderWidth(parts[1]) && parts[1].find_first_of("abcdefghijklmnopqrstuvwxyz%") != std::string::npos) {
-                out.push_back({"flex-shrink", "1"});
-                out.push_back({"flex-basis", parts[1]});
-            } else {
-                out.push_back({"flex-shrink", parts[1]});
-                out.push_back({"flex-basis", "0%"});
-            }
-        } else {
-            out.push_back({"flex-grow", parts[0]});
-            out.push_back({"flex-shrink", parts[1]});
-            out.push_back({"flex-basis", parts[2]});
-        }
-        return out;
-    }
-
-    if (property == "flex-flow") {
-        std::vector<ExpandedDecl> out;
-        std::string dir = "row", wrap = "nowrap";
-        for (auto& p : parts) {
-            if (p == "row" || p == "row-reverse" || p == "column" || p == "column-reverse")
-                dir = p;
-            else if (p == "wrap" || p == "nowrap" || p == "wrap-reverse")
-                wrap = p;
-        }
-        out.push_back({"flex-direction", dir});
-        out.push_back({"flex-wrap", wrap});
-        return out;
-    }
+    if (isFlexShorthand(property)) return expandFlexShorthand(property, value);
 
     if (property == "gap") {
         std::vector<ExpandedDecl> out;

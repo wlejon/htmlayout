@@ -265,6 +265,41 @@ void Builder::scripts(MathBox& b, const Face& f, const Nodes& kids, Tag tag, con
 
 // ---- Limits ----
 
+namespace {
+
+// The token that is all there is in an element, or null.
+const LayoutNode* soleToken(const LayoutNode* node) {
+    for (;;) {
+        const Tag tag = tagOf(node);
+        if (tag == Tag::Mi) return node;
+        if (tag != Tag::Mrow && tag != Tag::Mstyle) return nullptr;
+        const std::vector<LayoutNode*> kids = inFlow(node);
+        if (kids.size() != 1) return nullptr;
+        node = kids[0];
+    }
+}
+
+// The flatter form a font has of an accent, for a base taller than the
+// ordinary ones are drawn for (flac).
+void flatten(MathBox& accent, char32_t c, float baseAscent) {
+    if (!accent.glyph || !accent.glyphFont || accent.runs.size() != 1 || tagOf(accent.node) != Tag::Mo) return;
+    const std::shared_ptr<const MathFont> font = accent.glyphFont;
+    if (!font->hasMath() || baseAscent <= font->constant(Constant::FlattenedAccentBaseHeight)) return;
+    const uint32_t flat = font->alternate(c, "flac", 1);
+    if (!flat || flat == accent.glyph || flat == font->glyph(c)) return;
+    const GlyphInk ink = font->ink(flat);
+    accent.ascent += ink.ascent - accent.contentAscent;
+    accent.descent += ink.descent - accent.contentDescent;
+    accent.contentAscent = ink.ascent;
+    accent.contentDescent = ink.descent;
+    accent.glyph = flat;
+    accent.runs[0].text.clear();   // drawn by its glyph
+    accent.paint.font = font;
+    accent.paint.glyphs.push_back({flat, 0, 0, 1, 1});
+}
+
+}  // namespace
+
 void Builder::limits(MathBox& b, const Face& f, const Nodes& kids, Tag tag, const Stretch& stretch) {
     const Operator op = operatorOf(kids[0]);
     if (op.core && op.entry.movablelimits && !displayStyle(op.core)) {
@@ -285,6 +320,12 @@ void Builder::limits(MathBox& b, const Face& f, const Nodes& kids, Tag tag, cons
     parts[0].node = kids[0];
     parts[1].node = underNode;
     parts[2].node = overNode;
+    // An i or a j gives its dot up to an accent.
+    const LayoutNode* const outer = dotless_;
+    if (const char32_t mark = overNode ? operatorOf(overNode).character : 0;
+        mark && mark != 0x203E && !(mark >= 0x2322 && mark <= 0x23E1) &&
+        flag(b.node->attribute("accent"), isAccentOperator(mark)))
+        dotless_ = soleToken(kids[0]);
     float target = 0;
     bool fixed = false;
     for (Part& p : parts) {
@@ -307,6 +348,7 @@ void Builder::limits(MathBox& b, const Face& f, const Nodes& kids, Tag tag, cons
             along.width = target;
             p.box = element(p.node, along);
         }
+    dotless_ = outer;
 
     MathBoxPtr base = std::move(parts[0].box), under = std::move(parts[1].box), over = std::move(parts[2].box);
     const bool large = op.core && op.entry.largeop;
@@ -341,6 +383,7 @@ void Builder::limits(MathBox& b, const Face& f, const Nodes& kids, Tag tag, cons
     if (over) {
         const bool accent = isAccent("accent", parts[2]);
         if (accent) {
+            flatten(*over, parts[2].op.character, base->ascent);
             // Drawn for a base of the accent base height, which a lower base
             // counts as; a mark that lies lower in its font is lifted clear.
             const float height = f.constant(Constant::AccentBaseHeight);

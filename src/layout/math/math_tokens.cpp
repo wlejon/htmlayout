@@ -53,7 +53,7 @@ void Builder::measureRun(MathBox& b, const Face& f, MathBox::Run& run, const std
     };
     for (char32_t c : text) {
         if (isSpace(c) || c == 0x00A0) continue;
-        const uint32_t glyph = f.font ? f.font->glyph(c) : 0;
+        const uint32_t glyph = f.glyph(c);
         if (glyph) {
             const GlyphInk ink = f.font->ink(glyph);
             if (ink.right > ink.left) reach(ink.ascent, ink.descent);
@@ -156,6 +156,9 @@ void Builder::token(MathBox& b, const Face& f) {
             // A face that is not for mathematics keeps the letters it has.
             if (mapped != c && f.font && !f.font->hasMath() && !f.font->glyph(mapped)) continue;
             c = mapped;
+            if (b.node != dotless_) continue;
+            const char32_t bare = c == 'i' ? 0x0131 : c == 'j' ? 0x0237 : c == 0x1D456 ? 0x1D6A4 : c == 0x1D457 ? 0x1D6A5 : c;
+            if (bare != c && f.font && f.font->glyph(bare)) c = bare;
         }
         if (characters == 1 && !piece.text.empty()) sole = piece.text.front();
         MathBox::Run run;
@@ -165,7 +168,7 @@ void Builder::token(MathBox& b, const Face& f) {
         b.runs.push_back(std::move(run));
     }
     if (sole && f.font) {
-        if (const uint32_t glyph = f.font->glyph(sole)) {
+        if (const uint32_t glyph = f.glyph(sole)) {
             b.glyph = glyph;
             b.glyphFont = f.font;
             b.italic = f.font->italicCorrection(glyph);
@@ -210,7 +213,7 @@ void Builder::operatorToken(MathBox& b, const Face& f, const Stretch& stretch) {
         const float axis = f.constant(Constant::AxisHeight);
         float middle = axis;   // of the grown glyph, above the baseline
         // minsize and maxsize, a percentage being of the size it has ungrown.
-        const uint32_t base = f.font ? f.font->glyph(c) : 0;
+        const uint32_t base = f.glyph(c);
         const GlyphInk ink = base ? f.font->ink(base) : GlyphInk{};
         const float natural = ink.ascent + ink.descent;
         const float least = std::max(0.0f, mathLength(b.node->attribute("minsize"), natural, f.size, 0));
@@ -260,7 +263,7 @@ void Builder::operatorToken(MathBox& b, const Face& f, const Stretch& stretch) {
         run.width = b.contentWidth;
     } else {
         measureRun(b, f, run, text);
-        if (const uint32_t glyph = one && f.font ? f.font->glyph(c) : 0) {
+        if (const uint32_t glyph = one ? f.glyph(c) : 0) {
             b.glyph = glyph;
             b.glyphFont = f.font;
             b.italic = f.font->italicCorrection(glyph);

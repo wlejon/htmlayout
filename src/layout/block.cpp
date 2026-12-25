@@ -218,7 +218,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // percentage heights only resolve against definite containing-block heights).
     float paddingV = node->box.padding.top + node->box.padding.bottom;
     float borderV = node->box.border.top + node->box.border.bottom;
-    float earlyHeight = resolveDimension(styleVal(node, Prop::Height), node->availableHeight, fontSize);
+    const std::string& heightVal = styleVal(node, Prop::Height);
+    const bool heightIsAuto = isIndefiniteHeight(node, heightVal);
+    float earlyHeight = heightIsAuto ? -1.0f : resolveDimension(heightVal, node->availableHeight, fontSize);
     // aspect-ratio: when height is auto and width is definite, derive a
     // content-box height from the ratio. The ratio applies to the box that
     // box-sizing selects: content-box (default) → ratio of content widths and
@@ -543,7 +545,8 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 child->cachedAvailWidth == inFlowAvail &&
                 child->cachedAvailHeight == child->availableHeight &&
                 child->cachedOverrideWidth == child->overrideContentWidth;
-            if ((childH.empty() || childH == "auto") && !answered) child->box.contentRect.height = 0.0f;
+            if ((childH.empty() || childH == "auto" || isIndefiniteHeight(child, childH)) && !answered)
+                child->box.contentRect.height = 0.0f;
         }
         layoutNode(child, inFlowAvail, metrics);
 
@@ -646,23 +649,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // box's offsets are thresholds for its scroll-time clamp, which the
         // host applies; in layout it stays where the flow put it.)
         if (childPos == "relative") {
-            float childFontSize = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-            if (childFontSize <= 0) childFontSize = fontSize;
-            const std::string& topVal = styleVal(child, Prop::Top);
-            const std::string& leftVal = styleVal(child, Prop::Left);
-            const std::string& bottomVal = styleVal(child, Prop::Bottom);
-            const std::string& rightVal = styleVal(child, Prop::Right);
-
-            if (topVal != "auto" && !topVal.empty()) {
-                child->box.contentRect.y += resolveLength(topVal, 0, childFontSize);
-            } else if (bottomVal != "auto" && !bottomVal.empty()) {
-                child->box.contentRect.y -= resolveLength(bottomVal, 0, childFontSize);
-            }
-            if (leftVal != "auto" && !leftVal.empty()) {
-                child->box.contentRect.x += resolveLength(leftVal, childAvailable, childFontSize);
-            } else if (rightVal != "auto" && !rightVal.empty()) {
-                child->box.contentRect.x -= resolveLength(rightVal, childAvailable, childFontSize);
-            }
+            const RelativeShift d = relativeShift(
+                child, childAvailable, earlyChildAvailableHeight > 0 ? earlyChildAvailableHeight : -1.0f, fontSize);
+            child->box.contentRect.x += d.x;
+            child->box.contentRect.y += d.y;
         }
 
         // Advance cursor past the child's full box height
@@ -748,7 +738,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // Bottom margin collapsing: last child's bottom margin escapes through the parent
         // (only for auto height)
         float heightRef0 = node->availableHeight;
-        float specH0 = resolveDimension(styleVal(node, Prop::Height), heightRef0, fontSize);
+        float specH0 = heightIsAuto ? -1.0f : resolveDimension(heightVal, heightRef0, fontSize);
         if (node->box.padding.bottom == 0 && node->box.border.bottom == 0 &&
             specH0 < 0 && prevMarginBottom > 0) {
             float collapsed = std::max(node->box.margin.bottom, prevMarginBottom);
@@ -765,7 +755,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Resolve height using available height from containing block
     float heightRef = node->availableHeight;
-    float specifiedHeight = resolveDimension(styleVal(node, Prop::Height), heightRef, fontSize);
+    float specifiedHeight = heightIsAuto ? -1.0f : resolveDimension(heightVal, heightRef, fontSize);
     if (isMedia && cursorY == 0.0f) {
         node->box.contentRect.height = media.height;
     } else if (specifiedHeight >= 0.0f) {

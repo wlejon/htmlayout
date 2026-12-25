@@ -168,13 +168,23 @@ std::string tabEntry(std::string_view tabSize) {
 
 } // namespace
 
+// The style of letterform for a script of mathematics (ssty) at a computed
+// math-depth: 1 for a script, 2 for a script of a script, 0 for neither.
+static int scriptForm(std::string_view mathDepth) {
+    const std::string_view v = trim(mathDepth);
+    if (v.empty() || v == "0" || v.find_first_not_of("0123456789") != std::string_view::npos) return 0;
+    return v == "1" ? 1 : 2;
+}
+
 std::string_view internFontFeatures(std::string_view variantNumeric,
                                     std::string_view featureSettings,
                                     std::string_view kerning,
-                                    std::string_view tabSize) {
+                                    std::string_view tabSize,
+                                    std::string_view mathDepth) {
     const bool unkerned = noKerning(kerning);
     const std::string tab = tabEntry(tabSize);
-    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty()) return {};
+    const int script = scriptForm(mathDepth);
+    if (isNormal(variantNumeric) && isNormal(featureSettings) && !unkerned && tab.empty() && !script) return {};
 
     // Inputs -> interned result, so a repeat costs one lookup and no parse.
     // Both containers are node-based, so a stored string never moves. The set
@@ -191,10 +201,22 @@ std::string_view internFontFeatures(std::string_view variantNumeric,
     key.append(featureSettings);
     if (unkerned) key += "\x1fk";
     if (!tab.empty()) key += "\x1ft" + tab;
+    if (script) key += script == 1 ? "\x1fs1" : "\x1fs2";
 
     std::lock_guard<std::mutex> lock(mu);
     if (auto it = byInput.find(key); it != byInput.end()) return it->second;
     std::string resolved = resolveFontFeatures(variantNumeric, featureSettings, kerning);
+    if (script && resolved.find("ssty=") == std::string::npos) {
+        // In its place by tag, before the first that is after it.
+        size_t at = 0;
+        while (at < resolved.size() && resolved.compare(at, 4, "ssty") < 0) {
+            const size_t comma = resolved.find(',', at);
+            at = comma == std::string::npos ? resolved.size() : comma + 1;
+        }
+        const std::string entry = script == 1 ? "ssty=1" : "ssty=2";
+        if (at < resolved.size()) resolved.insert(at, entry + ",");
+        else resolved += (resolved.empty() ? "" : ",") + entry;
+    }
     if (!tab.empty()) resolved += (resolved.empty() ? "" : ",") + tab;
     std::string_view view;
     if (!resolved.empty()) view = *interned.insert(std::move(resolved)).first;

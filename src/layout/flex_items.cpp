@@ -73,6 +73,31 @@ void sizeMediaItem(LayoutNode* container, FlexItem& item, bool isRow, float rati
 
 } // namespace
 
+bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow) {
+    const std::string& size = styleVal(item, isRow ? Prop::Height : Prop::Width);
+    if (!size.empty() && size != "auto" && !(isRow && isIndefiniteHeight(item, size))) return false;
+    if (styleVal(item, isRow ? Prop::MarginTop : Prop::MarginLeft) == "auto" ||
+        styleVal(item, isRow ? Prop::MarginBottom : Prop::MarginRight) == "auto")
+        return false;
+    const std::string& self = styleVal(item, Prop::AlignSelf);
+    const std::string& align = self.empty() || self == "auto" ? alignItems : self;
+    return align.empty() || align == "normal" || align == "stretch";
+}
+
+float clampFlexCross(const LayoutNode* item, float size, bool isRow, float available, float edges, float fontSize) {
+    const bool borderBox = styleVal(item, Prop::BoxSizing) == "border-box";
+    if (const float own = resolveLength(styleVal(item, Prop::FontSize), fontSize, fontSize); own > 0) fontSize = own;
+    const auto limit = [&](Prop p) {
+        const std::string& v = styleVal(item, p);
+        if (available <= 0 && v.find('%') != std::string::npos) return -1.0f;
+        const float px = resolveFlexDim(v, available, fontSize);
+        return borderBox && px >= 0 ? std::max(0.0f, px - edges) : px;
+    };
+    const float hi = limit(isRow ? Prop::MaxHeight : Prop::MaxWidth), lo = limit(isRow ? Prop::MinHeight : Prop::MinWidth);
+    if (hi >= 0) size = std::min(size, hi);
+    return lo >= 0 ? std::max(size, lo) : size;
+}
+
 // CSS Flexbox §9.4 step 11: a stretched item's used cross size is definite,
 // and its contents are laid out again against it — so a `flex: 1` or `1fr`
 // inside a card stretched to a taller neighbour fills the card. Row flex
@@ -95,6 +120,49 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     }
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = contentW;
+}
+
+void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metrics) {
+    LayoutNode* n = item->node;
+    if (n->box.contentRect.width == width) return;
+    const float height = n->box.contentRect.height;
+    const float outer = width + n->box.padding.left + n->box.padding.right + n->box.border.left + n->box.border.right;
+    n->overrideContentWidth = width;
+    if (beginLayoutNode(n, outer)) {
+        n->box.contentRect.height = height;
+        layoutNode(n, outer, metrics);
+    }
+    n->overrideContentWidth = -1.0f;
+    n->box.contentRect.width = width;
+    n->box.contentRect.height = height;
+}
+
+std::vector<FlexLine> breakFlexLines(std::vector<FlexItem>& items, float room, float gapMain, bool isRow, bool balance) {
+    const auto breakAt = [&](float limit) {
+        std::vector<FlexLine> lines;
+        for (auto& item : items) {
+            const float outer = item.hypotheticalMain + flexItemMarginMain(item, isRow);
+            // A shrink-to-fit container is sized to the sum of these same
+            // items, added up in another order; a last-bit difference must not
+            // break the line (see kFitSlack).
+            const bool fits = !lines.empty() &&
+                              (limit < 0 || lines.back().mainSize + gapMain + outer <= limit + kFitSlack);
+            if (!fits) lines.emplace_back();
+            FlexLine& line = lines.back();
+            line.mainSize += outer + (line.items.empty() ? 0.0f : gapMain);
+            line.items.push_back(&item);
+        }
+        return lines;
+    };
+    std::vector<FlexLine> lines = breakAt(room);
+    if (!balance || room < 0 || lines.size() < 2) return lines;
+    float lo = 0, hi = room;
+    for (int i = 0; i < 24 && hi - lo > 0.01f; ++i) {
+        const float mid = (lo + hi) * 0.5f;
+        if (breakAt(mid).size() <= lines.size()) hi = mid;
+        else lo = mid;
+    }
+    return breakAt(hi);
 }
 
 std::string collapsedFlexLineText(std::string_view text, const std::string& whiteSpace) {

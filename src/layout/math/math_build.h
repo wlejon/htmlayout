@@ -28,7 +28,12 @@ struct Face {
     std::string_view family, weight;
     float size = 16;
     float xHeight = 8;
+    uint32_t script = 0;   // the letterform of scripts it is asked for (ssty)
     float constant(Constant c) const;
+    // The glyph the text of a token has for `c`; 0 for none.
+    uint32_t glyph(char32_t c) const {
+        return !font ? 0 : script ? font->alternate(c, "ssty", script) : font->glyph(c);
+    }
 };
 
 // A size an operator is to grow to.
@@ -134,6 +139,7 @@ private:
 
     TextMetrics& metrics_;
     const LayoutNode* root_;
+    const LayoutNode* dotless_ = nullptr;   // a token an accent takes the dot of
 };
 
 // Whether mathematical layout is what the element's `display` asks for, and not

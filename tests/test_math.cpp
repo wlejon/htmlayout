@@ -5,6 +5,7 @@
 
 #include "test_math.h"
 #include "css/cascade.h"
+#include "css/font_features.h"
 #include "css/mathml.h"
 #include "layout/box.h"
 #include "layout/math/math_chars.h"
@@ -30,11 +31,14 @@ bool near(float a, float b) { return std::fabs(a - b) < 0.05f; }
 class DoubleFont final : public math::MathFont {
 public:
     explicit DoubleFont(float em) : em_(em) {}
-    static constexpr uint32_t kTall = 0x100000, kEnd = 0x100001, kExtender = 0x100002;
+    static constexpr uint32_t kTall = 0x100000, kEnd = 0x100001, kExtender = 0x100002, kFlat = 0x100003;
 
     bool hasMath() const override { return true; }
     float constant(math::Constant c) const override { return math::fallbackConstant(c, em_, em_ / 2, em_ / 20); }
     uint32_t glyph(char32_t c) const override { return static_cast<uint32_t>(c); }
+    uint32_t alternate(char32_t c, const char* feature, uint32_t) const override {
+        return std::string_view(feature) == "flac" ? kFlat : glyph(c);
+    }
     math::GlyphInk ink(uint32_t glyph) const override {
         if (glyph == kTall) return {em_ / 2, 0, em_ / 2, 1.5f * em_, 0.5f * em_};
         if (glyph == kEnd || glyph == kExtender) return {em_ / 2, 0, em_ / 2, 0.5f * em_, 0};
@@ -150,6 +154,10 @@ void testDictionary() {
               operatorEntry('+', '+', Form::Postfix).lspace == 0 &&
               near(operatorEntry(':', '=', Form::Infix).rspace, 5.0f / 18),
           "math: operators of two characters");
+    check(near(operatorEntry(0x00F7, Form::Infix).rspace, 4.0f / 18) && operatorEntry(0x2234, Form::Infix).lspace == 0 &&
+              !operatorEntry('|', Form::Infix).stretchy && operatorEntry('|', Form::Prefix).stretchy &&
+              operatorEntry(0x279C, Form::Infix).stretchy && !operatorEntry(0x2196, Form::Infix).stretchy,
+          "math: operators as the dictionary has them");
     check(mathVariant('x', "italic") == 0x1D465 && mathVariant('h', "italic") == 0x210E, "math: italic letters");
     check(mathVariant('R', "double-struck") == 0x211D && mathVariant('7', "bold") == 0x1D7D5, "math: other alphabets");
     check(mathVariant(0x03B1, "italic") == 0x1D6FC && mathVariant('+', "bold") == '+', "math: Greek, and what has no variant");
@@ -181,6 +189,10 @@ void testHints() {
               resolveMathDepth("add(-1)", 3, true) == 2 && resolveMathDepth("4", 1, true) == 4,
           "math: math-depth computes");
     check(near(mathDepthScale(0, 2), 0.5041f), "math: two levels down");
+    check(internFontFeatures("", "", "", "", "0").empty() && internFontFeatures("", "", "", "", "1") == "ssty=1" &&
+              internFontFeatures("tabular-nums", "\"liga\" 0", "", "", "3") == "liga=0,ssty=2,tnum=1" &&
+              internFontFeatures("", "\"ssty\" 0", "", "", "1") == "ssty=0",
+          "math: scripts ask for the font's forms for them");
 }
 
 void testLayout() {
@@ -272,6 +284,17 @@ void testLayout() {
         markSubtreeDirty(limits->up->up);
         layoutTree(limits->up->up, 400, f.metrics);
         check(under->rect().x >= sum->rect().x + sum->rect().width, "math: and beside it in a line of text");
+    }
+    {
+        Formula f;
+        Node *i = f.t("mi", "i"), *hat = f.t("mo", "^"), *flat = f.t("mo", "^");
+        Node* tall = f.t("mspace", std::vector<Node*>{});
+        tall->attributes = {{"width", "10px"}, {"height", "20px"}};
+        f.lay({f.t("mover", {i, hat}), f.t("mover", {tall, flat})}, "math");
+        check(i->at(0)->box.textRuns.at(0).text == "\xC4\xB1", "math: an i gives its dot up to an accent");
+        check(!hat->box.math && flat->box.math && flat->box.math->glyphs.size() == 1 &&
+                  flat->box.math->glyphs[0].id == DoubleFont::kFlat,
+              "math: over a tall base an accent is the font's flat one");
     }
     {
         Formula f;

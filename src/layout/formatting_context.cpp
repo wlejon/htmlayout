@@ -398,6 +398,25 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
     }
 }
 
+bool isIndefiniteHeight(const LayoutNode* node, const std::string& value) {
+    return node->availableHeight <= 0.0f && value.find('%') != std::string::npos;
+}
+
+RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize) {
+    float fs = resolveLength(styleVal(node, Prop::FontSize), fontSize, fontSize);
+    if (fs <= 0) fs = fontSize;
+    const auto given = [&](Prop p, float of, float& out) {
+        const std::string& v = styleVal(node, p);
+        if (v.empty() || v == "auto" || (of < 0.0f && v.find('%') != std::string::npos)) return false;
+        out = resolveLength(v, std::max(of, 0.0f), fs);
+        return true;
+    };
+    RelativeShift s;
+    if (!given(Prop::Top, height, s.y) && given(Prop::Bottom, height, s.y)) s.y = -s.y;
+    if (!given(Prop::Left, width, s.x) && given(Prop::Right, width, s.x)) s.x = -s.x;
+    return s;
+}
+
 void centerButtonContent(LayoutNode* node, float flowHeight) {
     if (!node || node->isTextNode()) return;
     const std::string_view tag = node->tagName();

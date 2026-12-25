@@ -3,6 +3,7 @@
 #include "../from_chars_compat.h"
 #include "css/color.h"
 #include "css/properties.h"
+#include "css/shorthand_internal.h"
 #include "css/value_functions.h"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ constexpr std::string_view kAlsoRead[] = {
 constexpr std::string_view kMissedByNobody[] = {
     "all", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
     "font-smooth", "font-synthesis", "font-optical-sizing", "page", "page-break-before", "page-break-after",
-    "page-break-inside", "speak",
+    "page-break-inside", "speak", "string-set", "bookmark-level", "bookmark-label", "bookmark-state",
     "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
     "vector-effect", "color-rendering",
 };
@@ -62,7 +63,7 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
                           "searchfield slider-horizontal square-button textarea textfield base-select");
         put("scroll-snap-stop", "normal always");
         put("position", "static relative absolute fixed sticky");
-        put("float", "none left right inline-start inline-end");
+        put("float", "none left right inline-start inline-end footnote");
         put("clear", "none left right both inline-start inline-end");
         put("visibility", "visible hidden collapse");
         put("overflow-x overflow-y", "visible hidden clip scroll auto overlay");
@@ -119,6 +120,12 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("fill-rule clip-rule", "nonzero evenodd");
         put("stroke-linecap", "butt round square");
         put("stroke-linejoin", "miter miter-clip round bevel arcs");
+        put("vector-effect", "none non-scaling-stroke");
+        put("color-interpolation color-interpolation-filters", "auto srgb linearrgb");
+        put("shape-rendering", "auto optimizespeed crispedges geometricprecision");
+        put("text-rendering", "auto optimizespeed optimizelegibility geometricprecision");
+        put("dominant-baseline", "auto text-bottom alphabetic ideographic middle central mathematical hanging text-top "
+                                 "text-before-edge text-after-edge");
         return t;
     }();
     return table;
@@ -165,6 +172,8 @@ const std::unordered_map<std::string_view, Words>& lengthProperties() {
         put("border-top-width border-right-width border-bottom-width border-left-width outline-width column-rule-width",
             "thin medium thick");
         put("row-gap column-gap letter-spacing word-spacing", "normal");
+        put("cx cy r x y", "");
+        put("rx ry", "auto");
         put("column-width", "auto");
         put("font-size",
             "xx-small x-small small medium large x-large xx-large xxx-large smaller larger math");
@@ -251,6 +260,96 @@ bool longhandTakes(const Property& p, std::string_view v) {
     return true;
 }
 
+// SVG's painting properties, whose lengths may be plain numbers.
+enum class SvgValue : uint8_t { Paint, Alpha, Number, Length, WidthLike, Dashes, Marker, Order, OneWord };
+
+const std::unordered_map<std::string_view, SvgValue>& svgProperties() {
+    static const std::unordered_map<std::string_view, SvgValue> table = {
+        {"fill", SvgValue::Paint}, {"stroke", SvgValue::Paint},
+        {"fill-opacity", SvgValue::Alpha}, {"stroke-opacity", SvgValue::Alpha},
+        {"stop-opacity", SvgValue::Alpha}, {"flood-opacity", SvgValue::Alpha},
+        {"stroke-miterlimit", SvgValue::Number}, {"stroke-dashoffset", SvgValue::Length},
+        {"stroke-width", SvgValue::WidthLike}, {"stroke-dasharray", SvgValue::Dashes},
+        {"marker", SvgValue::Marker}, {"marker-start", SvgValue::Marker},
+        {"marker-mid", SvgValue::Marker}, {"marker-end", SvgValue::Marker},
+        {"paint-order", SvgValue::Order},
+        {"fill-rule", SvgValue::OneWord}, {"clip-rule", SvgValue::OneWord}, {"stroke-linecap", SvgValue::OneWord},
+        {"stroke-linejoin", SvgValue::OneWord}, {"text-anchor", SvgValue::OneWord}, {"vector-effect", SvgValue::OneWord},
+        {"color-interpolation", SvgValue::OneWord}, {"color-interpolation-filters", SvgValue::OneWord},
+        {"shape-rendering", SvgValue::OneWord}, {"text-rendering", SvgValue::OneWord},
+        {"dominant-baseline", SvgValue::OneWord}, {"image-rendering", SvgValue::OneWord},
+    };
+    return table;
+}
+
+// A number, and what comes after it as `unit`.
+bool isNumberWith(std::string_view v, std::string_view& unit, double& n) {
+    if (!v.empty() && v.front() == '+') v.remove_prefix(1);
+    const auto [end, ec] = htmlayout::from_chars_fp(v.data(), v.data() + v.size(), n);
+    if (ec != std::errc() || end == v.data() || end[-1] == '.') return false;
+    unit = std::string_view(end, static_cast<size_t>(v.data() + v.size() - end));
+    return true;
+}
+
+bool svgTakes(std::string_view p, SvgValue takes, std::string_view v) {
+    if (v.empty()) return true;
+    if (v.front() == '-' && v.size() > 1 && std::isalpha(static_cast<unsigned char>(v[1]))) return true;  // prefixed
+    std::string_view unit;
+    double n = 0;
+    // A url(...) at the start is taken off, and the space after it.
+    const auto takeUrl = [&v] {
+        if (!v.starts_with("url(")) return false;
+        const char quote = v.size() > 4 && (v[4] == '"' || v[4] == '\'') ? v[4] : 0;
+        size_t end = quote ? v.find(quote, 5) : 4;
+        if (end != std::string_view::npos) end = v.find(')', end);
+        v.remove_prefix(end == std::string_view::npos ? v.size() : end + 1);
+        while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+        return true;
+    };
+    const auto length = [&](std::string_view w, bool negative) {
+        if (w.find('(') != std::string_view::npos) return true;
+        return isNumberWith(w, unit, n) && (unit.empty() || isUnit(unit)) && (negative || n >= 0);
+    };
+    switch (takes) {
+        case SvgValue::Paint: {
+            const bool server = takeUrl();
+            if (server && v.empty()) return true;
+            return v == "none" || (!server && (v == "context-fill" || v == "context-stroke")) || isColor(v);
+        }
+        case SvgValue::Alpha:
+            return v.find('(') != std::string_view::npos || (isNumberWith(v, unit, n) && (unit.empty() || unit == "%"));
+        case SvgValue::Number:
+            return v.find('(') != std::string_view::npos || (isNumberWith(v, unit, n) && unit.empty() && n >= 0);
+        case SvgValue::Length: return length(v, true);
+        case SvgValue::WidthLike: return length(v, false);
+        case SvgValue::Dashes: {
+            if (v == "none" || v.find('(') != std::string_view::npos) return true;
+            for (size_t i = 0; (i = v.find_first_not_of(" ,\t\n\r\f", i)) != std::string_view::npos;) {
+                const size_t end = std::min(v.find_first_of(" ,\t\n\r\f", i), v.size());
+                if (!length(v.substr(i, end - i), false)) return false;
+                i = end;
+            }
+            return true;
+        }
+        case SvgValue::Marker: return v == "none" || (takeUrl() && v.empty());
+        case SvgValue::Order: {
+            if (v == "normal") return true;
+            const Words words = split(v);
+            for (size_t i = 0; i < words.size(); ++i) {
+                if (words[i] != "fill" && words[i] != "stroke" && words[i] != "markers") return false;
+                for (size_t j = 0; j < i; ++j)
+                    if (words[i] == words[j]) return false;
+            }
+            return true;
+        }
+        case SvgValue::OneWord: {
+            const auto it = keywordProperties().find(p);
+            return it == keywordProperties().end() || has(it->second, v);
+        }
+    }
+    return true;
+}
+
 // math-depth: `auto-add`, an integer, or `add()` of one.
 bool isMathDepth(std::string_view v) {
     if (v == "auto-add") return true;
@@ -313,13 +412,20 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
     const std::string p = lower(property);
     const Property* known = find(p);
     if (!known) return p.starts_with('-') ? DeclarationProblem::None : DeclarationProblem::UnknownProperty;
-    const bool mathDepth = p == "math-depth";
-    if (known->takes == Property::Takes::Anything && !known->shorthand && !mathDepth) return DeclarationProblem::None;
+    const bool mathDepth = p == "math-depth", flexLonghand = isFlexLonghand(p);
+    const auto svg = svgProperties().find(p);
+    const bool isSvg = svg != svgProperties().end();
+    if (known->takes == Property::Takes::Anything && !known->shorthand && !mathDepth && !flexLonghand && !isSvg)
+        return DeclarationProblem::None;
     if (hasValueFunctions(value)) return DeclarationProblem::None;
     const std::string v = lower(value);
     if (v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer")
         return DeclarationProblem::None;
+    // CSS GCPM 3's running elements, which only a consumer with pages places.
+    if (p == "position" && v.starts_with("running(") && v.ends_with(")")) return DeclarationProblem::None;
+    if (isSvg) return svgTakes(p, svg->second, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (mathDepth) return isMathDepth(v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
+    if (flexLonghand) return flexLonghandTakes(p, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     if (known->shorthand) {
         if (known->each &&v.find('(') == std::string::npos) {
             for (size_t i = 0; i < v.size();) {
@@ -328,7 +434,8 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
                 i = end + 1;
             }
         }
-        if (p == "line-clamp" && !v.empty() && expandShorthand(p, v).empty()) return DeclarationProblem::BadValue;
+        if ((p == "line-clamp" || isFlexShorthand(p) || isGridShorthand(p)) && !v.empty() && expandShorthand(p, v).empty())
+            return DeclarationProblem::BadValue;
         return DeclarationProblem::None;
     }
     return longhandTakes(*known, v) ? DeclarationProblem::None : DeclarationProblem::BadValue;

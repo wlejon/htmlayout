@@ -7,6 +7,7 @@ float fallbackConstant(Constant c, float em, float xHeight, float rule) {
     case Constant::DisplayOperatorMinHeight: return 1.4f * em;
     case Constant::AxisHeight: return xHeight / 2;
     case Constant::AccentBaseHeight: return xHeight;
+    case Constant::FlattenedAccentBaseHeight: return 0.7f * em;
     case Constant::SubscriptShiftDown: return 0.2f * em;
     case Constant::SubscriptTopMax: return 0.8f * xHeight;
     case Constant::SubscriptBaselineDropMin: return 0;

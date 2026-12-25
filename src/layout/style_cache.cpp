@@ -140,7 +140,8 @@ std::string_view fontFeaturesOf(const LayoutNode* node) {
     return css::internFontFeatures(styleVal(node, Prop::FontVariantNumeric),
                                    styleVal(node, Prop::FontFeatureSettings),
                                    styleVal(node, Prop::FontKerning),
-                                   styleVal(node, Prop::TabSize));
+                                   styleVal(node, Prop::TabSize),
+                                   styleVal(node, Prop::MathDepth));
 }
 
 } // namespace htmlayout::layout

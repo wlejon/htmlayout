@@ -443,10 +443,10 @@ const std::vector<PropertyDef>& knownProperties() {
         {"paint-order",       "normal",     true},
         {"stop-color",        "black",      false},
         {"stop-opacity",      "1",          false},
-        // SVG text: text-anchor is inherited (a value on <text> flows to its
-        // <tspan> chunks); the baseline properties are per-element.
+        // SVG text: a text-anchor or dominant-baseline on <text> flows to its
+        // <tspan>s; the other baseline properties are per-element.
         {"text-anchor",        "start",     true},
-        {"dominant-baseline",  "auto",      false},
+        {"dominant-baseline",  "auto",      true},
         {"alignment-baseline", "auto",      false},
         {"baseline-shift",     "baseline",  false},
         // SVG markers are inherited (a value on a <g> flows to descendant

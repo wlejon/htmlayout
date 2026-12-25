@@ -131,6 +131,17 @@ Edges resolveEdges(const LayoutNode* node, const EdgeProps& props,
 // and table layout — and each copy pasted together the same eight property names.
 Edges resolveBorders(const LayoutNode* node, float referenceWidth, float fontSize);
 
+// Whether `value`, a height property of `node`, holds a percentage of a height
+// that is not known: its containing block's follows from its contents. Such a
+// height is auto, a minimum 0 and a maximum none.
+bool isIndefiniteHeight(const LayoutNode* node, const std::string& value);
+
+// How far position: relative moves a box whose containing block is `width` wide
+// and `height` high (negative: it follows from the contents, and a percentage
+// of it is auto). `fontSize` is the parent's.
+struct RelativeShift { float x = 0, y = 0; };
+RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize);
+
 // Parse contain property to check for specific containment types.
 bool hasContainment(const LayoutNode* node, const std::string& type);
 

@@ -50,7 +50,8 @@ FontKey resolveFont(LayoutNode* textNode) {
     fk.features = css::internFontFeatures(styleProp(style, "font-variant-numeric"),
                                           styleProp(style, "font-feature-settings"),
                                           styleProp(style, "font-kerning"),
-                                          styleProp(style, "tab-size"));
+                                          styleProp(style, "tab-size"),
+                                          styleProp(style, "math-depth"));
     const std::string& fam = styleProp(style, "font-family");
     if (!fam.empty()) fk.family = fam;
     const std::string& sz = styleProp(style, "font-size");

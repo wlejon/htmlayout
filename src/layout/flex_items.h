@@ -46,6 +46,16 @@ inline float flexItemMarginMain(const FlexItem& item, bool isRow) {
     return item.node->box.margin.top + item.node->box.margin.bottom;
 }
 
+// Whether align-items or the item's align-self stretches it over its line: not
+// one with a cross size of its own (a percentage of an indefinite height is
+// none) or an auto margin beside it.
+bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow);
+
+// A stretched item's content cross size held to its min and max. `available` is
+// what their percentages are of, `edges` the item's padding and border,
+// `fontSize` the container's.
+float clampFlexCross(const LayoutNode* item, float size, bool isRow, float available, float edges, float fontSize);
+
 void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
                               TextMetrics& metrics);
 
@@ -82,6 +92,14 @@ void collectAndMeasureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                                 float containerMain, float mainAvailable,
                                 float childAvailableHeight, bool columnAutoHeight,
                                 TextMetrics& metrics, std::vector<FlexItem>& items);
+
+// The items in lines no longer than `room` (negative: one line holds them all).
+// `balance` takes as few lines, and the shortest that so many can be.
+std::vector<FlexLine> breakFlexLines(std::vector<FlexItem>& items, float room, float gapMain, bool isRow, bool balance);
+
+// The same for a column's item, stretched to the width of a line that was not
+// known when it was laid out.
+void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metrics);
 
 void resolveFlexibleLineLengths(FlexLine& line, float mainAvailable, float gapMain, bool isRow);
 

@@ -282,9 +282,12 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         float dx = node->box.contentRect.x - node->hitBoundsOriginX;
         float dy = node->box.contentRect.y - node->hitBoundsOriginY;
         if (dx != 0.0f || dy != 0.0f) {
-            node->box.hitBounds.x += dx;
-            node->box.hitBounds.y += dy;
-            node->box.scrollBounds = shifted(node->box.scrollBounds, dx, dy);
+            // From the box's own space, as the pass below gives them: adding the
+            // move to where they were would gather a rounding with each move.
+            node->box.hitBounds.x = node->box.contentRect.x + node->hitBoundsLocal[0];
+            node->box.hitBounds.y = node->box.contentRect.y + node->hitBoundsLocal[1];
+            node->box.scrollBounds.x = node->box.contentRect.x + node->hitBoundsLocal[2];
+            node->box.scrollBounds.y = node->box.contentRect.y + node->hitBoundsLocal[3];
             node->escapeAbsBounds = shifted(node->escapeAbsBounds, dx, dy);
             node->escapeFixedBounds = shifted(node->escapeFixedBounds, dx, dy);
             node->hitBoundsOriginX = node->box.contentRect.x;
@@ -300,6 +303,7 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         node->box.scrollBounds = {0, 0, 0, 0};
         node->hitBoundsOriginX = node->box.contentRect.x;
         node->hitBoundsOriginY = node->box.contentRect.y;
+        node->hitBoundsLocal = {-node->box.contentRect.x, -node->box.contentRect.y, -node->box.contentRect.x, -node->box.contentRect.y};
         return {0, 0, 0, 0};
     }
     node->changedPass = currentLayoutPass();
@@ -310,8 +314,6 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     const float offY = node->box.contentRect.y;
     const float lbx = -(node->box.padding.left + node->box.border.left);
     const float lby = -(node->box.padding.top + node->box.border.top);
-    const float bx = offX + lbx;
-    const float by = offY + lby;
     const float bw = node->box.fullWidth();
     const float bh = node->box.fullHeight();
     float lMinX = lbx, lMinY = lby, lMaxX = lbx + bw, lMaxY = lby + bh;
@@ -426,8 +428,9 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     node->escapeAbsBounds = lift(escAbs);
     node->escapeFixedBounds = lift(escFixed);
 
-    Rect bounds{offX + lMinX, offY + lMinY, lMaxX - lMinX, lMaxY - lMinY};
-    Rect scrollBounds{offX + sMinX, offY + sMinY, sMaxX - sMinX, sMaxY - sMinY};
+    // In this node's own content space until the end.
+    Rect bounds{lMinX, lMinY, lMaxX - lMinX, lMaxY - lMinY};
+    Rect scrollBounds{sMinX, sMinY, sMaxX - sMinX, sMaxY - sMinY};
 
     // Fold in this node's own transform — its whole box + subtree move together,
     // mirroring hitTestRecursive's forward transform about transform-origin.
@@ -437,8 +440,8 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         if (!mat.isIdentity()) {
             float ox, oy;
             css::parseTransformOrigin(styleVal(node, Prop::TransformOrigin), bw, bh, ox, oy);
-            css::Matrix2D toOrigin{1, 0, 0, 1, bx + ox, by + oy};
-            css::Matrix2D fromOrigin{1, 0, 0, 1, -(bx + ox), -(by + oy)};
+            css::Matrix2D toOrigin{1, 0, 0, 1, lbx + ox, lby + oy};
+            css::Matrix2D fromOrigin{1, 0, 0, 1, -(lbx + ox), -(lby + oy)};
             css::Matrix2D full = toOrigin * mat * fromOrigin;
             auto project = [&full](const Rect& r) -> Rect {
                 float cxs[4] = {r.x, r.x + r.width, r.x, r.x + r.width};
@@ -457,6 +460,11 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         }
     }
 
+    node->hitBoundsLocal = {bounds.x, bounds.y, scrollBounds.x, scrollBounds.y};
+    bounds.x += offX;
+    bounds.y += offY;
+    scrollBounds.x += offX;
+    scrollBounds.y += offY;
     node->box.hitBounds = bounds;
     node->box.scrollBounds = scrollBounds;
     // The box position these bounds were derived against, so a later pass that

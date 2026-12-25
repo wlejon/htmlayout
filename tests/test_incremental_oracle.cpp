@@ -9,6 +9,7 @@
 // CSS Grid (including minmax & spanning), Table, Abspos/Fixed Containing-Block
 // Shifts, Multicol, Box-Sizing, Display, and Structural DOM mutations.
 
+#include "grid_oracle_fixtures.h"
 #include "incremental_oracle_fixtures.h"
 #include "long_list_fixtures.h"
 
@@ -194,6 +195,10 @@ int main() {
         {"grid", buildGridTree},
         {"grid_advanced", buildGridAdvancedTree},
         {"grid_fitted", buildGridFittedTree},
+        {"grid_spans", buildGridSpansTree},
+        {"grid_auto_fit", buildGridAutoFitTree},
+        {"grid_abs", buildGridAbsTree},
+        {"grid_baseline", buildGridBaselineTree},
         {"float_clear", buildFloatClearTree},
         {"inline_clamp", buildInlineClampTree},
         {"abs_containing", buildAbsContainingBlockTree},
@@ -560,6 +565,16 @@ int main() {
         markDirty(pdg0Ptr);
         verifyIncrementalMatchesFresh("grid_regress/stretch_shrink_empty_padded_ch0", *padGrid, vp);
 
+        // (a4) A grid that becomes a block, and a grid again: its absolute
+        //      boxes leave their grid areas for the padding box, and return.
+        auto atree = buildGridAbsTree();
+        layoutTree(atree.get(), vp, metrics);
+        for (const char* display : {"block", "grid"}) {
+            atree->style["display"] = display;
+            markDirty(atree.get());
+            verifyIncrementalMatchesFresh((std::string("grid_regress/abs_in_") + display).c_str(), *atree, vp);
+        }
+
         // (b) Empty text node + padded child under ancestor toggled to display:none
         auto mtree = buildMixedAbsTree();
         layoutTree(mtree.get(), vp, metrics);
@@ -600,7 +615,7 @@ int main() {
         verifyIncrementalMatchesFresh("hitbounds_regress/translation_invariant_width", *ftree, vp);
     }
 
-    // 2C. Seeded deterministic multi-step randomized fuzzer across all 11 fixtures!
+    // 2C. Seeded deterministic multi-step randomized fuzzer across all fixtures.
     {
         XorShift64 rng{0x5EED2025A5A51234ULL};
         const size_t numFixtures = sizeof(fixtures) / sizeof(fixtures[0]);
@@ -612,7 +627,7 @@ int main() {
         const char* orders[] = {"-2", "0", "1", "3"};
         const char* texts[] = {"s", "medium text", "very long text string forcing multiple wrapped lines in narrow containers", ""};
 
-        for (size_t trial = 0; trial < 110; ++trial) {
+        for (size_t trial = 0; trial < 10 * numFixtures; ++trial) {
             const auto& fx = fixtures[trial % numFixtures];
             auto tree = fx.build();
             Viewport curVp = vp;

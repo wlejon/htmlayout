@@ -3,6 +3,7 @@
 #include "layout/flow_memo.h"
 #include "layout/layout_stats.h"
 #include "layout/style_props.h"
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -416,6 +417,9 @@ struct LayoutNode {
     // bounds by that much instead of re-deriving them. See computeSubtreeHitBounds.
     float hitBoundsOriginX = 0.0f;
     float hitBoundsOriginY = 0.0f;
+    // Where hitBounds and scrollBounds begin (x, y of each) in this box's own
+    // content space.
+    std::array<float, 4> hitBoundsLocal{};
 
     // Out-of-flow descendants that this node's own `overflow` does NOT clip,
     // because their containing block is above it: absolutely positioned boxes

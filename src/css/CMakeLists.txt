@@ -23,6 +23,7 @@ add_library(htmlayout_css STATIC
     shorthand_motion.cpp
     shorthand_paint.cpp
     shorthand_grid.cpp
+    shorthand_flex.cpp
     property_alias.cpp
     font_features.cpp
     ua_stylesheet.cpp

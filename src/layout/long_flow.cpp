@@ -141,7 +141,8 @@ struct FlowRun {
                                   child->cachedAvailWidth == in.childAvailable &&
                                   child->cachedAvailHeight == child->availableHeight &&
                                   child->cachedOverrideWidth == child->overrideContentWidth;
-            if ((h.empty() || h == "auto") && !answered) child->box.contentRect.height = 0.0f;
+            if ((h.empty() || h == "auto" || isIndefiniteHeight(child, h)) && !answered)
+                child->box.contentRect.height = 0.0f;
         }
         const uint32_t visits = layoutStatsMut().visits;
         layoutNode(child, in.childAvailable, metrics);
@@ -162,17 +163,10 @@ struct FlowRun {
 
         float x = b.margin.left + b.padding.left + b.border.left;
         if (!empty && styleVal(child, Prop::Position) == "relative") {
-            float fs = resolveLength(styleVal(child, Prop::FontSize), in.fontSize, in.fontSize);
-            if (fs <= 0) fs = in.fontSize;
-            const auto given = [](const std::string& v) { return v != "auto" && !v.empty(); };
-            const std::string& top = styleVal(child, Prop::Top);
-            const std::string& left = styleVal(child, Prop::Left);
-            const std::string& bottom = styleVal(child, Prop::Bottom);
-            const std::string& right = styleVal(child, Prop::Right);
-            if (given(top)) e.relY = resolveLength(top, 0, fs);
-            else if (given(bottom)) e.relY = -resolveLength(bottom, 0, fs);
-            if (given(left)) x += resolveLength(left, in.childAvailable, fs);
-            else if (given(right)) x -= resolveLength(right, in.childAvailable, fs);
+            const RelativeShift d = relativeShift(
+                child, in.childAvailable, in.childAvailableHeight > 0 ? in.childAvailableHeight : -1.0f, in.fontSize);
+            e.relY = d.y;
+            x += d.x;
         }
         if (child->box.contentRect.x != x) {
             child->box.contentRect.x = x;
