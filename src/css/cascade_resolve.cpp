@@ -164,6 +164,63 @@ std::string unsetValue(const std::string& prop, const ComputedStyle* parentStyle
     return initialValue(prop);
 }
 
+// A pseudo-element's declared value, with the CSS-wide keywords taken against
+// the style it inherits from.
+std::string pseudoValue(const std::string& prop, const std::string& value, const ComputedStyle& from) {
+    if (value == "inherit") {
+        const auto it = from.find(prop);
+        return it != from.end() ? it->second : initialValue(prop);
+    }
+    if (value == "initial") return initialValue(prop);
+    if (value == "unset" || value == "revert" || value == "revert-layer") return unsetValue(prop, &from);
+    return value;
+}
+
+// What a page calls one ::view-transition-group() or a part of it.
+struct TransitionPart {
+    std::string_view name;
+    std::vector<std::string_view> classes;
+    std::string_view pseudo;
+    bool onlyChild = false;
+};
+
+// "view-transition-old(name class class):only-child", its '(' at `open`.
+TransitionPart transitionPart(std::string_view text, size_t open) {
+    TransitionPart part;
+    part.pseudo = text.substr(0, open);
+    const size_t close = text.rfind(')');
+    part.onlyChild = close != std::string_view::npos && text.substr(close + 1) == ":only-child";
+    std::string_view args = text.substr(open + 1, (close == std::string_view::npos ? text.size() : close) - open - 1);
+    for (bool first = true; !args.empty(); first = false) {
+        const size_t space = std::min(args.find(' '), args.size());
+        if (first) part.name = args.substr(0, space);
+        else if (space > 0) part.classes.push_back(args.substr(0, space));
+        args.remove_prefix(std::min(space + 1, args.size()));
+    }
+    return part;
+}
+
+// Whether a ::view-transition selector (`it` on, to the end of its compound)
+// names `part`: its name, all of its classes, and the pseudo-classes after it.
+bool selectsPart(std::vector<SimpleSelector>::const_iterator it, std::vector<SimpleSelector>::const_iterator end,
+                 const TransitionPart& part) {
+    if (!it->identArgs.empty()) {
+        if (it->identArgs[0] != "*" && it->identArgs[0] != part.name) return false;
+        for (size_t i = 1; i < it->identArgs.size(); ++i)
+            if (std::find(part.classes.begin(), part.classes.end(), it->identArgs[i]) == part.classes.end()) return false;
+    }
+    for (++it; it != end; ++it) {
+        if (it->type != SimpleSelectorType::PseudoClass) return false;
+        // An image pair holds the old picture first and the new one after it.
+        const bool only = part.onlyChild || part.pseudo == "view-transition-image-pair";
+        if (it->value == "only-child") { if (!only) return false; }
+        else if (it->value == "first-child") { if (!only && part.pseudo != "view-transition-old") return false; }
+        else if (it->value == "last-child") { if (!only && part.pseudo != "view-transition-new") return false; }
+        else return false;
+    }
+    return true;
+}
+
 // A checkbox or radio drawn as one (appearance: auto) is a mark of its own
 // size: a page's `input { padding; border; background }` is for its text
 // fields, and does not reach it.
@@ -714,12 +771,21 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     // bucketed at insertion time, so a page with no ::before rule pays nothing
     // here — the alternative, rescanning every rule in the sheet for every
     // element on every restyle, is what made a hover over a long list crawl.
-    auto bucket = pseudoRules_.find(pseudoName);
+    //
+    // ::view-transition-group() and its kin come with what the page calls
+    // them: "view-transition-old(name class class)", ":only-child" after it
+    // when it stands alone in its image pair.
+    const size_t named = pseudoName.find('(');
+    auto bucket = pseudoRules_.find(named == std::string::npos ? pseudoName : pseudoName.substr(0, named));
     if (bucket == pseudoRules_.end()) return {};
+    const TransitionPart part = named == std::string::npos ? TransitionPart{} : transitionPart(pseudoName, named);
 
     auto applies = [&](const ScopedRule& rule) {
         // Pseudo-elements have no starting style here.
         if (rule.startingStyle) return false;
+        const auto& simples = rule.selector.chain.entries[0].compound.simples;
+        const auto pseudo = std::find_if(simples.begin(), simples.end(), isViewTransitionPart);
+        if (pseudo != simples.end() && !selectsPart(pseudo, simples.end(), part)) return false;
         if (rule.scope != elem.scope() && !(rule.scope == nullptr && rule.origin != Origin::Author)) return false;
         // The selector with the pseudo-element already stripped from its
         // subject (classifyLastRule); an empty subject matches everything.
@@ -782,7 +848,8 @@ ComputedStyle Cascade::resolvePseudo(const ElementRef& elem,
     for (auto& m : matched) {
         if (isCustomProperty(*m.property)) continue;
         if (m.value->find("var(") == std::string::npos) {
-            for (auto& e : expandShorthand(*m.property, *m.value)) style[e.property] = e.value;
+            for (auto& e : expandShorthand(*m.property, *m.value))
+                style[e.property] = pseudoValue(e.property, e.value, elemStyle);
             continue;
         }
         bool invalid = false;

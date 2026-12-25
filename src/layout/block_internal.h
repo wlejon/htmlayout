@@ -29,6 +29,8 @@ struct StrutMetrics {
 
 StrutMetrics computeStrut(const LayoutNode* node, float fontSize,
                           TextMetrics& metrics);
+StrutMetrics computeStrut(const std::string& family, const std::string& weight,
+                          const std::string& lineHeight, float fontSize, TextMetrics& metrics);
 
 // Inline space an inside list marker (list-style-position: inside) occupies
 // at the start of the list item's first line.
@@ -57,6 +59,12 @@ struct InlineRunEnv {
     // The run holds the block's first formatted line: text-indent and an
     // inside list marker apply to it.
     bool firstFormattedLine = true;
+    // Nothing in the block's flow comes before the run: ::first-letter and
+    // ::first-line apply to it.
+    bool startsBlock = true;
+    // Takes the margin box of a floated ::first-letter into the formatting
+    // context's floats. Null: the run keeps its lines clear of it by itself.
+    std::function<void(const Rect& marginBox, bool isLeft)> addFloat;
     // An anonymous run: lines holding nothing are not placed, and the block's
     // baseline is left to its formatting context.
     bool anonymous = false;

@@ -1,4 +1,6 @@
 #include "layout/formatting_context.h"
+#include "layout/abs_internal.h"
+#include "layout/anchor.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include <algorithm>
@@ -32,7 +34,7 @@ bool isContainingBlock(LayoutNode* node) {
     if (pos == "relative" || pos == "absolute" || pos == "fixed" || pos == "sticky")
         return true;
     // transform, filter, and perspective also create containing blocks
-    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale}) {
+    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale, Prop::OffsetPath}) {
         const std::string& t = styleVal(node, p);
         if (!t.empty() && t != "none") return true;
     }
@@ -53,16 +55,15 @@ LayoutNode* findContainingBlock(LayoutNode* node) {
     return nullptr; // initial containing block
 }
 
-// Compute accumulated offset from a node's parent up to (but not including) an ancestor.
-// This is the sum of contentRect.x/y of all intermediate nodes between
-// the node's DOM parent and the containing block.
-struct Offset { float x, y; };
+} // anonymous namespace
 
 // Layout and position a single absolute/fixed child.
-void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
-                         float cbOriginOffsetX, float cbOriginOffsetY,
-                         float domParentOffsetX, float domParentOffsetY,
-                         float /*viewportHeight*/, TextMetrics& metrics) {
+void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics& metrics,
+                         bool shrinkX, bool shrinkY) {
+    const float cbWidth = cb.width, cbHeight = cb.height;
+    const float cbOriginOffsetX = cb.x, cbOriginOffsetY = cb.y;
+    const Offset domParent = computeAbsolutePosition(child->parent());
+    const float domParentOffsetX = domParent.x, domParentOffsetY = domParent.y;
     float fontSize = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;
 
@@ -89,10 +90,10 @@ void layoutAbsoluteChild(LayoutNode* child, float cbWidth, float cbHeight,
 
     // Determine available width for layout
     // Shrink-wrap if width:auto and not both left+right set
-    bool shrinkWrap = (!specW && !intrinsicW && !(left && right));
-    bool stretchW = (!specW && !intrinsicW && left && right);
+    bool shrinkWrap = (!specW && !intrinsicW && (shrinkX || !(left && right)));
+    bool stretchW = (!specW && !intrinsicW && !shrinkX && left && right);
 
-    bool stretchH = (!specH && !intrinsicH && top && bottom);
+    bool stretchH = (!specH && !intrinsicH && !shrinkY && top && bottom);
 
     // The width the inner layout runs at. Margins, padding and border all
     // resolve from the child's own style here rather than from child->box: the
@@ -301,6 +302,19 @@ Offset computeAbsolutePosition(LayoutNode* node) {
     return off;
 }
 
+AbsoluteBlock absoluteBlockOf(LayoutNode* child, bool fixed, const Viewport& viewport) {
+    // A fixed box, and an absolute one with no positioned ancestor, are placed
+    // against the viewport (the initial containing block).
+    LayoutNode* cb = fixed ? nullptr : findContainingBlock(child);
+    if (!cb) return {nullptr, 0.0f, 0.0f, viewport.width, viewport.height};
+    // The padding box of the positioned ancestor.
+    const Offset pos = computeAbsolutePosition(cb);
+    const Edges& pad = cb->box.padding;
+    return {cb, pos.x - pad.left, pos.y - pad.top,
+            cb->box.contentRect.width + pad.left + pad.right,
+            cb->box.contentRect.height + pad.top + pad.bottom};
+}
+
 // Recursive tree walk to find and position all absolute/fixed elements.
 // Processes in depth-first pre-order so ancestor absolutes are positioned
 // before their descendant absolutes.
@@ -311,7 +325,7 @@ Offset computeAbsolutePosition(LayoutNode* node) {
 // positioned box must re-resolve against its containing block's current
 // geometry, which can move without anything in this branch being dirty.
 bool layoutAbsoluteElementsRecursive(LayoutNode* node, const Viewport& viewport,
-                                      TextMetrics& metrics) {
+                                     TextMetrics& metrics, std::vector<LayoutNode*>& anchored) {
     if (node->subtreeHasPositioned == 0) return false;
     bool any = false;
     // ::before / ::after hang off the node outside children(); a positioned
@@ -328,71 +342,45 @@ bool layoutAbsoluteElementsRecursive(LayoutNode* node, const Viewport& viewport,
 
         const std::string& pos = styleVal(child, Prop::Position);
 
-        if (pos == "fixed") {
-            // Fixed: containing block is the viewport
-            float cbWidth = viewport.width;
-            float cbHeight = viewport.height;
-
-            // CB origin is (0, 0) in absolute space
-            float cbOriginX = 0, cbOriginY = 0;
-
-            // DOM parent's absolute content position
-            Offset parentPos = computeAbsolutePosition(node);
-
-            child->viewportHeight = viewport.height;
-            layoutAbsoluteChild(child, cbWidth, cbHeight,
-                                cbOriginX, cbOriginY,
-                                parentPos.x, parentPos.y,
-                                viewport.height, metrics);
+        const bool fixed = pos == "fixed";
+        if (fixed || pos == "absolute") {
             any = true;
-        } else if (pos == "absolute") {
-            // Find the containing block
-            LayoutNode* cb = findContainingBlock(child);
-
-            float cbWidth, cbHeight;
-            float cbOriginX, cbOriginY;
-
-            if (cb) {
-                // Containing block is the padding box of the positioned ancestor
-                cbWidth = cb->box.contentRect.width + cb->box.padding.left + cb->box.padding.right;
-                cbHeight = cb->box.contentRect.height + cb->box.padding.top + cb->box.padding.bottom;
-
-                // CB's padding-box origin in absolute coordinates
-                Offset cbPos = computeAbsolutePosition(cb);
-                cbOriginX = cbPos.x - cb->box.padding.left;
-                cbOriginY = cbPos.y - cb->box.padding.top;
-            } else {
-                // No positioned ancestor: use viewport (initial containing block)
-                cbWidth = viewport.width;
-                cbHeight = viewport.height;
-                cbOriginX = 0;
-                cbOriginY = 0;
+            child->viewportHeight = viewport.height;
+            if (isAnchored(child)) {
+                anchored.push_back(child);
+                continue;
             }
-
-            // DOM parent's absolute content position
-            Offset parentPos = computeAbsolutePosition(node);
-
-            child->viewportHeight = viewport.height;
-            layoutAbsoluteChild(child, cbWidth, cbHeight,
-                                cbOriginX, cbOriginY,
-                                parentPos.x, parentPos.y,
-                                viewport.height, metrics);
-            any = true;
+            if (child->anchorState) {
+                // Held by an anchor until its style changed: its box was laid
+                // out with an option's values, not its own.
+                child->anchorState.reset();
+                child->box.anchor.reset();
+                markSubtreeDirty(child);
+            }
+            layoutAbsoluteChild(child, absoluteBlockOf(child, fixed, viewport), metrics);
         }
 
         // Recurse into children (including into absolute elements, which can
         // contain further absolute descendants)
-        if (layoutAbsoluteElementsRecursive(child, viewport, metrics)) any = true;
+        if (layoutAbsoluteElementsRecursive(child, viewport, metrics, anchored)) any = true;
+
+        // A box on an offset-path sits by its containing block's geometry too:
+        // its hit bounds are derived again each pass, as a positioned box's.
+        const std::string& path = styleVal(child, Prop::OffsetPath);
+        if (!path.empty() && path != "none") {
+            child->subtreeHasPositioned = 1;
+            any = true;
+        }
     }
     node->subtreeHasPositioned = any ? 1 : 0;
     return any;
 }
 
-} // anonymous namespace
-
 void layoutAbsoluteElements(LayoutNode* root, const Viewport& viewport, TextMetrics& metrics) {
-    if (!root) return;
-    layoutAbsoluteElementsRecursive(root, viewport, metrics);
+    if (!root || styleVal(root, Prop::Display) == "none") return;
+    std::vector<LayoutNode*> anchored;
+    layoutAbsoluteElementsRecursive(root, viewport, metrics, anchored);
+    layoutAnchoredBoxes(root, viewport, metrics, anchored);
 }
 
 } // namespace htmlayout::layout

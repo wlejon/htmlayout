@@ -1,5 +1,7 @@
 #include "layout/formatting_context.h"
 #include "layout/text.h"
+#include "layout/text_breaks.h"
+#include "layout/text_parts.h"
 #include "layout/table.h"
 #include "layout/grid.h"
 #include "layout/style_util.h"
@@ -152,6 +154,7 @@ float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (node->cachedMinContentW >= 0.0f) return node->cachedMinContentW;
     float w = computeMinContentWidthImpl(node, metrics);
+    if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/false, metrics);
     node->cachedMinContentW = w;
     return w;
 }
@@ -160,6 +163,7 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
     float w = computeMaxContentWidthImpl(node, metrics);
+    if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
     node->cachedMaxContentW = w;
     return w;
 }
@@ -290,18 +294,29 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             // Min-content: each word on its own line, take the widest word
             std::string word;
             float widestWord = 0.0f;
+            // Unless a line may break inside it: then its widest piece.
+            const bool mayBreak = !isFlexContainerMin &&
+                (styleVal(child, Prop::Hyphens) == "auto" ||
+                 std::any_of(text.begin(), text.end(), [](char ch) {
+                     return static_cast<unsigned char>(ch) >= 0xC2;
+                 }));
+            const BreakRules rules = mayBreak ? breakRulesOf(child) : BreakRules{};
+            auto measureWord = [&](const std::string& s) {
+                float w = metrics.measureWidth(s, fontFamily, fontSize, fontWeight);
+                if (letterSpacing != 0) w += letterSpacing * static_cast<float>(letterSpacingSlots(s));
+                return w;
+            };
             for (size_t i = 0; i <= text.size(); i++) {
                 char c = (i < text.size()) ? text[i] : ' ';
                 if (std::isspace(static_cast<unsigned char>(c))) {
                     if (!word.empty()) {
-                        float w = metrics.measureWidth(word, fontFamily, fontSize, fontWeight);
                         // Letter-spacing on every slot incl. the trailing one,
                         // matching breakTextIntoRuns' measureWithSpacing (the
                         // width block.cpp gives each word item). A word measured
                         // narrower here than the item it becomes would let a box
                         // sized to min-content wrap its own widest word.
-                        if (letterSpacing != 0 && !word.empty())
-                            w += letterSpacing * static_cast<float>(letterSpacingSlots(word));
+                        const float w = mayBreak ? widestPiece(child, word, rules, measureWord)
+                                                 : measureWord(word);
                         widestWord = std::max(widestWord, w);
                         word.clear();
                     }

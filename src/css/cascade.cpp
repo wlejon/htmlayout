@@ -336,6 +336,8 @@ void Cascade::addRebasedStylesheet(const Stylesheet& sheet, void* scope,
         if (!found) keyframes_.push_back(kf);
     }
 
+    addPositionTries(sheet, media);
+
     // Record pre-declared layer ordering
     for (auto& name : sheet.layerOrder) {
         getOrCreateLayerIndex(name);
@@ -702,6 +704,7 @@ void Cascade::clear() {
     ++generation_;
     rules_.clear();
     keyframes_.clear();
+    clearPositionTries();
     fontFaces_.clear();
     sheets_.clear();
     pseudoRules_.clear();

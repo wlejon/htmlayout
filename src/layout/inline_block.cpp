@@ -2,6 +2,7 @@
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/line_clamp.h"
+#include "layout/text_parts.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
@@ -52,8 +53,9 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
         // included) goes there too, as does one clamped last pass, whose
         // clamp has to be undone. The text-overflow ellipsis works on the
         // same line boxes, so an ellipsizing inline-block goes there too.
+        // So do the lines of text that needs the block engine's line builder.
         if (!intrinsic && (hasBlockChild || lineClampApplies(node) ||
-                           textOverflowApplies(node))) {
+                           textOverflowApplies(node) || needsLineFeatures(node))) {
             layoutBlock(node, availableWidth, metrics);
             return true;
         }

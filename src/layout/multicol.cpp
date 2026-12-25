@@ -3,6 +3,7 @@
 #include "layout/formatting_context.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
+#include "layout/text_parts.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -164,13 +165,26 @@ void moveLines(LayoutNode* const* kids, size_t count, const std::vector<LineGrou
 
 // Whether a block may be divided between columns: nothing but lines in it, and
 // no decoration of its own that would have to be divided too.
+// How far down a box its ::first-letter reaches; 0 without one.
+float letterBottom(const LayoutBox& b) {
+    for (const auto& p : b.partBoxes)
+        if (p.part == kFirstLetter)
+            return p.contentRect.y + p.contentRect.height + p.padding.bottom + p.border.bottom;
+    return 0.0f;
+}
+
 bool dividesByLine(LayoutNode* n) {
     const std::string& display = styleVal(n, Prop::Display);
     if (display != "block" && display != "list-item") return false;
     const std::string& inside = styleVal(n, Prop::BreakInside);
     if (inside == "avoid" || inside == "avoid-column") return false;
     const LayoutBox& b = n->box;
-    if (b.lineBoxes.size() < 4 || !b.escapedFloats.empty()) return false;
+    if (b.lineBoxes.size() < 4) return false;
+    // A dropped first letter moves with the first lines; other floats do not.
+    if (!b.escapedFloats.empty() &&
+        (b.escapedFloats.size() != 1 || letterBottom(b) <= 0 ||
+         b.escapedFloats[0].y + b.escapedFloats[0].height > b.contentRect.height + 0.5f))
+        return false;
     if (b.padding.top + b.padding.bottom + b.border.top + b.border.bottom > 0) return false;
     const std::string& height = styleVal(n, Prop::Height);
     if (!height.empty() && height != "auto") return false;
@@ -316,11 +330,17 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     env.children = &own.children;
                     env.anonymous = true;
                     env.firstFormattedLine = ci == 0;
+                    env.startsBlock = ci == 0 && &seg == &segments.front();
                     node->box.lineBoxes.clear();
                     float below = 0;
                     layoutInlineRun(node, actualColWidth, fontSize, metrics, below, env);
                     for (const auto& line : node->box.lineBoxes) {
                         if (line.height <= 0) continue;
+                        if (env.startsBlock && !frag.empty() && frag.back().lines &&
+                            line.top < letterBottom(node->box) - 0.5f) {
+                            frag.back().height = line.top + line.height - frag.back().lineTop;
+                            continue;
+                        }
                         FragItem fi;
                         fi.source = divided.size();
                         fi.lines = true;
@@ -346,7 +366,12 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                         const auto& lines = child->box.lineBoxes;
                         const size_t n = lines.size();
                         for (size_t k = 0; k < n;) {
-                            const size_t take = k == 0 || k + 2 == n ? 2 : 1;
+                            size_t take = k == 0 || k + 2 == n ? 2 : 1;
+                            if (k == 0) {
+                                const float letter = letterBottom(child->box);
+                                while (take < n && lines[take].top < letter - 0.5f) ++take;
+                                if (take + 1 == n) take = n;
+                            }
                             FragItem fi;
                             fi.node = child;
                             fi.source = divided.size();
@@ -480,6 +505,13 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 }
                 const auto& kids = divided[it.source].children;
                 moveLines(kids.data(), kids.size(), groups, 0, 0, 0, 0);
+                // The parts are on the first of the lines.
+                if (c || (k == 0 && &seg == &segments.front())) {
+                    for (auto& part : (c ? c : node)->box.partBoxes) {
+                        part.contentRect.x += groups.front().dx;
+                        part.contentRect.y += groups.front().dy;
+                    }
+                }
                 if (c) {
                     c->box.contentRect.x = colX + c->box.margin.left +
                         c->box.padding.left + c->box.border.left;

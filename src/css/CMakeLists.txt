@@ -2,6 +2,7 @@ add_library(htmlayout_css STATIC
     tokenizer.cpp
     parser.cpp
     supports.cpp
+    anchor.cpp
     check.cpp
     explain.cpp
     media_query.cpp
@@ -13,6 +14,7 @@ add_library(htmlayout_css STATIC
     container_query.cpp
     properties.cpp
     shorthand.cpp
+    shorthand_motion.cpp
     property_alias.cpp
     font_features.cpp
     ua_stylesheet.cpp

@@ -75,7 +75,10 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("outline-style", "auto none dotted dashed solid double groove ridge inset outset");
         put("text-decoration-style", "solid double dotted dashed wavy");
         put("word-break", "normal break-all keep-all break-word auto-phrase manual");
-        put("overflow-wrap word-wrap", "normal break-word anywhere");
+        put("hyphens", "none manual auto");
+        put("line-break", "auto loose normal strict anywhere");
+        put("text-decoration-skip-ink", "auto none all");
+        put("overflow-wrap word-wrap","normal break-word anywhere");
         put("object-fit", "fill contain cover none scale-down");
         put("pointer-events",
             "auto none visiblepainted visiblefill visiblestroke visible painted fill stroke all bounding-box");
@@ -97,6 +100,7 @@ const std::unordered_map<std::string_view, Words>& keywordProperties() {
         put("image-rendering", "auto smooth high-quality crisp-edges pixelated optimizespeed optimizequality");
         put("content-visibility", "visible auto hidden");
         put("container-type", "normal size inline-size scroll-state");
+        put("position-try-order", "normal most-width most-height most-block-size most-inline-size");
         put("mask-type", "luminance alpha");
         put("text-anchor", "start middle end");
         put("fill-rule clip-rule", "nonzero evenodd");
@@ -128,6 +132,7 @@ const std::unordered_set<std::string_view>& colorProperties() {
     static const std::unordered_set<std::string_view> set = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
         "border-left-color", "column-rule-color", "text-decoration-color", "stop-color",
+        "text-emphasis-color",
     };
     return set;
 }

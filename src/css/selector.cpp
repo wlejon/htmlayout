@@ -435,7 +435,18 @@ private:
                 } else if (ss.value == "part") {
                     if (arg.empty()) { m_invalid = true; return ss; }
                     ss.partArg = std::move(arg);
+                } else if (ss.value == "highlight") {
+                    // Each name is a pseudo-element of its own, "highlight:name".
+                    SelectorParser sub(arg);
+                    if (!sub.canStartIdent()) { m_invalid = true; return ss; }
+                    const std::string name = sub.consumeIdent();
+                    if (sub.m_invalid || sub.m_pos < arg.size()) { m_invalid = true; return ss; }
+                    ss.value += ":" + name;
+                } else if (ss.value.starts_with("view-transition")) {
+                    if (ss.value == "view-transition" || !parseTransitionArg(arg, ss.identArgs)) m_invalid = true;
                 }
+            } else if (ss.value.starts_with("view-transition-") || ss.value == "highlight") {
+                m_invalid = true;  // these take a name
             }
             return ss;
         }
@@ -521,9 +532,45 @@ private:
                     return ss;
                 }
                 ss.hostArg = std::move(comp.simples);
+            } else if (ss.value == "active-view-transition-type") {
+                for (const std::string& raw : splitTopLevelCommas(trimmedArg)) {
+                    const std::string part = trim(raw);
+                    SelectorParser sub(part);
+                    if (!sub.canStartIdent()) { m_invalid = true; return ss; }
+                    ss.identArgs.push_back(sub.consumeIdent());
+                    if (sub.m_invalid || sub.m_pos < part.size()) { m_invalid = true; return ss; }
+                }
+            } else if (ss.value == "state") {
+                SelectorParser sub(trimmedArg);
+                if (!sub.canStartIdent()) { m_invalid = true; return ss; }
+                ss.identArgs.push_back(sub.consumeIdent());
+                if (sub.m_invalid || sub.m_pos < trimmedArg.size()) m_invalid = true;
             }
+        } else if (ss.value == "state") {
+            m_invalid = true;  // it takes a name
         }
         return ss;
+    }
+
+    // `name`, `*`, `name.class.class` or `.class` (CSS View Transitions 2).
+    static bool parseTransitionArg(const std::string& arg, std::vector<std::string>& out) {
+        SelectorParser sub(arg);
+        if (sub.peek() == '*') {
+            sub.advance();
+            out.push_back("*");
+        } else if (sub.canStartIdent()) {
+            out.push_back(sub.consumeIdent());
+        } else if (sub.peek() == '.') {
+            out.push_back("*");
+        } else {
+            return false;
+        }
+        while (!sub.m_invalid && sub.peek() == '.') {
+            sub.advance();
+            if (!sub.canStartIdent()) return false;
+            out.push_back(sub.consumeIdent());
+        }
+        return !sub.m_invalid && sub.m_pos == arg.size();
     }
 
     bool parseNth(SimpleSelector& ss) {
@@ -619,6 +666,8 @@ void addSimpleSpecificity(const SimpleSelector& s, int& ids, int& classes, int& 
             types++;
             break;
         case SimpleSelectorType::PseudoElement:
+            // ::view-transition-group(*) and its kin weigh nothing.
+            if (s.identArgs.size() == 1 && s.identArgs[0] == "*") break;
             types++;
             if (s.value == "slotted") {
                 for (auto& inner : s.slottedArg)

@@ -100,6 +100,7 @@ struct ImportRule {
 struct KeyframeStop {
     float offset;  // 0.0–1.0 (from=0, to=1)
     std::vector<Declaration> declarations;
+    std::string range = {};  // the timeline range `offset` is a part of ("entry"), or empty
 };
 
 // A @keyframes block: named animation with keyframe stops
@@ -123,8 +124,17 @@ struct FontFaceRule {
     std::string baseUrl;
 };
 
+// A @position-try rule: a named position option (css/anchor.h). It applies
+// while every @media condition round it matches.
+struct PositionTryRule {
+    std::string name;  // with its dashes
+    std::vector<Declaration> declarations;
+    std::vector<std::string> mediaConditions;
+};
+
 // A parsed stylesheet
 struct Stylesheet {
+    std::vector<PositionTryRule> positionTries;
     std::vector<ImportRule> imports;
     std::vector<Rule> rules;
     std::vector<MediaBlock> mediaBlocks;

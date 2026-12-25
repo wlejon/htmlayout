@@ -25,6 +25,7 @@
 #include "layout/block_internal.h"
 #include "layout/block_inline_items.h"
 #include "layout/formatting_context.h"
+#include "layout/inline_features.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
@@ -67,8 +68,6 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // computeStrut for the Blink-compatible half-leading model).
     InlineCtx blockCtx = makeCtx(node, fontSize, metrics);
     const StrutMetrics& strut = blockCtx.strut;
-    const float strutAbove = strut.above;
-    const float strutBelow = strut.below;
 
     std::vector<IFCItem> items;
     std::vector<InlineBox> boxes;
@@ -80,7 +79,9 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         else              collect.children(node, getLayoutChildren(node), blockCtx);
     }
 
-    auto isContent = [&](size_t i) { return items[i].edge == 0 && !items[i].isFloat; };
+    auto isContent = [&](size_t i) {
+        return items[i].edge == 0 && !items[i].isFloat && !items[i].taken;
+    };
 
     // Drop trailing collapsible whitespace synthetic items (markers after
     // them don't protect them: they collapse against the end all the same).
@@ -125,9 +126,12 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         if (anyLine) env.beforeLines();
     }
 
+    const std::string& direction = styleVal(node, Prop::Direction);
+    InlineFeatures features(node, childAvailable, fontSize, metrics, items, boxes, pendingStatic);
+    features.prepare(blockCtx, env, cursorY, direction == "rtl");
+
     // Resolve text-align for line positioning
     const std::string& textAlign = styleVal(node, Prop::TextAlign);
-    const std::string& direction = styleVal(node, Prop::Direction);
     std::string resolvedAlign = textAlign;
     if (resolvedAlign == "start" || resolvedAlign.empty()) {
         resolvedAlign = (direction == "rtl") ? "right" : "left";
@@ -170,7 +174,8 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         // (CSS Text 3 §5.1): `<span nowrap><i inline-block></i>name</span>`
         // stays whole in a block that wraps, atomic inline or not.
         if (!wrapsBetween(items[p].owner, items[n].owner, node)) return false;
-        return itemEndsInSpace(items[p]) || itemStartsInSpace(items[n]);
+        return itemEndsInSpace(items[p]) || itemStartsInSpace(items[n]) ||
+               features.breaksBetweenItems(p, n);
     };
 
     struct LineBounds {
@@ -179,6 +184,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         float above = 0;       // distance from line top to the baseline
         float left = 0;        // the float-free band the line was built in
         float avail = 0;
+        float hangLeft = 0;    // hanging punctuation standing left of the line
         bool endsWithBreak = false;
     };
     std::vector<LineBounds> lines;
@@ -191,8 +197,9 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // downward (the baseline does not move).
     const float strutXHeight = strut.xHeight;
     auto lineExtents = [&](size_t s, size_t e) {
-        float above = strutAbove;
-        float below = strutBelow;
+        const StrutMetrics& own = features.strutOf(lines.empty(), strut);
+        float above = own.above;
+        float below = own.below;
         for (size_t k = s; k < e; ++k) {
             const IFCItem& it = items[k];
             if (it.isFloat) continue;
@@ -230,7 +237,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // floats narrow, or one cut inside a word, breaks as usual.
     float measure = std::numeric_limits<float>::infinity();
     const std::string& wrapStyle = styleVal(node, Prop::TextWrapStyle);
-    if (canWrap && (wrapStyle == "balance" || wrapStyle == "pretty") &&
+    if (canWrap && (wrapStyle == "balance" || wrapStyle == "pretty") && !features.narrowsLines() &&
         std::none_of(items.begin(), items.end(), [](const IFCItem& it) { return it.isFloat; }) &&
         (!env.band || env.band(cursorY, strut.lineHeight).second - env.band(cursorY, strut.lineHeight).first >= childAvailable)) {
         constexpr int kMostLines = 10;
@@ -285,13 +292,15 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         // Each line is built in the band the floats leave free at its top.
         float lineY = cursorY;
         auto bandAt = [&](float y) {
-            if (env.band) return env.band(y, strut.lineHeight);
-            return std::pair<float, float>{0.0f, childAvailable};
+            std::pair<float, float> band{0.0f, childAvailable};
+            if (env.band) band = env.band(y, strut.lineHeight);
+            return features.clearOfLetter(band, y);
         };
         auto [curL, curR] = bandAt(lineY);
         size_t lineStart = 0;
         float cursorX = 0;
         auto emitLine = [&](size_t endIdx, bool brk) {
+            if (!brk) features.endLine(endIdx);
             float w = 0;
             for (size_t k = lineStart; k < endIdx; ++k)
                 if (!items[k].isFloat && !items[k].forceBreak) w += items[k].width;
@@ -303,6 +312,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             lb.avail = curR - curL;
             lb.endsWithBreak = brk;
             lines.push_back(lb);
+            if (lines.size() == 1 && features.styledFirstLine()) features.undressFrom(endIdx);
             if (!env.anonymous || w > 0 || brk) lineY += lb.maxHeight;
             lineStart = endIdx;
             cursorX = 0;
@@ -369,7 +379,9 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 emitLine(i + 1, true);
                 continue;
             }
-            const float lineAvail = std::min(curR - curL, measure) - (lines.empty() ? textIndent : 0.0f);
+            if (lines.empty() && features.styledFirstLine()) features.dress(i);
+            const float lineAvail = std::min(curR - curL, measure) -
+                                    (lines.empty() ? textIndent - features.startHang() : 0.0f);
             // A collapsible space never forces a wrap: trailing whitespace
             // "hangs" past the line edge (CSS Text white-space processing)
             // rather than moving to the next line. It is still added to
@@ -379,8 +391,14 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             // same way.
             const bool curIsSpace = isSpaceItem(items[i]) || items[i].dropped;
             const float fitW = items[i].width - items[i].hangW;
-            if (canWrap && !curIsSpace && cursorX + fitW > lineAvail + kFitSlack) {
+            if (canWrap && !curIsSpace && cursorX + fitW > lineAvail + kFitSlack &&
+                cursorX + fitW - features.endRoom(i) > lineAvail + kFitSlack) {
                 const int mode = items[i].breakMode;
+                // A break inside this run is later than any before it.
+                if (items[i].inner && features.cut(i, lineAvail - cursorX, cursorX <= 0)) {
+                    emitLine(i + 1, false);
+                    continue;
+                }
                 if (cursorX <= 0) {
                     // Alone at the start of its line and still too wide: a run
                     // that may break inside a word is cut at the line edge.
@@ -394,8 +412,27 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     }
                     // Find the latest in-range break point at or before i.
                     size_t breakIdx = i;
-                    while (breakIdx > lineStart && !canBreakBetween(breakIdx - 1, breakIdx))
+                    bool cutBefore = false;
+                    while (breakIdx > lineStart && !canBreakBetween(breakIdx - 1, breakIdx)) {
                         --breakIdx;
+                        // An item that fits whole may hold a break of its own.
+                        if (items[breakIdx].inner &&
+                            features.cut(breakIdx, lineAvail - sumWidths(lineStart, breakIdx), false)) {
+                            cutBefore = true;
+                            break;
+                        }
+                    }
+                    if (cutBefore) {
+                        emitLine(breakIdx + 1, false);
+                        // The cut moved this item to i + 1, the next one tried.
+                        cursorX = sumWidths(breakIdx + 1, i + 1);
+                        continue;
+                    }
+                    if (breakIdx == lineStart && items[i].inner &&
+                        features.cut(i, lineAvail - cursorX, /*anywhere=*/true)) {
+                        emitLine(i + 1, false);
+                        continue;
+                    }
                     if (breakIdx == lineStart) {
                         // No opportunity on the line: overflow-wrap lets the
                         // run break at the edge.
@@ -464,6 +501,10 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 }
             }
         }
+        const bool firstLine = &line == &lines.front();
+        line.hangLeft = features.hangLine(firstLine, &line == &lines.back(), line.start, line.end,
+                                          line.avail - (firstLine ? textIndent : 0.0f),
+                                          line.totalWidth);
     }
 
     // Position items per line with text-align offset.
@@ -509,9 +550,11 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 if (nGaps > 0) spaceExtra = extraSpace / static_cast<float>(nGaps);
             }
         }
-        float cursorX = line.left + indent + xOffset;
+        float cursorX = line.left + indent + xOffset - line.hangLeft;
 
         float lineBaseline = cursorY + line.above;
+        if (lineIdx == 0 && features.styledFirstLine())
+            features.placedFirstLine(cursorX, lineBaseline, line.totalWidth);
 
         // Bidi visual reordering (UAX #9). The line's items are in logical
         // order; reordering turns that into the order they are painted in.
@@ -648,10 +691,16 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     // Record the placed run so caret/selection geometry
                     // queries can map DOM offsets back to (x, y, w, h).
                     PlacedTextRun placed;
-                    placed.x = cursorX;
+                    placed.x = cursorX + item.leadW;
                     placed.y = lineBaseline - item.baseline - item.shift;
-                    placed.width = item.width;
+                    placed.width = item.width - item.leadW - item.trailW;
                     placed.height = item.height;
+                    placed.generated = item.generated;
+                    if (item.part != 0) {
+                        placed.part = item.part;
+                        placed.fontSize = item.fontSize;
+                        features.placedPart(item, placed);
+                    }
                     placed.text = item.text;
                     placed.srcStart = item.srcStart;
                     placed.srcEnd = item.srcEnd;
@@ -701,7 +750,10 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         }
     }
 
-    if (boxes.empty()) return;
+    if (boxes.empty()) {
+        features.finish([](const LayoutNode*, float& ox, float& oy) { ox = oy = 0.0f; }, cursorY);
+        return;
+    }
 
     // Each flattened inline element's box: the union of its fragments. Its
     // own font strip on every line it touches (baseline - ascent to baseline
@@ -779,6 +831,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         ps.node->staticPosX -= ox;
         ps.node->staticPosY -= oy;
     }
+    features.finish(originOf, cursorY);
 }
 
 } // namespace htmlayout::layout

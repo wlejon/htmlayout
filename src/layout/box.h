@@ -1,5 +1,6 @@
 #pragma once
 #include "css/cascade.h"
+#include "layout/layout_stats.h"
 #include "layout/style_props.h"
 #include <string>
 #include <string_view>
@@ -42,7 +43,13 @@ struct PlacedTextRun {
     float width     = 0;
     float height    = 0;
     std::string text; // rendered substring (for prefix-width lookups)
+    uint8_t part = 0;     // 1: ::first-letter's text, 2: ::first-line's
+    int generated = 0;    // trailing bytes of `text` with no source (a hyphen)
+    float fontSize = 0;   // the size a part run was measured at; 0: its element's
 };
+
+struct AnchorPlacement;   // layout/anchor.h
+struct AnchorState;
 
 // The output of layout: a positioned box with resolved geometry
 struct LayoutBox {
@@ -99,6 +106,15 @@ struct LayoutBox {
         float top = 0, height = 0, left = 0, width = 0;
     };
     std::vector<LineBoxRecord> lineBoxes;
+
+    // The boxes of this block's ::first-letter (1) and ::first-line (2), in
+    // content coordinates like the line boxes.
+    struct PartBox {
+        uint8_t part = 0;
+        Rect contentRect;
+        Edges margin, padding, border;
+    };
+    std::vector<PartBox> partBoxes;
 
     // Needs re-layout. Set by markDirty()/markSubtreeDirty() when the node's
     // style, content or structure changed; cleared by layoutNode() once the
@@ -175,6 +191,11 @@ struct LayoutBox {
     // to. Same space and sentinel as hitBounds; computed by the same pass.
     Rect scrollBounds{0, 0, -1, -1};
 
+    // Set on an absolute or fixed box an anchor holds: how far from here it
+    // paints, and whether it is hidden. Shared by every copy of the box, so
+    // followAnchor() on the node moves the consumer's copy too.
+    std::shared_ptr<AnchorPlacement> anchor;
+
     // Full box dimensions including padding + border
     float fullWidth() const { return contentRect.width + padding.left + padding.right + border.left + border.right; }
     float fullHeight() const { return contentRect.height + padding.top + padding.bottom + border.top + border.bottom; }
@@ -219,6 +240,12 @@ struct LayoutNode {
     // Computed style (from the CSS cascade)
     virtual const css::ComputedStyle& computedStyle() const = 0;
 
+    // The style of this element's ::first-letter (1) or ::first-line (2), null
+    // when no rule gives it one. Asked only once notePartStyles() was called
+    // (text_parts.h). `partKey` is what the last layout found in effect here.
+    virtual const css::ComputedStyle* partStyle(int part) const { (void)part; return nullptr; }
+    uintptr_t partKey = 0;
+
     // HTML attribute lookup for layout-affecting presentational attributes
     // (colspan, rowspan, width, height, align on table cells, etc.).
     // Default returns empty; consumers override to bridge to their DOM.
@@ -249,6 +276,28 @@ struct LayoutNode {
     // offsets are thresholds against the scrollport, which the host owns).
     // Hit testing adds it. Default 0.
     virtual void stickyOffsetPx(float& dx, float& dy) const { dx = 0.0f; dy = 0.0f; }
+
+    // ---- Anchor positioning (layout/anchor.h) ----
+    // The anchor of a box whose position-anchor is `auto`: an open popover's
+    // invoker, a pseudo-element's element. Null for none.
+    virtual LayoutNode* implicitAnchor() const { return nullptr; }
+    // The @position-try rule of that name in the node's document, or null.
+    virtual const css::PositionTryRule* positionTryRule(std::string_view name) const { (void)name; return nullptr; }
+    // Painted over the document, clear of its ancestors' scrolling and clips
+    // (an open popover, a modal dialog)?
+    virtual bool paintsInTopLayer() const { return false; }
+    // Asked of the root: the viewport's own scroll offset.
+    virtual void viewportScrollPx(float& x, float& y) const { x = 0.0f; y = 0.0f; }
+
+    // The transform a box with an offset-path (Motion Path 1) takes from it, as
+    // a transform list applied between `scale` and `transform` about the
+    // transform-origin, for a border box of this size. The host owns path
+    // geometry; asked only of a node whose offset-path is not none.
+    virtual std::string offsetTransform(float borderBoxW, float borderBoxH) const {
+        (void)borderBoxW;
+        (void)borderBoxH;
+        return {};
+    }
 
     // Generated content boxes for ::before / ::after. Consumers return a
     // synthesized LayoutNode for each pseudo-element whose `content` resolves
@@ -429,6 +478,9 @@ struct LayoutNode {
     // always arrives through one of them.
     int8_t subtreeHasPositioned = -1;
 
+    // Kept from pass to pass by a box an anchor holds; null for every other.
+    std::shared_ptr<AnchorState> anchorState;
+
     // This node's style, projected into a flat array indexed by Prop, and the pass
     // that projected it. Valid only within that pass — a consumer may rewrite a
     // ComputedStyle between passes without marking anything dirty, so nothing here
@@ -506,6 +558,10 @@ struct TextMetrics {
                           std::string_view fontWeight) {
         (void)fontFamily; (void)fontWeight;
         return 0.5f * fontSize;
+    }
+    // Height of a capital above the baseline: what `initial-letter` sizes by.
+    virtual float capHeight(std::string_view, float fontSize, std::string_view) {
+        return 0.7f * fontSize;
     }
     // Natural height of a text run's rect: round(ascent) + round(descent),
     // WITHOUT the font's line gap. Chromium reports inline/text-run rects
@@ -869,91 +925,6 @@ void markSubtreeDirty(LayoutNode* node);
 
 // Monotonic counter, bumped once per layoutTree() call. See LayoutNode::lastLayoutPass.
 uint32_t currentLayoutPass();
-
-// What the last layoutTree() call actually did. Reset at the top of every pass,
-// so after one it describes exactly that pass.
-//
-// This is the signal for "is the incremental layout actually incremental".
-// Wall-clock alone can't tell a slow pass from a big one: a change to a single
-// element that comes back with `laidOut` in the thousands did not reuse the
-// tree, and no amount of making layout faster will fix that — something
-// upstream invalidated more than it had to.
-struct LayoutStats {
-    uint32_t laidOut = 0;   // ran a formatting context (first visit this pass)
-    uint32_t reused  = 0;   // handed back its cached subtree untouched
-    // Every layoutNodeInner() call, including the re-entrant ones: a flex or grid
-    // container lays an item out to measure it, then again to push the resolved
-    // size through. `visits` far above `laidOut` means the pass is dominated by
-    // that re-measurement, not by the nodes that actually changed.
-    uint32_t visits  = 0;
-    // Same-pass re-visits answered from the box because every input — width,
-    // height, override, and the preset the parent wrote in — equalled the last
-    // visit's. A flex tree visits each level from every visit of its parent,
-    // so without this the count doubles per level of nesting.
-    uint32_t revisitsSkipped = 0;
-    // The three passes layoutTree() runs, separately: only the first is
-    // incremental, so a pass whose cost doesn't move with `laidOut` is being
-    // spent in one of the other two.
-    double treeMs = 0;        // in-flow layout (incremental)
-    double absoluteMs = 0;    // positioning absolute/fixed boxes
-    double hitBoundsMs = 0;   // caching per-node subtree hit bounds
-
-    // Every styleVal() map lookup during the pass. Layout re-derives all of a
-    // node's style from string keys on every visit, so this scales with
-    // visits × properties-consulted — the constant factor of the pass.
-    uint64_t styleLookups = 0;
-
-    // How many of those found nothing and fell back to the property's initial
-    // value. A miss is not the cheap case: it probes the style map, fails, and
-    // then does a *second* hash lookup in the property registry to find the
-    // initial value. The cascade only stores what it set, and layout asks every
-    // node for all 79 properties it knows about, so the miss rate is high and
-    // sets the real cost of a lookup — not the hit rate.
-    uint64_t styleMisses = 0;
-
-    // measureWidth() calls layout made, and how many of those the per-pass
-    // MeasureCache had to forward to the consumer's shaper. Shaping is the most
-    // expensive thing layout asks anyone to do, so the gap between these two is
-    // the work the cache is absorbing; `textShaped` is what the consumer pays.
-    uint64_t textMeasures = 0;
-    uint64_t textShaped   = 0;
-
-    // resolveLength() calls: every one re-parses a value out of its text, since
-    // the style map stores what the stylesheet said rather than what it meant.
-    // Sits next to styleLookups because the two together are the price of style
-    // being strings — one to find the value, one to turn it back into a number.
-    uint64_t lengthResolves = 0;
-
-    // Why beginLayoutNode() declined to reuse, by first failing condition.
-    // `reused` low with laidOut high is only half a diagnosis — these say
-    // whether the invalidation was real dirt or a changed layout input
-    // (available width/height, flex override) cascading down a clean tree.
-    uint32_t reuseFailDirty    = 0;
-    uint32_t reuseFailAvailW   = 0;
-    uint32_t reuseFailAvailH   = 0;
-    uint32_t reuseFailOverride = 0;
-};
-const LayoutStats& lastLayoutStats();
-
-// Internal: the counters the layout pass writes through.
-LayoutStats& layoutStatsMut();
-
-#ifdef HTMLAYOUT_STYLE_PROFILE
-// Which properties layout actually reads, and how often. `styleLookups` says the
-// pass spends 10ms finding values in a map; this says *which* values, so the set
-// that gets a typed field is chosen from the profile rather than from counting
-// call sites in the source (the two disagree badly — a property read once inside
-// a per-child loop outweighs one read at twenty different sites).
-//
-// Off by default: recording costs more than the lookup it measures.
-void recordStyleLookup(std::string_view prop, const char* file, unsigned line);
-// Both cuts of the same data: which property, and which line asked for it. They
-// disagree, and the disagreement is the finding — a property read once per child
-// inside a loop shows up nowhere in the source and everywhere in the profile.
-std::vector<std::pair<std::string, uint64_t>> styleLookupHistogram();     // by property
-std::vector<std::pair<std::string, uint64_t>> styleLookupSiteHistogram(); // by call site
-void resetStyleLookupHistogram();
-#endif
 
 // Deprecated: layoutTree() is itself incremental now. Kept as an alias.
 void layoutTreeIncremental(LayoutNode* root, float viewportWidth, TextMetrics& metrics);

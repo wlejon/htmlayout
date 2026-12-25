@@ -1,5 +1,8 @@
 add_library(htmlayout_layout STATIC
     box.cpp
+    box_rules.cpp
+    anchor_place.cpp
+    anchor_follow.cpp
     hit_lines.cpp
     block.cpp
     block_floats.cpp
@@ -17,6 +20,10 @@ add_library(htmlayout_layout STATIC
     table_structure.cpp
     text.cpp
     text_geometry.cpp
+    text_breaks.cpp
+    text_parts.cpp
+    hyphenate.cpp
+    inline_features.cpp
     bidi_line.cpp
     multicol.cpp
     formatting_context.cpp

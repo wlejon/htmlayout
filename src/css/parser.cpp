@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cctype>
 #include <cstring>
+#include <utility>
 
 namespace htmlayout::css {
 
@@ -29,7 +30,7 @@ public:
             if (peek().type == TokenType::AtKeyword) {
                 const std::string& kw = peek().value;
                 if (kw == "media" || kw == "supports" || kw == "layer" || kw == "container" ||
-                    kw == "starting-style") {
+                    kw == "starting-style" || kw == "position-try") {
                     // @media blocks land in sheet.mediaBlocks, @layer in
                     // sheet.layerBlocks, @container in sheet.containerBlocks;
                     // a true @supports contributes its rules straight to
@@ -364,6 +365,14 @@ private:
             parseBody(inner, parents, selText);
             return;
         }
+        if (name == "position-try" && m_sheet && !s.dead) {
+            PositionTryRule rule;
+            if (!collectPrelude(rule.name)) return;
+            rule.declarations = parseBlockDeclarations();
+            rule.mediaConditions = s.mediaConds;
+            if (rule.name.rfind("--", 0) == 0) m_sheet->positionTries.push_back(std::move(rule));
+            return;
+        }
         // @layer / @container inside a false @supports, @charset, unknown
         // at-rules: skipped.
         consumeAtRule();
@@ -637,6 +646,19 @@ private:
         return out;
     }
 
+    // The declarations of a block whose '{' was consumed, its '}' consumed too.
+    std::vector<Declaration> parseBlockDeclarations() {
+        std::vector<Token> declTokens;
+        int depth = 1;
+        while (!atEnd()) {
+            if (peek().type == TokenType::LeftBrace) ++depth;
+            else if (peek().type == TokenType::RightBrace && --depth == 0) { advance(); break; }
+            declTokens.push_back(advance());
+        }
+        declTokens.push_back(Token{TokenType::EndOfFile, "", 0.0, ""});
+        return Parser(declTokens).parseDeclarationList();
+    }
+
     // Parse @font-face { font-family: ...; src: url(...); ... }
     FontFaceRule parseFontFaceRule() {
         FontFaceRule rule;
@@ -649,23 +671,7 @@ private:
         }
         advance(); // skip '{'
 
-        // Collect tokens until matching '}'
-        std::vector<Token> declTokens;
-        int depth = 1;
-        while (!atEnd() && depth > 0) {
-            if (peek().type == TokenType::LeftBrace) ++depth;
-            else if (peek().type == TokenType::RightBrace) {
-                --depth;
-                if (depth <= 0) { advance(); break; }
-            }
-            declTokens.push_back(peek());
-            advance();
-        }
-        declTokens.push_back(Token{TokenType::EndOfFile, "", 0.0, ""});
-        Parser declParser(declTokens);
-        auto decls = declParser.parseDeclarationList();
-
-        for (auto& d : decls) {
+        for (auto& d : parseBlockDeclarations()) {
             if (d.property == "font-family") {
                 // Strip quotes
                 rule.family = d.value;
@@ -722,21 +728,22 @@ private:
             if (atEnd() || peek().type == TokenType::RightBrace) break;
 
             // Parse offset(s): "from", "to", or "50%", or comma-separated list
-            std::vector<float> offsets;
+            // (or "entry 50%", a part of a view timeline's range)
+            std::vector<std::pair<float, std::string>> offsets;
+            std::string range;
             while (!atEnd() && peek().type != TokenType::LeftBrace) {
                 skipWhitespace();
                 if (peek().type == TokenType::Ident) {
-                    if (peek().value == "from") offsets.push_back(0.0f);
-                    else if (peek().value == "to") offsets.push_back(1.0f);
+                    if (peek().value == "from") offsets.push_back({0.0f, {}});
+                    else if (peek().value == "to") offsets.push_back({1.0f, {}});
+                    else range = peek().value;
                     advance();
-                } else if (peek().type == TokenType::Percentage) {
-                    offsets.push_back(static_cast<float>(peek().numeric / 100.0));
-                    advance();
-                } else if (peek().type == TokenType::Number) {
-                    // Handle "0" without %
-                    offsets.push_back(static_cast<float>(peek().numeric / 100.0));
+                } else if (peek().type == TokenType::Percentage || peek().type == TokenType::Number) {
+                    // ("0" is taken without its %)
+                    offsets.push_back({static_cast<float>(peek().numeric / 100.0), std::exchange(range, {})});
                     advance();
                 } else if (peek().type == TokenType::Comma) {
+                    range.clear();
                     advance();
                 } else {
                     advance(); // skip unexpected
@@ -747,27 +754,10 @@ private:
             // Parse declarations block
             if (!atEnd() && peek().type == TokenType::LeftBrace) {
                 advance(); // skip '{'
-                // Collect tokens until matching '}'
-                std::vector<Token> declTokens;
-                int depth = 1;
-                while (!atEnd() && depth > 0) {
-                    if (peek().type == TokenType::LeftBrace) ++depth;
-                    else if (peek().type == TokenType::RightBrace) {
-                        --depth;
-                        if (depth <= 0) { advance(); break; }
-                    }
-                    declTokens.push_back(peek());
-                    advance();
-                }
-                // Parse declarations from collected tokens
-                declTokens.push_back(Token{TokenType::EndOfFile, "", 0.0, ""});
-                Parser declParser(declTokens);
-                auto decls = declParser.parseDeclarationList();
+                const auto decls = parseBlockDeclarations();
 
                 // Create a stop for each offset
-                for (float offset : offsets) {
-                    block.stops.push_back({offset, decls});
-                }
+                for (const auto& [offset, name] : offsets) block.stops.push_back({offset, decls, name});
             }
             skipWhitespace();
         }

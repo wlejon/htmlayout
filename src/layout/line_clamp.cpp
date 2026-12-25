@@ -4,6 +4,7 @@
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 #include "layout/text.h"
+#include "layout/text_parts.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -317,6 +318,14 @@ Font fontOf(LayoutNode* n) {
             fontFeaturesOf(n)};
 }
 
+// The font of one run: the element's, or that of the part styling it.
+Font fontOfRun(const LayoutNode* text, const PlacedTextRun& run, LayoutNode* fontNode) {
+    RunFont part;
+    if (run.part != 0 && partRunFont(text, run, part))
+        return {part.family, part.weight, part.fontSize, part.features};
+    return fontOf(fontNode);
+}
+
 float measure(TextMetrics& m, const std::string& s, const Font& f) {
     if (s.empty()) return 0.0f;
     FontFeatureScope features(m, f.features);
@@ -439,7 +448,7 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
 
         const RunRef& ref = w.lastLineRuns[static_cast<size_t>(it.run)];
         PlacedTextRun& run = runOf(ref);
-        Font f = fontOf(ref.fontNode);
+        Font f = fontOfRun(ref.text, run, ref.fontNode);
         const float ew = measure(metrics, spec.ellipsisText, f);
         // The run's own direction: a run against the line's (an English word
         // at the end of an Arabic line) is cut from its logical start, since
@@ -453,7 +462,9 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
         const bool keepPrefix = runRtl == rtl;
         const float L = ref.ox + run.x, R = L + run.width;
 
-        std::string t = run.text;
+        // A hyphen the line ended with gives way to the ellipsis.
+        const size_t sourced = run.text.size() - static_cast<size_t>(run.generated);
+        std::string t = run.text.substr(0, sourced);
         auto trimSpaces = [&]() {
             if (keepPrefix) {
                 while (!t.empty() && t.back() == ' ') t.pop_back();
@@ -518,7 +529,8 @@ void placeEllipsis(ClampWalk& w, const ClampLine& line, const LineClampSpec& spe
             refreshTextRect(ref.text);
             continue;
         }
-        const bool srcMatches = run.srcEnd - run.srcStart == static_cast<int>(run.text.size());
+        const bool srcMatches = run.srcEnd - run.srcStart == static_cast<int>(sourced);
+        run.generated = 0;
         if (srcMatches) {
             if (keepPrefix) run.srcEnd = run.srcStart + static_cast<int>(t.size());
             else run.srcStart = run.srcEnd - static_cast<int>(t.size());

@@ -45,6 +45,8 @@ struct ElementRef {
     // Constraint validation: 0 for what takes none, 1 valid, 2 invalid.
     virtual int validity() const { return 0; }
     virtual bool userTouched() const { return false; }  // :user-valid, :user-invalid apply
+    // :state(name) — a custom element's own state (ElementInternals.states).
+    virtual bool hasCustomState(std::string_view /*name*/) const { return false; }
     virtual int range() const { return 0; }             // 1 :in-range, 2 :out-of-range
     virtual bool isOptional() const { return true; }    // :optional
     virtual bool isReadOnly() const { return false; }   // :read-only
@@ -57,6 +59,10 @@ struct ElementRef {
     virtual bool isModal() const { return false; }
     // :popover-open — a popover that is shown.
     virtual bool isPopoverOpen() const { return false; }
+    // :active-view-transition and :active-view-transition-type() — the root
+    // of a document with a view transition, and whether it is of a type.
+    virtual bool inActiveViewTransition() const { return false; }
+    virtual bool hasViewTransitionType(std::string_view /*type*/) const { return false; }
 
     // :scope — is this element the scoping root? In a stylesheet, outside
     // @scope (not implemented), that is the root element, so :scope matches
@@ -169,6 +175,9 @@ struct SimpleSelector {
     std::vector<SimpleSelector> slottedArg;
     // ::part() argument (part name)
     std::string partArg;
+    // ::view-transition-group() and its kin: the name (`*` for any), then the
+    // classes. :active-view-transition-type(): the types. :state(): its name.
+    std::vector<std::string> identArgs;
 };
 
 struct CompoundSelector {

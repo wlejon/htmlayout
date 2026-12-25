@@ -1,5 +1,5 @@
 #pragma once
-#include "css/parser.h"
+#include "css/position_try.h"
 #include "css/selector.h"
 #include "css/properties.h"
 #include "css/user_style.h"
@@ -140,7 +140,7 @@ using BasedImportResolver = std::function<std::string(
 // A cascade context resolves which CSS rules apply to which elements.
 // It supports scoping for shadow DOM: rules in a shadow scope only match
 // elements in that same scope.
-class Cascade {
+class Cascade : public PositionTryRules {
     // Rule indices, keyed by something an element must have to match them.
     // Heterogeneous (SvHash/SvEq): an element's classes and tag name are
     // string_views into the DOM, and a bucket probe must not allocate a
@@ -758,11 +758,9 @@ private:
             // matches everything, which is what `::before` alone means.
             rule.pseudoSelector = rule.selector;
             auto& simples = rule.pseudoSelector.chain.entries[0].compound.simples;
-            simples.erase(std::remove_if(simples.begin(), simples.end(),
-                                         [](const SimpleSelector& s) {
-                                             return s.type == SimpleSelectorType::PseudoElement;
-                                         }),
-                          simples.end());
+            // (What follows a ::view-transition one is about it: resolvePseudo.)
+            simples.erase(std::find_if(simples.begin(), simples.end(), isViewTransitionPart), simples.end());
+            std::erase_if(simples, [](const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement; });
             if (simples.empty()) {
                 SimpleSelector univ;
                 univ.type = SimpleSelectorType::Universal;
@@ -867,6 +865,8 @@ private:
         else if (tagS)   tags.insert(toLowerKey(tagS->value));
         else             universal = true;
     }
+
+    static bool isViewTransitionPart(const SimpleSelector& s) { return s.type == SimpleSelectorType::PseudoElement && s.value.starts_with("view-transition"); }
 
     static std::string toLowerKey(std::string_view s) {
         std::string out(s);

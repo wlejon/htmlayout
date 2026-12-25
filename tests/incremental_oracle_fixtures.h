@@ -563,4 +563,57 @@ inline std::unique_ptr<OracleNode> buildMixedAbsTree() {
     return root;
 }
 
+// Boxes held by an anchor (layout/anchor.h): by anchor() and anchor-size(), by
+// a position-area, centred on it, and one hanging on another.
+inline std::unique_ptr<OracleNode> buildAnchoredTree() {
+    auto root = makeElem("anc_root", "div", "block");
+    root->style["width"] = "500px";
+    root->style["position"] = "relative";
+    root->style["padding-top"] = "10px";
+
+    auto spacer = makeElem("anc_spacer", "div", "block");
+    spacer->style["height"] = "90px";
+    auto row = makeElem("anc_row", "div", "flex");
+    auto lead = makeElem("anc_lead", "div", "block");
+    lead->style["width"] = "120px";
+    auto button = makeElem("anc_button", "div", "block");
+    button->style["width"] = "100px";
+    button->style["height"] = "30px";
+    button->style["anchor-name"] = "--button";
+    button->addChild(makeTextNode("anc_bt", "open"));
+    row->addChild(std::move(lead));
+    row->addChild(std::move(button));
+
+    const auto held = [](const char* id, const char* text) {
+        auto n = makeElem(id, "div", "block");
+        n->style["position"] = "absolute";
+        n->style["position-anchor"] = "--button";
+        n->addChild(makeTextNode(std::string(id) + "_t", text));
+        return n;
+    };
+    auto menu = held("anc_menu", "a menu under its button");
+    menu->style["anchor-name"] = "--menu";
+    menu->style["top"] = "calc(anchor(bottom) + 4px)";
+    menu->style["left"] = "anchor(left)";
+    menu->style["min-width"] = "anchor-size(width)";
+    // Written before the anchor it hangs on.
+    auto badge = held("anc_badge", "7");
+    badge->style["position-anchor"] = "--menu";
+    badge->style["left"] = "anchor(right)";
+    badge->style["top"] = "anchor(--gone top, 3px)";
+    auto side = held("anc_side", "text beside it that wraps");
+    side->style["position-area"] = "right span-bottom";
+    auto centred = held("anc_centred", "on top");
+    centred->style["bottom"] = "anchor(top)";
+    centred->style["justify-self"] = "anchor-center";
+
+    root->addChild(std::move(spacer));
+    root->addChild(std::move(badge));
+    root->addChild(std::move(row));
+    root->addChild(std::move(menu));
+    root->addChild(std::move(side));
+    root->addChild(std::move(centred));
+    return root;
+}
+
 } // namespace htmlayout_oracle

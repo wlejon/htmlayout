@@ -7,6 +7,8 @@
 #include "layout/box.h"
 #include "layout/text.h"
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -87,6 +89,19 @@ struct IFCItem {
     const std::string* weight = nullptr;
     std::string_view features;   // fontFeaturesOf(): interned, process-lifetime
     float fontSize = 0, ls = 0, ws = 0;
+    // The rest is inline_features.cpp's.
+    // The text holds places a line may break at: a soft hyphen, a character
+    // boundary of a script written without spaces, a hyphenation point.
+    bool inner = false;
+    // Text of a floated ::first-letter: placed beside the lines, not on one.
+    bool taken = false;
+    uint8_t part = 0;     // PlacedTextRun::part
+    int generated = 0;    // PlacedTextRun::generated
+    // The margin, border and padding of an in-flow ::first-letter at either
+    // side of the text, counted in `width`.
+    float leadW = 0, trailW = 0;
+    // The item as it was before ::first-line restyled it.
+    std::shared_ptr<IFCItem> plain;
 };
 
 inline bool isSpaceItem(const IFCItem& it) {
@@ -112,6 +127,8 @@ struct InlineCtx {
 };
 
 InlineCtx makeCtx(LayoutNode* box, float fontSize, TextMetrics& metrics);
+void roomForEmphasis(StrutMetrics& strut, const std::string& position, const std::string& family,
+                     const std::string& weight, float fontSize, TextMetrics& metrics);
 
 // A flattened inline element: its bracket in the item sequence and the
 // geometry its fragments resolve to.
@@ -171,5 +188,10 @@ bool splitTextItem(std::vector<IFCItem>& items, size_t i, float maxWidth,
                    bool mustFit, std::vector<InlineBox>& boxes,
                    std::vector<PendingStatic>& pendingStatic,
                    TextMetrics& metrics);
+
+// Cut text item `i` before display byte `at`, its first `headWidth` of advance
+// staying with it; the rest becomes item i + 1.
+void cutTextItem(std::vector<IFCItem>& items, size_t i, size_t at, float headWidth,
+                 std::vector<InlineBox>& boxes, std::vector<PendingStatic>& pendingStatic);
 
 } // namespace htmlayout::layout::ifc

@@ -319,6 +319,7 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
             if (name == "invalid") return elem.validity() == 2;
             if (name == "user-valid") return elem.userTouched() && elem.validity() == 1;
             if (name == "user-invalid") return elem.userTouched() && elem.validity() == 2;
+            if (name == "state") return ss.identArgs.size() == 1 && elem.hasCustomState(ss.identArgs[0]);
             if (name == "in-range") return elem.range() == 1;
             if (name == "out-of-range") return elem.range() == 2;
             if (name == "optional") return elem.isOptional();
@@ -329,6 +330,10 @@ bool matchSimple(const SimpleSelector& ss, const ElementRef& elem) {
             if (name == "target") return elem.isTarget();
             if (name == "modal") return elem.isModal();
             if (name == "popover-open") return elem.isPopoverOpen();
+            if (name == "active-view-transition") return elem.inActiveViewTransition();
+            if (name == "active-view-transition-type")
+                return std::any_of(ss.identArgs.begin(), ss.identArgs.end(),
+                                   [&](const std::string& type) { return elem.hasViewTransitionType(type); });
             if (name == "open") {
                 const std::string_view tag = elem.tagName();
                 return (equalsLowered(tag, "details") || equalsLowered(tag, "dialog")) && elem.hasAttribute("open");

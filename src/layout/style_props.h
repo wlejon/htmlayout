@@ -81,13 +81,18 @@ namespace htmlayout::layout {
     X(GridTemplateAreas,   "grid-template-areas")   \
     X(GridTemplateColumns, "grid-template-columns") \
     X(GridTemplateRows,    "grid-template-rows")    \
+    X(HangingPunctuation,  "hanging-punctuation")   \
     X(Height,              "height")                \
+    X(HyphenateCharacter,  "hyphenate-character")   \
+    X(HyphenateLimitChars, "hyphenate-limit-chars") \
+    X(Hyphens,             "hyphens")               \
     X(Isolation,           "isolation")             \
     X(JustifyContent,      "justify-content")       \
     X(JustifyItems,        "justify-items")         \
     X(JustifySelf,         "justify-self")          \
     X(Left,                "left")                  \
     X(LetterSpacing,       "letter-spacing")        \
+    X(LineBreak,           "line-break")            \
     X(LineHeight,          "line-height")           \
     X(ListStylePosition,   "list-style-position")   \
     X(ListStyleType,       "list-style-type")       \
@@ -118,6 +123,8 @@ namespace htmlayout::layout {
     X(Span,                "span")                  \
     X(TableLayout,         "table-layout")          \
     X(TextAlign,           "text-align")            \
+    X(TextEmphasisPosition, "text-emphasis-position") \
+    X(TextEmphasisStyle,   "text-emphasis-style")   \
     X(TextIndent,          "text-indent")           \
     X(TextOverflow,        "text-overflow")         \
     X(TextTransform,       "text-transform")        \
@@ -127,6 +134,7 @@ namespace htmlayout::layout {
     X(Rotate,              "rotate")                \
     X(Scale,               "scale")                 \
     X(TransformOrigin,     "transform-origin")      \
+    X(OffsetPath,          "offset-path")           \
     X(VerticalAlign,       "vertical-align")        \
     X(Visibility,          "visibility")            \
     X(WhiteSpace,          "white-space")           \

@@ -70,6 +70,10 @@ public:
                           [&] { return inner_.naturalHeight(f, s, w); });
     }
 
+    float capHeight(std::string_view f, float s, std::string_view w) override {
+        return inner_.capHeight(f, s, w);
+    }
+
     // Caret geometry passes straight through, uncached.
     //
     // Forwarding matters more than caching here. The base class answers these

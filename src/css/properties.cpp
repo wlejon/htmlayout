@@ -97,6 +97,16 @@ const std::vector<PropertyDef>& knownProperties() {
         {"text-decoration-thickness", "auto",         false},
         {"text-underline-offset",     "auto",         true},
         {"text-underline-position",   "auto",         true},
+        {"text-decoration-skip-ink",  "auto",         true},
+        {"text-emphasis-style",       "none",         true},
+        {"text-emphasis-color",       "currentcolor", true},
+        {"text-emphasis-position",    "over",         true},
+        {"hanging-punctuation",       "none",         true},
+        {"hyphens",                   "manual",       true},
+        {"hyphenate-character",       "auto",         true},
+        {"hyphenate-limit-chars",     "auto",         true},
+        {"line-break",                "auto",         true},
+        {"initial-letter",            "normal",       false},
         {"-webkit-text-fill-color",   "currentcolor", true},
         {"-webkit-text-stroke-width", "0",            true},
         {"-webkit-text-stroke-color", "currentcolor", true},
@@ -191,6 +201,22 @@ const std::vector<PropertyDef>& knownProperties() {
         {"animation-direction",   "normal", false},
         {"animation-fill-mode",   "none",   false},
         {"animation-play-state",  "running", false},
+        // Scroll-driven Animations 1.
+        {"animation-timeline",    "auto",   false},
+        {"animation-range-start", "normal", false},
+        {"animation-range-end",   "normal", false},
+        {"scroll-timeline-name",  "none",   false},
+        {"scroll-timeline-axis",  "block",  false},
+        {"view-timeline-name",    "none",   false},
+        {"view-timeline-axis",    "block",  false},
+        {"view-timeline-inset",   "auto",   false},
+        {"timeline-scope",        "none",   false},
+        // Motion Path 1.
+        {"offset-path",           "none",   false},
+        {"offset-distance",       "0px",    false},
+        {"offset-rotate",         "auto",   false},
+        {"offset-anchor",         "auto",   false},
+        {"offset-position",       "normal", false},
 
         // Text overflow & wrapping
         {"text-overflow",     "clip",       false},
@@ -303,12 +329,25 @@ const std::vector<PropertyDef>& knownProperties() {
         {"resize",            "none",       false},
         {"user-select",       "auto",       false},
         {"will-change",       "auto",       false},
-        {"contain",           "none",       false},
+        // CSS View Transitions: the name an element takes part in one under,
+        // and the classes its ::view-transition pseudo-elements match.
+        {"view-transition-name",  "none",   false},
+        {"view-transition-class", "none",   false},
+        {"contain",          "none",       false},
         {"content-visibility", "visible",   false},
 
         // Container queries
         {"container-type",    "normal",     false},
         {"container-name",    "none",       false},
+
+        // Anchor positioning (css/anchor.h, layout/anchor_place.cpp)
+        {"anchor-name",       "none",       false},
+        {"anchor-scope",      "none",       false},
+        {"position-anchor",   "auto",       false},
+        {"position-area",     "none",       false},
+        {"position-try-fallbacks", "none",  false},
+        {"position-try-order",     "normal", false},
+        {"position-visibility",    "anchors-visible", false},
 
         // CSS Logical Properties L1 — these are resolved to physical properties
         // during shorthand expansion based on writing-mode/direction.
@@ -435,6 +474,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "border-bottom", "border-left", "border-radius", "border-image",
         "flex", "flex-flow",
         "gap", "background", "font", "transition", "animation", "outline",
+        "animation-range", "scroll-timeline", "view-timeline", "offset",
         "text-decoration",
         "list-style", "columns", "column-rule", "overflow", "container",
         "line-clamp",
@@ -462,13 +502,48 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
         "border-inline-end-width",
         // The prefixed mask longhands, the names most pages still write.
         "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat",
-        "mask", "-webkit-mask", "-webkit-text-stroke", "text-wrap", "scroll-padding", "scroll-margin",
+        "position-try",
+        "mask", "-webkit-mask", "-webkit-text-stroke", "text-wrap", "text-emphasis", "scroll-padding", "scroll-margin",
     };
     return kExpandable;
 }
 
 bool isShorthandProperty(std::string_view property) {
     return shorthandProperties().count(property) != 0 || !aliasedProperty(property).empty();
+}
+
+// `text-emphasis`: a style (none, words, or one quoted string) and a color,
+// in either order. The words of the style are the ones it knows.
+std::vector<ExpandedDecl> expandTextEmphasisShorthand(const std::string& value) {
+    if (value == "inherit" || value == "initial" || value == "unset" || value == "revert" ||
+        value == "revert-layer")
+        return {{"text-emphasis-style", value}, {"text-emphasis-color", value}};
+    std::string style, color;
+    for (size_t i = 0; i < value.size();) {
+        if (value[i] == ' ') { ++i; continue; }
+        size_t e = i;
+        int depth = 0;
+        const char quote = value[i] == '"' || value[i] == '\'' ? value[i] : '\0';
+        if (quote) {
+            e = value.find(quote, i + 1);
+            e = e == std::string::npos ? value.size() : e + 1;
+        } else {
+            for (; e < value.size() && (depth > 0 || value[e] != ' '); ++e) {
+                if (value[e] == '(') ++depth;
+                else if (value[e] == ')') --depth;
+            }
+        }
+        const std::string tok = value.substr(i, e - i);
+        i = e;
+        const bool ofStyle = quote || tok == "none" || tok == "filled" || tok == "open" ||
+                             tok == "dot" || tok == "circle" || tok == "double-circle" ||
+                             tok == "triangle" || tok == "sesame";
+        std::string& to = ofStyle ? style : color;
+        if (!to.empty()) to += ' ';
+        to += tok;
+    }
+    return {{"text-emphasis-style", style.empty() ? "none" : style},
+            {"text-emphasis-color", color.empty() ? "currentcolor" : color}};
 }
 
 // `animation` (CSS Animations 1 §3.1): comma-separated layers, each
@@ -484,6 +559,8 @@ std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value) {
         "animation-delay", "animation-iteration-count", "animation-direction",
         "animation-fill-mode", "animation-play-state",
     };
+    // What the shorthand resets and cannot set (Scroll-driven Animations 1).
+    static const char* kReset[] = {"animation-timeline", "animation-range-start", "animation-range-end"};
     std::vector<ExpandedDecl> out;
     out.push_back({"animation", value});
 
@@ -495,6 +572,7 @@ std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value) {
     if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" ||
         lower == "revert-layer") {
         for (const char* p : kLonghands) out.push_back({p, lower});
+        for (const char* p : kReset) out.push_back({p, lower});
         return out;
     }
 
@@ -516,6 +594,7 @@ std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value) {
     flush();
 
     auto isTime = [](const std::string& t) {
+        if (t == "auto") return true;  // the length of the animation's timeline
         char* end = nullptr;
         std::strtod(t.c_str(), &end);
         if (end == t.c_str()) return false;
@@ -570,6 +649,7 @@ std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value) {
         }
     }
     for (int k = 0; k < 8; ++k) out.push_back({kLonghands[k], lists[k]});
+    for (const char* p : kReset) out.push_back({p, initialValue(p)});
     return out;
 }
 

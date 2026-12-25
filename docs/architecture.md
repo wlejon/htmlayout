@@ -169,7 +169,7 @@ Parses and matches CSS selectors. This is the critical piece for shadow DOM supp
 2. **Compound selectors**: `div.class#id`, `.a.b`
 3. **Combinators**: descendant (` `), child (`>`), adjacent sibling (`+`), general sibling (`~`)
 4. **Pseudo-classes**: `:first-child`, `:last-child`, `:nth-child(n)`, `:nth-last-child(n)`, `:nth-of-type(n)`, `:nth-last-of-type(n)`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:root`, `:empty`, `:not(sel)`, `:is(sel)`, `:where(sel)`, `:has(sel)`, `:hover`, `:focus`, `:active`, `:focus-within`, `:focus-visible`, `:any-link`, `:link`, `:visited`, `:checked`, `:disabled`, `:enabled`, `:required`, `:optional`, `:read-only`, `:read-write`, `:placeholder-shown`, `:indeterminate`, `:target`, `:host`, `:host(sel)`, `:host-context(sel)`, `:defined`
-5. **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted(sel)`, `::part(name)`
+5. **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted(sel)`, `::part(name)`, `::view-transition` and `::view-transition-group|image-pair|old|new(name.class)`
 6. **Comma-separated lists**: `h1, h2, h3`
 
 **Specificity**: Calculated as (id_count, class_count, type_count) packed into a uint32 for comparison.

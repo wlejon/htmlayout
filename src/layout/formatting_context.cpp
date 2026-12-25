@@ -2,6 +2,7 @@
 #include "layout/block_internal.h"
 #include "css/length.h"
 #include "layout/text.h"
+#include "layout/text_parts.h"
 #include "../from_chars_compat.h"
 #include "layout/block.h"
 #include "layout/inline.h"
@@ -207,7 +208,12 @@ void claimForParentFlow(LayoutNode* node) {
 bool beginLayoutNode(LayoutNode* node, float availableWidth) {
     if (!node) return false;
     if (node->lastLayoutPass == currentLayoutPass()) return true;  // already ours
-    if (!node->box.dirty &&
+    // A ::first-letter or ::first-line may reach this box from an ancestor, and
+    // stop doing so when something is put before it.
+    const uintptr_t partKey = partStylesInUse() ? partKeyOf(node) : 0;
+    const bool sameParts = node->partKey == partKey;
+    node->partKey = partKey;
+    if (sameParts && !node->box.dirty &&
         node->cachedAvailWidth == availableWidth &&
         node->cachedAvailHeight == node->availableHeight &&
         node->cachedOverrideWidth == node->overrideContentWidth) {
@@ -383,6 +389,7 @@ void centerButtonContent(LayoutNode* node, float flowHeight) {
 
 void shiftContentY(LayoutNode* node, float dy) {
     if (!node || dy == 0.0f) return;
+    for (auto& part : node->box.partBoxes) part.contentRect.y += dy;
     for (auto* child : getLayoutChildren(node)) {
         if (!child) continue;
         child->box.contentRect.y += dy;

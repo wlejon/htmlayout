@@ -1,6 +1,8 @@
 #include <chrono>
 #include "layout/box.h"
 #include "css/transform.h"
+#include "layout/anchor.h"
+#include "layout/box_rules.h"
 #include "layout/formatting_context.h"
 #include "layout/hit_lines.h"
 #include "layout/style_util.h"
@@ -198,7 +200,7 @@ bool createsStackingContext(const LayoutNode* node) {
         } catch (...) {}
     }
     // transform other than none
-    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale}) {
+    for (Prop p : {Prop::Transform, Prop::Translate, Prop::Rotate, Prop::Scale, Prop::OffsetPath}) {
         const std::string& tr = styleVal(node, p);
         if (!tr.empty() && tr != "none") return true;
     }
@@ -210,66 +212,21 @@ bool createsStackingContext(const LayoutNode* node) {
     return false;
 }
 
-// Does this element's own `overflow` ask for clipping, ignoring who the clip
-// ultimately belongs to?
-bool overflowStyleClips(const LayoutNode* node) {
-    auto check = [](const std::string& v) {
-        return !v.empty() && v != "visible";
-    };
-    if (check(styleVal(node, Prop::Overflow))) return true;
-    if (check(styleVal(node, Prop::OverflowX))) return true;
-    if (check(styleVal(node, Prop::OverflowY))) return true;
-    return false;
-}
-
-// CSS 2.1 §11.1.1: the root element's `overflow` propagates to the viewport,
-// and when the root computes to `visible` the <body> donates in its place. The
-// donor is left behaving as `visible` itself — the viewport does that clipping,
-// not the element.
-//
-// Hit testing has to honour that, because paint does. A page whose body is
-// `overflow: hidden` with absolutely positioned children — the whole three.js
-// editor, and every other app laid out that way — gives body a zero-height box,
-// so treating body as a clipper rejects the entire document at the first step:
-// the UI paints perfectly and swallows every click.
-bool overflowBelongsToViewport(const LayoutNode* node) {
-    const LayoutNode* parent = node->parent();
-    if (!parent) return true;                   // the root element itself
-    if (parent->parent()) return false;         // deeper than <body>
-
-    std::string_view tag = node->tagName();
-    if (tag.size() != 4) return false;
-    for (size_t i = 0; i < 4; ++i) {
-        if (std::tolower(static_cast<unsigned char>(tag[i])) != "body"[i]) return false;
+// The node's whole transform list: translate, rotate, scale, the offset-path's,
+// transform. Empty or "none" for none.
+std::string nodeTransform(const LayoutNode* node, float bw, float bh) {
+    const std::string& path = styleVal(node, Prop::OffsetPath);
+    if (path.empty() || path == "none")
+        return css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
+                                     styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
+    std::string out = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
+                                            styleVal(node, Prop::Scale), {});
+    for (const std::string& part : {node->offsetTransform(bw, bh), styleVal(node, Prop::Transform)}) {
+        if (part.empty() || part == "none") continue;
+        if (!out.empty()) out += ' ';
+        out += part;
     }
-
-    // The root donates first; <body> only gets to when the root is visible.
-    return !overflowStyleClips(parent);
-}
-
-// Does this element clip descendants' hit testing to its border box?
-// Matches the overflow-clipping rules used at paint time.
-bool clipsHitTesting(const LayoutNode* node) {
-    if (!overflowStyleClips(node)) return false;
-    return !overflowBelongsToViewport(node);
-}
-
-// Does this element take over as the containing block for fixed-position
-// descendants? CSS Transforms §3 and CSS Containment: a transform, a filter, a
-// perspective, or paint containment all take the job away from the viewport.
-// Without one of these, a fixed box is positioned against the viewport and no
-// ancestor's `overflow` can clip it.
-bool establishesFixedContainingBlock(const LayoutNode* node) {
-    auto set = [node](Prop p) {
-        const std::string& v = styleVal(node, p);
-        return !v.empty() && v != "none";
-    };
-    if (set(Prop::Transform) || set(Prop::Translate) || set(Prop::Rotate) || set(Prop::Scale) || set(Prop::Filter)) return true;
-    const std::string& c = styleVal(node, Prop::Contain);
-    return c.find("paint") != std::string::npos ||
-           c.find("layout") != std::string::npos ||
-           c.find("strict") != std::string::npos ||
-           c.find("content") != std::string::npos;
+    return out;
 }
 
 bool isPositionedNode(const LayoutNode* node) {
@@ -461,8 +418,7 @@ Rect computeSubtreeHitBounds(LayoutNode* node) {
 
     // Fold in this node's own transform — its whole box + subtree move together,
     // mirroring hitTestRecursive's forward transform about transform-origin.
-    const std::string transform = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
-                                                       styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
+    const std::string transform = nodeTransform(node, bw, bh);
     if (!transform.empty() && transform != "none") {
         css::Matrix2D mat = css::parseTransform(transform, bw, bh);
         if (!mat.isIdentity()) {
@@ -574,6 +530,12 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
         offsetX += sdx;
         offsetY += sdy;
     }
+    // So is one its anchor has drawn along since it was laid out.
+    if (const AnchorPlacement* a = node->box.anchor.get()) {
+        if (a->hidden) return nullptr;
+        offsetX += a->dx;
+        offsetY += a->dy;
+    }
 
     // Subtree prune: box.hitBounds (cached at layout time) is the union of this
     // node and every descendant, in the same space as the incoming point + the
@@ -604,8 +566,7 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // around transform-origin. Must be computed after bw/bh are known so
     // percentage translates/origins resolve against the element's border box.
     float testX = x, testY = y;
-    const std::string transform = css::combineTransform(styleVal(node, Prop::Translate), styleVal(node, Prop::Rotate),
-                                                       styleVal(node, Prop::Scale), styleVal(node, Prop::Transform));
+    const std::string transform = nodeTransform(node, bw, bh);
     if (!transform.empty() && transform != "none") {
         css::Matrix2D mat = css::parseTransform(transform, bw, bh);
         if (!mat.isIdentity()) {
@@ -885,10 +846,15 @@ static const std::vector<std::string_view>& layoutProperties() {
         "font-size", "font-family", "font-weight", "line-height",
         "white-space", "text-wrap-style", "text-align", "vertical-align",
         "top", "right", "bottom", "left",
+        "anchor-name", "anchor-scope", "position-anchor", "position-area",
+        "position-try-fallbacks", "position-try-order", "position-visibility",
         "column-count", "column-width",
         "table-layout", "border-collapse", "border-spacing",
         "writing-mode", "direction",
         "word-break", "overflow-wrap", "text-overflow",
+        "hyphens", "hyphenate-character", "hyphenate-limit-chars", "line-break",
+        "hanging-punctuation", "text-emphasis-style", "text-emphasis-position",
+        "initial-letter",
     };
     return props;
 }
@@ -939,7 +905,8 @@ bool boxIsCleared(const LayoutBox& b) {
            b.inlineExtentAbove < 0.0f && b.inlineExtentBelow < 0.0f &&
            b.hitBounds.width < 0.0f && b.hitBounds.height < 0.0f &&
            b.scrollBounds.width < 0.0f && b.scrollBounds.height < 0.0f &&
-           b.textRuns.empty() && b.lineBoxes.empty() && b.escapedFloats.empty();
+           b.textRuns.empty() && b.lineBoxes.empty() && b.escapedFloats.empty() &&
+           b.partBoxes.empty();
 }
 
 void clearDescendants(LayoutNode* node) {

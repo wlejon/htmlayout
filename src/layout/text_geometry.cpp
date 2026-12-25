@@ -1,5 +1,6 @@
 #include "layout/text_geometry.h"
 #include "layout/box.h"
+#include "layout/text_parts.h"
 #include "css/font_features.h"
 #include <algorithm>
 #include <cctype>
@@ -29,11 +30,21 @@ struct FontKey {
     float       size = 16;
     std::string weight = "400";
     std::string_view features;   // css::internFontFeatures; process-lifetime
+    const LayoutNode* node = nullptr;   // the text the key was resolved for
 };
+
+// The key for one run of the text: another one than the element's where
+// ::first-letter or ::first-line styles it.
+FontKey keyOfRun(const PlacedTextRun& run, const FontKey& fk) {
+    RunFont font;
+    if (run.part == 0 || !fk.node || !partRunFont(fk.node, run, font)) return fk;
+    return {*font.family, font.fontSize, *font.weight, font.features, nullptr};
+}
 
 FontKey resolveFont(LayoutNode* textNode) {
     FontKey fk;
     if (!textNode) return fk;
+    fk.node = textNode;
     // Text nodes inherit their parent's computed style through the adapter.
     const auto& style = textNode->computedStyle();
     fk.features = css::internFontFeatures(styleProp(style, "font-variant-numeric"),
@@ -59,11 +70,18 @@ FontKey resolveFont(LayoutNode* textNode) {
 // in this file is not how source and display map onto each other; it is that
 // display offsets now become x through the cluster map instead of through a
 // prefix width.
+//
+// A hyphen the line breaking added at a run's end is in neither: it stands
+// after the run's last source byte.
+int sourcedBytes(const PlacedTextRun& run) {
+    return static_cast<int>(run.text.size()) - run.generated;
+}
+
 int displayToSrc(const PlacedTextRun& run, int displayByte) {
     const int srcLen = run.srcEnd - run.srcStart;
-    if (run.text.empty() || srcLen <= 0) return run.srcStart;
-    const double ratio = static_cast<double>(displayByte) /
-                         static_cast<double>(run.text.size());
+    const int shown = sourcedBytes(run);
+    if (shown <= 0 || srcLen <= 0) return run.srcStart;
+    const double ratio = static_cast<double>(displayByte) / static_cast<double>(shown);
     int srcOff = run.srcStart + static_cast<int>(ratio * srcLen + 0.5);
     return std::max(run.srcStart, std::min(srcOff, run.srcEnd));
 }
@@ -74,8 +92,9 @@ int srcToDisplay(const PlacedTextRun& run, int srcOffset) {
     const int clamped = std::max(run.srcStart, std::min(srcOffset, run.srcEnd));
     const double ratio = static_cast<double>(clamped - run.srcStart) /
                          static_cast<double>(srcLen);
-    int b = static_cast<int>(ratio * run.text.size() + 0.5);
-    return std::max(0, std::min(b, static_cast<int>(run.text.size())));
+    const int shown = sourcedBytes(run);
+    int b = static_cast<int>(ratio * shown + 0.5);
+    return std::max(0, std::min(b, shown));
 }
 
 // Source offset corresponding to an x position inside a run.
@@ -85,7 +104,8 @@ int srcToDisplay(const PlacedTextRun& run, int srcOffset) {
 // combining sequence; the interface default reproduces the prefix-width
 // binary search this function used to do inline.
 int srcOffsetAtX(const PlacedTextRun& run, float x, TextMetrics& metrics,
-                 const FontKey& fk) {
+                 const FontKey& elementKey) {
+    const FontKey fk = keyOfRun(run, elementKey);
     if (run.srcEnd <= run.srcStart) return run.srcStart;
 
     const float local = x - run.x;
@@ -107,7 +127,8 @@ int srcOffsetAtX(const PlacedTextRun& run, float x, TextMetrics& metrics,
 // have to be rewritten when that becomes possible. Callers that genuinely want
 // one number call caretXAtSrcOffset below and say so at the call site.
 TextMetrics::CaretXPair caretsAtSrcOffset(const PlacedTextRun& run, int srcOffset,
-                                          TextMetrics& metrics, const FontKey& fk) {
+                                          TextMetrics& metrics, const FontKey& elementKey) {
+    const FontKey fk = keyOfRun(run, elementKey);
     TextMetrics::CaretXPair out;
     out.primary.x = run.x;
     if (run.text.empty() || run.srcEnd == run.srcStart) return out;
@@ -397,8 +418,9 @@ std::vector<Rect> getSelectionRects(LayoutNode* root,
         if (!inside && !isStart) continue;
         if (isStart) inside = true;
 
-        FontKey fk = resolveFont(e.node);
+        const FontKey elementKey = resolveFont(e.node);
         for (auto& run : e.node->box.textRuns) {
+            const FontKey fk = keyOfRun(run, elementKey);
             float rx = e.ox + run.x;
             float ry = e.oy + run.y;
             int runStart = run.srcStart;

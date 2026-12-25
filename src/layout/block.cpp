@@ -93,6 +93,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->box.baselineOffset = -1.0f;
     node->box.firstBaselineOffset = -1.0f;
     node->box.escapedFloats.clear();
+    node->box.partBoxes.clear();
 
     // line-clamp / -webkit-line-clamp: resolved (and last pass's clamp undone)
     // before the children are laid out; applied once they are placed.
@@ -359,6 +360,16 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             env.children = &pendingInline;
             env.anonymous = true;
             env.firstFormattedLine = false;
+            env.startsBlock = firstChild;
+            env.addFloat = [&](const Rect& box, bool isLeft) {
+                BlockFloatRect f;
+                f.x = box.x;
+                f.y = box.y;
+                f.width = box.width;
+                f.height = box.height;
+                f.isLeft = isLeft;
+                floats.push_back(f);
+            };
             env.band = [&](float y, float h) { return getAvailableAtY(y, h); };
             env.placeFloat = [&](LayoutNode* flt, float y) { placeFloat(flt, y); };
             // A line box doesn't collapse margins: the previous block

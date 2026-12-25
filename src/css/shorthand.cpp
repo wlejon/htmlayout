@@ -359,6 +359,7 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     // -webkit-mask-*: the unprefixed longhand, the value as written.
     if (property.rfind("-webkit-mask-", 0) == 0) return {{property.substr(8), value}};
+    if (property == "position-try") return expandPositionTryShorthand(value);
 
     // text-wrap: whether lines wrap, which white-space says here, and how.
     if (property == "text-wrap") {
@@ -713,9 +714,9 @@ std::vector<ExpandedDecl> expandShorthand(const std::string& property,
 
     // animation shorthand: the full value (for getComputedStyle().animation)
     // plus the eight longhands, each a comma list with one entry per layer.
-    if (property == "animation") {
-        return expandAnimationShorthand(value);
-    }
+    if (property == "animation") return expandAnimationShorthand(value);
+    if (property == "text-emphasis") return expandTextEmphasisShorthand(value);
+    if (isMotionShorthand(property)) return expandMotionShorthand(property, value);
 
     // columns shorthand: column-width column-count
     if (property == "columns") {

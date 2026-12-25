@@ -199,6 +199,7 @@ int main() {
         {"multicol", buildMulticolTree},
         {"table", buildTableTree},
         {"mixed_abs", buildMixedAbsTree},
+        {"anchored", buildAnchoredTree},
     };
 
     // 1. Exhaustive single-step style & text mutations on every node of every fixture tree.
@@ -401,6 +402,68 @@ int main() {
         verifyIncrementalMatchesFresh("abs_regress/cb_static_to_relative", *tree, vp);
 
         verifyIncrementalMatchesFresh("abs_regress/fixed_viewport_resize", *tree, Viewport{512.0f, 384.0f});
+    }
+
+    // Boxes held by an anchor: it moves, grows, goes and comes back, and the
+    // box flips to the side it fits on, without itself being marked.
+    {
+        auto tree = buildAnchoredTree();
+        std::vector<OracleNode*> nodes;
+        collectNodes(tree.get(), nodes);
+        auto byId = [&](const char* id) -> OracleNode* {
+            for (OracleNode* n : nodes) if (n->id == id) return n;
+            return nullptr;
+        };
+        const auto expectNear = [&](const char* what, float got, float want) {
+            ++totalChecks;
+            if (std::fabs(got - want) < 0.01f) return;
+            tellFailure(what, "got " + std::to_string(got) + ", expected " + std::to_string(want));
+            ++failures;
+        };
+        // The root's height is what its containing block's lower edge is.
+        tree->style["height"] = "300px";
+        OracleNode* menu = byId("anc_menu");
+        menu->style["position-try-fallbacks"] = "flip-block";
+        menu->style["height"] = "60px";
+        verifyIncrementalMatchesFresh("anchor_regress/first", *tree, vp);
+        // Content space of the root: its padding is above it.
+        expectNear("anchor_regress/under", menu->box.contentRect.y, 90.0f + 30.0f + 4.0f);
+        expectNear("anchor_regress/left", menu->box.contentRect.x, 120.0f);
+        expectNear("anchor_regress/hangs_on_menu", byId("anc_badge")->box.contentRect.x,
+                   120.0f + menu->box.contentRect.width);
+
+        byId("anc_lead")->style["width"] = "170px";
+        markDirty(byId("anc_lead"));
+        verifyIncrementalMatchesFresh("anchor_regress/anchor_moves", *tree, vp);
+        expectNear("anchor_regress/moved_left", menu->box.contentRect.x, 170.0f);
+
+        byId("anc_button")->style["width"] = "260px";
+        markDirty(byId("anc_button"));
+        verifyIncrementalMatchesFresh("anchor_regress/anchor_grows", *tree, vp);
+        expectNear("anchor_regress/grown", menu->box.contentRect.width, 260.0f);
+
+        byId("anc_spacer")->style["height"] = "230px";
+        markDirty(byId("anc_spacer"));
+        verifyIncrementalMatchesFresh("anchor_regress/flips_above", *tree, vp);
+        expectNear("anchor_regress/above", menu->box.contentRect.y, 230.0f - 4.0f - 60.0f);
+        verifyIncrementalMatchesFresh("anchor_regress/flipped_and_clean", *tree, vp);
+
+        byId("anc_spacer")->style["height"] = "40px";
+        markDirty(byId("anc_spacer"));
+        verifyIncrementalMatchesFresh("anchor_regress/flips_back", *tree, vp);
+        expectNear("anchor_regress/under_again", menu->box.contentRect.y, 40.0f + 30.0f + 4.0f);
+
+        byId("anc_button")->style["display"] = "none";
+        markDirty(byId("anc_button"));
+        verifyIncrementalMatchesFresh("anchor_regress/anchor_goes", *tree, vp);
+        byId("anc_button")->style["display"] = "block";
+        markDirty(byId("anc_button"));
+        verifyIncrementalMatchesFresh("anchor_regress/anchor_returns", *tree, vp);
+
+        for (const char* p : {"position-anchor", "position-try-fallbacks", "top", "left", "min-width"})
+            menu->style.erase(p);
+        markDirty(menu);
+        verifyIncrementalMatchesFresh("anchor_regress/let_go", *tree, vp);
     }
 
     // Flex-wrap direction/justify/line-break transitions

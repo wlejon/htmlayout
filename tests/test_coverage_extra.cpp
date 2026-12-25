@@ -302,8 +302,21 @@ static void testTransitionAnimation() {
           val("transition-behavior") == "normal, allow-discrete, normal",
           "transition lists one entry per transition, allow-discrete included");
     r = expandShorthand("animation", "fadeIn 1s linear");
-    check(r.size() == 9 && r[0].property == "animation" && val("animation-name") == "fadeIn",
-          "animation keeps its full value and expands to its longhands");
+    check(r.size() == 12 && r[0].property == "animation" && val("animation-name") == "fadeIn" &&
+              val("animation-timeline") == "auto",
+          "animation keeps its full value, expands to its longhands and resets the timeline");
+    r = expandShorthand("animation-range", "entry 10% cover, 20px");
+    check(val("animation-range-start") == "entry 10%, 20px" && val("animation-range-end") == "cover, normal",
+          "animation-range splits into a start and an end per animation");
+    r = expandShorthand("view-timeline", "--card inline 10px 20%, --b");
+    check(val("view-timeline-name") == "--card, --b" && val("view-timeline-axis") == "inline, block" &&
+              val("view-timeline-inset") == "10px 20%, auto",
+          "view-timeline splits into name, axis and inset");
+    r = expandShorthand("offset", "10px 20px path(\"M0 0 L10,0\") 50% reverse 30deg / 0 0");
+    check(val("offset-position") == "10px 20px" && val("offset-path") == "path(\"M0 0 L10,0\")" &&
+              val("offset-distance") == "50%" && val("offset-rotate") == "reverse 30deg" &&
+              val("offset-anchor") == "0 0",
+          "offset splits into its five longhands");
 }
 
 static void testFontFaceRule() {

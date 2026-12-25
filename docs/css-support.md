@@ -12,7 +12,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **Structural pseudo-classes**: `:root`, `:empty`, `:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:nth-last-of-type`.
 - **Logical pseudo-classes**: `:not()`, `:is()`, `:where()`, `:has()`.
 - **UI/state pseudo-classes**: `:hover`, `:focus`, `:focus-within`, `:focus-visible`, `:active`, `:link`, `:visited`, `:any-link`, `:target`, `:checked`, `:disabled`, `:enabled`, `:required`, `:optional`, `:read-only`, `:read-write`, `:placeholder-shown`, `:indeterminate`, `:defined`.
-- **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted()`, `::part()`.
+- **Pseudo-elements**: `::before`, `::after`, `::placeholder`, `::selection`, `::slotted()`, `::part()`, `::view-transition`, and `::view-transition-group()`, `-image-pair()`, `-old()`, `-new()` by name (`*` for any) and class, with `:only-child`, `:first-child` and `:last-child` after them (`Cascade::resolvePseudo("view-transition-old(name class)", ...)`). `:active-view-transition` and `:active-view-transition-type()` ask the `ElementRef`.
 - **Cascade**: full Cascade Level 5 resolution with specificity, source order, `!important`, and inheritance.
 - **Built-in UA stylesheet**: default user-agent stylesheet via `defaultUserAgentStylesheet()`.
 - **User style** (`Cascade::setUserStyle`, `css/user_style.h`): reader overrides applied after the page cascade (changes bump `Cascade::generation()`):
@@ -64,6 +64,8 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 
 - **Block formatting context**: vertical flow, margin collapsing, floats (`left`, `right`, `clear`).
 - **Inline formatting context**: line wrapping, text alignment (`left`, `right`, `center`, `justify`), `text-overflow: ellipsis`, `overflow-wrap`, `word-break`, `white-space`, `text-indent`, `letter-spacing`, `word-spacing`.
+- **Breaks inside words**: `hyphens` (`auto` divides English by built-in rules, other languages only at soft hyphens), `hyphenate-character`, `hyphenate-limit-chars`, `line-break`, `word-break: keep-all | auto-phrase`, zero width spaces.
+- **Parts of a block's text**: `::first-letter` (in flow, floated or with `initial-letter`) and `::first-line`, whose styles the consumer supplies through `LayoutNode::partStyle`; `hanging-punctuation`; room for `text-emphasis` marks.
 - **Flexbox**: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-content`, baseline alignment, grow/shrink, `gap`, `order`.
 - **CSS Grid**: templates with `fr` units and `minmax()`, `grid-template-areas`, `span N`, 1-based line placement, `grid-auto-flow`, `grid-auto-columns`/`rows`, auto-placement, `gap`, `justify-items`, `align-items`, `justify-self`, `align-self`.
 - **Table layout**: `table-row`, `table-cell`, `table-caption`, one- or two-value `border-spacing`, `border-collapse`, `rowspan`, `colspan`, `caption-side`, `vertical-align`.
@@ -75,6 +77,7 @@ Detailed feature matrix and current limitations for `htmlayout::css` and `htmlay
 - **`calc()`**: basic math (`+`, `-`, `*`, `/`) with nested parentheses.
 - **Intrinsic sizing**: `min-content`, `max-content`, `fit-content`.
 - **Display & positioning**: `display: contents` (children promoted into parent formatting context), `position: relative`, `absolute`, `fixed`, `sticky` (in flow; the host clamps it as it scrolls), and stacking contexts from `z-index`, `position`, `opacity`, `transform`, `filter`, and `isolation`.
+- **Anchor positioning**: `anchor-name`, `anchor-scope`, `position-anchor`, `anchor()` and `anchor-size()` (with fallbacks, inside `calc()`), `position-area`, `anchor-center`, `position-try-fallbacks` (`flip-block`, `flip-inline`, `flip-start`, `@position-try` rules, areas), `position-try-order` and `position-visibility`. The host supplies implicit anchors, `@position-try` rules and scroll offsets through `LayoutNode`; after a scroll `followAnchor()` moves a held box without a layout.
 - **Bidirectional text**: per-line reordering (UAX #9 rule L2) across inline element boundaries, `direction`/`unicode-bidi` isolates, and RTL-aware caret and selection geometry. Character-level resolution comes from the consumer's `TextMetrics::bidiLevels()`; without it, whole boxes are still reordered by their declared `direction`.
 - **Hit testing**: z-order, overflow clipping, and `pointer-events`.
 - **Text geometry queries**: caret rect, selection rectangles, and text-node hit testing for editor/selection UIs. Caret positions come from the consumer's shaper cluster map when provided, so ligatures and kerning land accurately.

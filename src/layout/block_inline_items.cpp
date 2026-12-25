@@ -25,11 +25,14 @@ namespace htmlayout::layout {
 
 StrutMetrics computeStrut(const LayoutNode* node, float fontSize,
                           TextMetrics& metrics) {
-    const std::string& fam = styleVal(node, Prop::FontFamily);
-    const std::string& wt = styleVal(node, Prop::FontWeight);
+    return computeStrut(styleVal(node, Prop::FontFamily), styleVal(node, Prop::FontWeight),
+                        styleVal(node, Prop::LineHeight), fontSize, metrics);
+}
+
+StrutMetrics computeStrut(const std::string& fam, const std::string& wt,
+                          const std::string& lineHeight, float fontSize, TextMetrics& metrics) {
     StrutMetrics s;
-    s.lineHeight = resolveLineHeight(styleVal(node, Prop::LineHeight), fontSize,
-                                     fam, wt, metrics);
+    s.lineHeight = resolveLineHeight(lineHeight, fontSize, fam, wt, metrics);
     float natural = fontSize > 0 ? metrics.naturalHeight(fam, fontSize, wt) : 0.0f;
     if (natural <= 0) natural = fontSize * 1.2f;
     float asc = fontSize > 0 ? metrics.ascent(fam, fontSize, wt) : 0.0f;
@@ -152,6 +155,15 @@ size_t utf8Len(const std::string& s, size_t i) {
 
 } // namespace
 
+// Emphasis marks are half the text's size and take the room the leading leaves
+// beside the text, and more when that is too little.
+void roomForEmphasis(StrutMetrics& s, const std::string& position, const std::string& family,
+                     const std::string& weight, float fontSize, TextMetrics& metrics) {
+    const float mark = metrics.naturalHeight(family, fontSize * 0.5f, weight);
+    if (position.find("under") != std::string::npos) s.below = std::max(s.below, s.descent + mark);
+    else s.above = std::max(s.above, s.ascent + mark);
+}
+
 InlineCtx makeCtx(LayoutNode* box, float fontSize, TextMetrics& metrics) {
     InlineCtx c;
     c.box = box;
@@ -171,10 +183,14 @@ InlineCtx makeCtx(LayoutNode* box, float fontSize, TextMetrics& metrics) {
     }
     const std::string& oWrap = styleVal(box, Prop::OverflowWrap);
     const std::string& wBreak = styleVal(box, Prop::WordBreak);
-    if (wBreak == "break-all") c.breakMode = 2;
+    if (wBreak == "break-all" || styleVal(box, Prop::LineBreak) == "anywhere") c.breakMode = 2;
     else if (oWrap == "break-word" || oWrap == "anywhere" || wBreak == "break-word")
         c.breakMode = 1;
     c.strut = computeStrut(box, fontSize, metrics);
+    const std::string& emphasis = styleVal(box, Prop::TextEmphasisStyle);
+    if (!emphasis.empty() && emphasis != "none")
+        roomForEmphasis(c.strut, styleVal(box, Prop::TextEmphasisPosition), *c.family, *c.weight,
+                        fontSize, metrics);
     return c;
 }
 
@@ -651,7 +667,14 @@ bool splitTextItem(std::vector<IFCItem>& items, size_t i, float maxWidth,
         bestW = w;
     }
     if (!best) return false;
+    cutTextItem(items, i, best, bestW, boxes, pendingStatic);
+    return true;
+}
 
+void cutTextItem(std::vector<IFCItem>& items, size_t i, size_t best, float bestW,
+                 std::vector<InlineBox>& boxes, std::vector<PendingStatic>& pendingStatic) {
+    const IFCItem& it = items[i];
+    const std::string& t = it.text;
     // The cut in source bytes: text and source agree on everything but white
     // space (collapsing only ever touches white space), so count the
     // characters before the cut that are not.
@@ -686,7 +709,6 @@ bool splitTextItem(std::vector<IFCItem>& items, size_t i, float maxWidth,
     }
     for (auto& ps : pendingStatic)
         if (ps.itemIndex != static_cast<size_t>(-1) && ps.itemIndex > i) ++ps.itemIndex;
-    return true;
 }
 
 } // namespace ifc
