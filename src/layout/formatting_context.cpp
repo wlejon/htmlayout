@@ -497,8 +497,8 @@ float contentTop(const LayoutNode* node, float height, float flowHeight) {
 void moveContents(LayoutNode* node, float dy) {
     shiftContentY(node, dy);
     if (centresContent(node)) return;
-    if (node->box.baselineOffset >= 0.0f) node->box.baselineOffset += dy;
-    if (node->box.firstBaselineOffset >= 0.0f) node->box.firstBaselineOffset += dy;
+    if (hasBaseline(node->box.baselineOffset)) node->box.baselineOffset += dy;
+    if (hasBaseline(node->box.firstBaselineOffset)) node->box.firstBaselineOffset += dy;
 }
 
 } // namespace

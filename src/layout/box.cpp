@@ -950,7 +950,7 @@ bool boxIsCleared(const LayoutBox& b) {
            b.border.bottom == 0.0f && b.border.left == 0.0f &&
            b.naturalWidth == 0.0f && b.naturalHeight == 0.0f &&
            b.flowHeight < 0.0f && !b.textTruncated && !b.clampHidden &&
-           b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f &&
+           !hasBaseline(b.baselineOffset) && !hasBaseline(b.firstBaselineOffset) &&
            b.inlineExtentAbove < 0.0f && b.inlineExtentBelow < 0.0f &&
            b.hitBounds.width < 0.0f && b.hitBounds.height < 0.0f &&
            b.scrollBounds.width < 0.0f && b.scrollBounds.height < 0.0f &&

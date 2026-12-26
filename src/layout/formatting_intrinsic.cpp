@@ -1,4 +1,5 @@
 #include "layout/formatting_context.h"
+#include "layout/block.h"
 #include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/line_edges.h"
@@ -369,11 +370,41 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
     float size = asked(Prop::Width);
     if (size < 0) {
         const bool nothing = !maxContent && isCompressible(child, Prop::Width, Prop::MaxWidth);
-        size = edges + (nothing ? 0.0f : content(maxContent));
+        size = nothing ? 0.0f : content(maxContent);
+        if (!nothing && preferredRatio(child)) {
+            const Edges p = resolveEdges(child, kPaddingProps, 0.0f, fs);
+            size = ratioHeldWidth(child, size, edges, p.top + p.bottom + border.top + border.bottom, fs, /*percentages=*/false);
+        }
+        size += edges;
     }
     if (const float hi = asked(Prop::MaxWidth); hi >= 0) size = std::min(size, hi);
     if (const float lo = asked(Prop::MinWidth); lo >= 0) size = std::max(size, lo);
     return size + margins;
+}
+
+// What an item adds to a row container's: a flex-basis is the most one that
+// does not grow is (and still its contents' least), and the least of one that
+// does not shrink.
+static float flexContribution(LayoutNode* item, float parentFontSize, bool maxContent, TextMetrics& metrics) {
+    float size = widthContribution(item, parentFontSize, maxContent, metrics);
+    const std::string& basis = styleVal(item, Prop::FlexBasis);
+    if (basis.empty() || basis == "auto" || basis == "content" || basis.find('%') != std::string::npos ||
+        isIntrinsicSizingKeyword(basis))
+        return size;
+    float fs = resolveLength(styleVal(item, Prop::FontSize), parentFontSize, parentFontSize);
+    if (fs <= 0) fs = parentFontSize;
+    const Edges p = resolveEdges(item, kPaddingProps, 0.0f, fs), b = resolveBorders(item, 0.0f, fs);
+    const float edges = p.left + p.right + b.left + b.right;
+    const float margins = resolveLength(styleVal(item, Prop::MarginLeft), 0, fs) +
+                          resolveLength(styleVal(item, Prop::MarginRight), 0, fs);
+    const float set = std::max(0.0f, resolveLength(basis, 0.0f, fs));
+    const float base = margins + (styleVal(item, Prop::BoxSizing) == "border-box" ? std::max(set, edges) : set + edges);
+    if (!(resolveLength(styleVal(item, Prop::FlexGrow), 0, fs) > 0.0f)) {
+        const float least = isScrollContainer(item) ? 0.0f : computeMinContentWidth(item, metrics) + edges + margins;
+        size = std::min(size, std::max(base, least));
+    }
+    if (!(resolveLength(styleVal(item, Prop::FlexShrink), 0, fs) > 0.0f)) size = std::max(size, base);
+    return size;
 }
 
 static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) {
@@ -542,7 +573,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             // Out-of-flow children contribute nothing to intrinsic sizes.
             const std::string& cpos = styleVal(child, Prop::Position);
             if (cpos == "absolute" || cpos == "fixed") continue;
-            const float childMin = widthContribution(child, fontSize, /*maxContent=*/false, metrics) +
+            const float childMin = (isHorizontalNowrapMin ? flexContribution : widthContribution)(child, fontSize, false, metrics) +
                                    std::exchange(lead, indent.rest);
             maxChildMin = std::max(maxChildMin, childMin);
             sumChildMin += childMin;
@@ -628,12 +659,13 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     bool allInline = true;
     int inflowCount = 0;
 
-    // Floats: in max-content every float sits beside the ones before it, so
-    // a run of them (2048's rows of float:left cells) contributes the SUM of
-    // their widths. A float that clears the run, or a block-level child,
-    // starts a new run; the widest run is what the block needs.
-    float floatRun = 0.0f;
+    // Floats: in max-content every float sits beside the ones before it (2048's
+    // rows of float:left cells), and beside the line or the block after them:
+    // their widths add up. One that clears starts its side anew, and what comes
+    // after that line or block has them behind it.
+    float floatLeft = 0.0f, floatRight = 0.0f;
     float floatRunMax = 0.0f;
+    bool anyFloats = false;
 
     // With a block-level child present, the inline-level children between two
     // blocks still share one line (an anonymous block box), so each such run
@@ -644,7 +676,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     auto addToLine = [&](float w) {
         if (isFlexContainer) return;
         lineRun += w;
-        lineRunMax = std::max(lineRunMax, lineRun);
+        lineRunMax = std::max(lineRunMax, lineRun + floatLeft + floatRight);
     };
 
     // A <br> or a kept newline ends the line: the first one, whose indent
@@ -812,7 +844,8 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             // the single-line case below.
             if (!inlineLevel && !floating) {
                 allInline = false;
-                floatRun = 0.0f;
+                // (The line before it took the floats' room.)
+                if (prevInlineContent || lineRun > 0.0f) floatLeft = floatRight = 0.0f;
                 // A block ends the line: white space at either side of it collapses away.
                 lineRun = 0.0f;
                 pendingSpace = 0.0f;
@@ -825,18 +858,38 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             if (inlineLevel && collapsingWs && prevInlineContent &&
                 subtreeEdgeSpace(child, /*leading=*/true).value_or(false))
                 pendingSpace = spaceW;
-            const float childMax = widthContribution(child, fontSize, /*maxContent=*/true, metrics);
-            if (floating) {
+            float childMax = isHorizontal ? flexContribution(child, fontSize, /*maxContent=*/true, metrics)
+                                          : widthContribution(child, fontSize, /*maxContent=*/true, metrics);
+            // A box on a line takes no width from it, whatever its margins.
+            if (inlineLevel && !isFlexContainer && cdisp != "inline") childMax = std::max(0.0f, childMax);
+            if (!isFlexContainer && !inlineLevel) {
                 const std::string& clr = styleVal(child, Prop::Clear);
-                if (clr == "left" || clr == "right" || clr == "both") floatRun = 0.0f;
-                floatRun += childMax;
-                floatRunMax = std::max(floatRunMax, floatRun);
+                if (clr == "left" || clr == "both") floatLeft = 0.0f;
+                if (clr == "right" || clr == "both") floatRight = 0.0f;
+            }
+            if (floating) {
+                anyFloats = true;
+                (cfloat == "left" ? floatLeft : floatRight) += childMax;
+                floatRunMax = std::max(floatRunMax, floatLeft + floatRight);
+                lineRunMax = std::max(lineRunMax, lineRun + floatLeft + floatRight);
                 // A float is not on the line's inline axis: a collapsible
                 // space before it renders no gap (layout drops it), and the
                 // space stays pending for inline content after it.
                 maxChildMax = std::max(maxChildMax, childMax);
                 sumChildMax += childMax;
                 continue;
+            }
+            if (!inlineLevel && !isFlexContainer && (floatLeft > 0.0f || floatRight > 0.0f)) {
+                // One that keeps clear of floats stands between them, its
+                // margins in the room they take.
+                if (nodeEstablishesBFC(child) || cdisp == "table" || child->hasIntrinsicRatio()) {
+                    float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
+                    if (fs <= 0.0f) fs = fontSize;
+                    const float left = resolveLength(styleVal(child, Prop::MarginLeft), 0, fs);
+                    const float right = resolveLength(styleVal(child, Prop::MarginRight), 0, fs);
+                    childMax += std::max(floatLeft, left) - left + std::max(floatRight, right) - right;
+                }
+                floatLeft = floatRight = 0.0f;
             }
             sumChildMax += pendingSpace;
             if (cdisp == "inline" && child->maxContentFirstLineW >= 0.0f && !isFlexContainer) {
@@ -900,6 +953,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
     // Pure inline formatting context: all in-flow children share one line,
     // so max-content is their combined width, not the widest single piece.
     const float indent = allInline && inflowCount > 0 ? intrinsicIndentOf(node, fontSize).first : 0.0f;
+    if (allInline && anyFloats) return std::max(0.0f, std::max(lineRunMax, floatRunMax) + indent);
     if (allInline && inflowCount > 1) return std::max(0.0f, sumChildMax + indent);
     return std::max(0.0f, std::max({maxChildMax, floatRunMax, lineRunMax}) + indent);
 }

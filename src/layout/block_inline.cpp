@@ -441,7 +441,10 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                     emitLine(i + 1, false);
                     continue;
                 }
-                if (cursorX <= 0) {
+                // (A box before it on the line takes no width perhaps, or less than none.)
+                bool alone = cursorX <= 0;
+                for (size_t k = lineStart; alone && k < i; ++k) alone = !items[k].isElement || items[k].isFloat;
+                if (alone) {
                     // Alone at the start of its line and still too wide: a run
                     // that may break inside a word is cut at the line edge.
                     if (mode > 0) split(i, lineAvail, /*mustFit=*/false);
@@ -833,7 +836,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             top -= line.maxHeight;
             if (last) node->box.baselineOffset = top + line.above;
             last = false;
-            if (i == 0 && node->box.firstBaselineOffset < 0) node->box.firstBaselineOffset = top + line.above;
+            if (i == 0 && !hasBaseline(node->box.firstBaselineOffset)) node->box.firstBaselineOffset = top + line.above;
             top -= line.drop;
         }
     } else if (!lines.empty()) {
@@ -841,7 +844,7 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             (cursorY - lines.back().maxHeight) + lines.back().above;
         // And its first line's baseline, the first run that has one: what
         // flex and grid baseline alignment use (css-align-3 §9.1).
-        if (node->box.firstBaselineOffset < 0) {
+        if (!hasBaseline(node->box.firstBaselineOffset)) {
             float firstTop = cursorY;
             for (const auto& l : lines) firstTop -= l.maxHeight;
             node->box.firstBaselineOffset = firstTop + lines.front().above;

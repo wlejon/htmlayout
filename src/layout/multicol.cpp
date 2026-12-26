@@ -97,7 +97,7 @@ AtomicInlineGeom atomicInlineGeometry(LayoutNode* child, float height,
         // content and visible overflow; otherwise the bottom margin edge.
         const std::string& ov = styleVal(child, Prop::Overflow);
         bool visibleOv = ov.empty() || ov == "visible";
-        if (visibleOv && child->box.baselineOffset >= 0) {
+        if (visibleOv && hasBaseline(child->box.baselineOffset)) {
             g.baseline = child->box.margin.top + child->box.border.top +
                 child->box.padding.top + child->box.baselineOffset;
             if (g.baseline > height) g.baseline = height;

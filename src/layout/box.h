@@ -62,6 +62,11 @@ struct MathPaint;
 }
 
 // The output of layout: a positioned box with resolved geometry
+// A baseline can be above the box's top (contents that reach out of it), so no
+// ordinary number says that there is none.
+inline constexpr float kNoBaseline = std::numeric_limits<float>::lowest();
+inline bool hasBaseline(float offset) { return offset > kNoBaseline; }
+
 struct LayoutBox {
     Rect contentRect;       // content area position and size
     Edges margin;
@@ -173,13 +178,13 @@ struct LayoutBox {
     // record their first-line baseline (the parent line box aligns an inline
     // child by its first line); blocks and inline-blocks record their last
     // in-flow line's baseline (CSS2 §10.8.1: the baseline of an inline-block
-    // is the baseline of its last line box). Negative means "no baseline" —
+    // is the baseline of its last line box). kNoBaseline means there is none —
     // per spec the parent then synthesizes one from the bottom margin edge.
-    float baselineOffset = -1.0f;
+    float baselineOffset = kNoBaseline;
     // The first in-flow line's baseline, measured the same way: what flex and
     // grid baseline alignment use (css-align-3 §9.1). Set by block inline
-    // layout; negative when the box has no line of its own.
-    float firstBaselineOffset = -1.0f;
+    // layout; kNoBaseline when the box has no line of its own.
+    float firstBaselineOffset = kNoBaseline;
 
     // Content extents of a non-replaced inline element, measured from its
     // first-line baseline (positive above/below). The element's own box is

@@ -83,10 +83,15 @@ void sizeByRatio(LayoutNode* container, FlexItem& item, bool isRow, const Prefer
         }
     }
     if (size < 0) {
-        if (!media) return;
         float w = 0, h = 0;
-        naturalSize(n, w, h, isRow ? mainAvailable : crossAvailable);
-        size = isRow ? ratio.height(w, item.edgesH, item.edgesV) : w;
+        if (media) {
+            naturalSize(n, w, h, isRow ? mainAvailable : crossAvailable);
+            size = isRow ? ratio.height(w, item.edgesH, item.edgesV) : w;
+        } else if (lo > 0.0f) {
+            size = lo;   // no less than its min-height says
+        } else {
+            return;
+        }
     }
     if (hi >= 0) size = std::min(size, hi);
     size = std::max(size, lo);
@@ -153,7 +158,10 @@ float flexItemContentHeight(const FlexItem& item) {
     const LayoutBox& b = item.node->box;
     float w = 0, h = 0;
     if (b.flowHeight < 0 || item.node->intrinsicSize(w, h, b.contentRect.width)) return b.fullHeight();
-    return b.flowHeight + item.edgesV;
+    float height = b.flowHeight;
+    if (const PreferredRatio ratio = preferredRatio(item.node))
+        height = std::max(height, ratio.height(b.contentRect.width, item.edgesH, item.edgesV));
+    return height + item.edgesV;
 }
 
 float contentHeight(const std::vector<FlexLine>& lines, bool isRow, float gapMain, float gapCross) {

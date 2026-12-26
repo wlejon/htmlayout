@@ -26,8 +26,8 @@ bool tryLayoutInlineBlockOrReplaced(LayoutNode* node, float availableWidth,
     dropFlowMemo(node);
 
     // Fresh layout pass: forget any baseline recorded by a previous layout.
-    node->box.baselineOffset = -1.0f;
-    node->box.firstBaselineOffset = -1.0f;
+    node->box.baselineOffset = kNoBaseline;
+    node->box.firstBaselineOffset = kNoBaseline;
     node->box.inlineExtentAbove = -1.0f;
     node->box.inlineExtentBelow = -1.0f;
 

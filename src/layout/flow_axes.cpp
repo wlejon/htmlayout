@@ -258,7 +258,7 @@ void layoutAcrossFlows(LayoutNode* node, float availableWidth, TextMetrics& metr
     b.border = fromPage(outer, toPage(own, b.border));
     if (turned) std::swap(b.contentRect.width, b.contentRect.height);
     // Its lines are none of the parent's, and it holds its own floats.
-    b.baselineOffset = b.firstBaselineOffset = -1.0f;
+    b.baselineOffset = b.firstBaselineOffset = kNoBaseline;
     b.inlineExtentAbove = b.inlineExtentBelow = -1.0f;
     b.escapedFloats.clear();
     b.naturalHeight = b.flowHeight = b.contentRect.height;

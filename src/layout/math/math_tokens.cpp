@@ -85,7 +85,7 @@ void Builder::foreign(MathBox& b) {
     b.border = box.border;
     b.contentWidth = box.contentRect.width;
     const float height = box.contentRect.height;
-    b.contentAscent = box.baselineOffset >= 0 ? std::min(box.baselineOffset, height) : height;
+    b.contentAscent = hasBaseline(box.baselineOffset) ? std::min(box.baselineOffset, height) : height;
     b.contentDescent = height - b.contentAscent;
     b.width = box.fullWidth() + b.margin.left + b.margin.right;
     b.ascent = b.contentAscent + b.margin.top + b.border.top + b.padding.top;

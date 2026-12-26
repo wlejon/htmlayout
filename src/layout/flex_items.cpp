@@ -241,8 +241,8 @@ void offsetFlexTextRuns(LayoutNode* text) {
 
 float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, TextMetrics& metrics) {
     float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
-    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
-    if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
+    if (hasBaseline(n->box.firstBaselineOffset)) return top + n->box.firstBaselineOffset;
+    if (hasBaseline(n->box.baselineOffset)) return top + n->box.baselineOffset;
     // One with no line stands on its bottom edge.
     if (!n->isTextNode()) return top + n->box.contentRect.height + n->box.padding.bottom + n->box.border.bottom;
     LayoutNode* sn = container;

@@ -624,7 +624,7 @@ HTMLAYOUT_API bool hl_node_get_box(const hl_node* node, hl_box* out) {
     out->border = {b.border.top, b.border.right, b.border.bottom, b.border.left};
     out->natural_width = b.naturalWidth;
     out->natural_height = b.naturalHeight;
-    out->baseline_offset = b.baselineOffset;
+    out->baseline_offset = htmlayout::layout::hasBaseline(b.baselineOffset) ? b.baselineOffset : -1.0f;
     out->text_truncated = b.textTruncated;
     out->clamp_hidden = b.clampHidden;
     return true;

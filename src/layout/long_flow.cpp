@@ -421,12 +421,12 @@ bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& met
     const auto standsOn = [&](size_t i) {
         if (m.entries[i].kind != Kind::Block) return false;
         takeBaselines(node, kids[i], m.entries[i].y - m.entries[i].relY);
-        return node->box.baselineOffset >= 0.0f;
+        return hasBaseline(node->box.baselineOffset);
     };
     size_t first = 0, last = kids.size();
     while (first < kids.size() && !standsOn(first)) ++first;
     if (first < kids.size()) {
-        node->box.baselineOffset = -1.0f;
+        node->box.baselineOffset = kNoBaseline;
         while (last > first && !standsOn(last - 1)) --last;
     }
     end = m.end;

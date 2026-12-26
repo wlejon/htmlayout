@@ -461,12 +461,15 @@ private:
         if (styleVal(n, Prop::Position) == "relative") shiftRelative(item);
     }
 
-    // position: relative's offsets (not sticky's: block.cpp).
+    // position: relative's offsets (not sticky's: block.cpp). Its containing
+    // block is its grid area, whose size is known.
+    RelativeShift shiftOf(const GridItem& item) const {
+        return relativeShift(item.node, spanOf(item.place.col, plan_.used.columns).size,
+                             spanOf(item.place.row, plan_.used.rows).size, fontSize_);
+    }
     void shiftRelative(const GridItem& item) const {
         LayoutNode* n = item.node;
-        // Its containing block is its grid area, whose size is known.
-        const RelativeShift d = relativeShift(n, spanOf(item.place.col, plan_.used.columns).size,
-                                              spanOf(item.place.row, plan_.used.rows).size, fontSize_);
+        const RelativeShift d = shiftOf(item);
         n->box.contentRect.x += d.x;
         n->box.contentRect.y += d.y;
     }
@@ -494,11 +497,14 @@ private:
         };
         for (const GridItem& item : plan_.items)
             if (!first || before(item, *first)) first = &item;
-        box.baselineOffset = box.firstBaselineOffset = -1.0f;
+        box.baselineOffset = box.firstBaselineOffset = kNoBaseline;
         if (first) {
             const LayoutBox& f = first->node->box;
+            // (Where it stands in the grid, whatever position: relative moved it by.)
+            const bool relative = !first->text && styleVal(first->node, Prop::Position) == "relative";
+            const float moved = relative ? shiftOf(*first).y : 0.0f;
             box.baselineOffset = box.firstBaselineOffset =
-                f.contentRect.y - f.padding.top - f.border.top - f.margin.top +
+                f.contentRect.y - moved - f.padding.top - f.border.top - f.margin.top +
                 flexItemBaseline(node_, first->node, fontSize_, metrics_);
         }
         // An absolutely positioned child stands as the only item of the

@@ -297,6 +297,43 @@ void testFlexTextLineHeight() {
     }
 }
 
+// A flex item's basis is the most it adds to a container as wide as its
+// contents, and the least where it does not shrink; and a container's baseline
+// is its first item's before position: relative moves it.
+void testInlineFlexContents() {
+    McMetrics m;
+    const auto widthOf = [&](const char* grow, const char* shrink, const char* basis) {
+        Tree t;
+        McNode* root = t.el(nullptr);
+        McNode* flex = t.el(root);
+        set(flex, {{"display", "inline-flex"}});
+        McNode* item = t.el(flex);
+        set(item, {{"flex-grow", grow}, {"flex-shrink", shrink}, {"flex-basis", basis}});
+        t.txt(item, "aaaa bb");
+        layoutTree(root, 600, m);
+        return flex->box.contentRect.width;
+    };
+    const float text = widthOf("0", "1", "auto");
+    check(widthOf("0", "1", "10px") < text && widthOf("0", "1", "10px") > 10.0f,
+          "inline-flex: an item that does not grow adds its basis, or its widest word");
+    check(approx(widthOf("0", "1", "400px"), text), "inline-flex: one that may shrink adds no more than its contents");
+    check(approx(widthOf("0", "0", "400px"), 400.0f), "inline-flex: one that may not shrink adds its basis");
+
+    const auto topOf = [&](const char* position) {
+        Tree t;
+        McNode* root = t.el(nullptr);
+        McNode* flex = t.el(root);
+        set(flex, {{"display", "inline-flex"}});
+        McNode* item = t.el(flex);
+        set(item, {{"position", position}, {"top", "25px"}});
+        t.txt(item, "a");
+        t.txt(root, "b");
+        layoutTree(root, 600, m);
+        return flex->box.contentRect.y;
+    };
+    check(approx(topOf("relative"), topOf("static")), "inline-flex: a moved item leaves its baseline where it was");
+}
+
 } // namespace
 
 void testMarginCollapse() {
@@ -309,4 +346,5 @@ void testMarginCollapse() {
     testBoxesBesideFloats();
     testInlineBlockBaseline();
     testFlexTextLineHeight();
+    testInlineFlexContents();
 }

@@ -371,7 +371,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 // reads it, and what was laid out at another is no answer.
                 item->node->availableHeight = childAvailableHeight;
                 const float grownContentH = std::max(0.0f, item->finalMain - item->edgesV);
-                if (float own = resolveHeight(item->node, styleVal(item->node, Prop::Height), fontSize); own >= 0.0f) {
+                const bool sets = resolveHeight(item->node, styleVal(item->node, Prop::Height), fontSize) >= 0.0f;
+                if (float own = resolveHeight(item->node, styleVal(item->node, Prop::Height), fontSize); sets) {
                     if (styleVal(item->node, Prop::BoxSizing) != "border-box") own += item->edgesV;
                     if (std::abs(item->finalMain - own) > 0.01f) item->node->overrideContentHeight = grownContentH;
                 }
@@ -392,7 +393,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 if (laidNow) {
                     // (As its contents make it in a column its contents make, it is
                     // no height percentages inside could be of.)
-                    item->asContents = columnAutoHeight && item->flexBasis < 0 && !item->contentBasis &&
+                    item->asContents = columnAutoHeight && item->flexBasis < 0 && !sets &&
                                        std::abs(item->finalMain - item->baseMain) < 0.01f;
                     item->node->box.contentRect.height = item->asContents ? 0.0f : grownContentH;
                     layoutNode(item->node, containerMain, metrics);
@@ -439,7 +440,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // Determine line cross size (§9.4 step 8): the largest item's, or what
         // the baseline-aligned ones reach above and below their shared
         // baseline together, which can be more than any of them is.
-        float maxCross = 0, above = 0, below = 0;
+        float maxCross = 0, above = 0, below = std::numeric_limits<float>::lowest();   // (it can be under an item)
         for (auto* item : line.items) {
             maxCross = std::max(maxCross, item->crossSize);
             if (!isRow || itemAlignment(item->node).at != "baseline") continue;
@@ -843,8 +844,8 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // item's. Recorded, an inline-flex box sits on the line's baseline by its
     // text, as an inline-block does; unrecorded, its bottom edge sat there,
     // lifting a chip's text a line-height above the words beside it.
-    node->box.baselineOffset = -1.0f;
-    node->box.firstBaselineOffset = -1.0f;
+    node->box.baselineOffset = kNoBaseline;
+    node->box.firstBaselineOffset = kNoBaseline;
     if (!lines.empty() && !lines.front().items.empty()) {
         auto* first = lines.front().items.front();
         if (isRow) {
@@ -852,7 +853,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 if (itemAlignment(li->node).at == "baseline") { first = li; break; }
         }
         const auto& fb = first->node->box;
-        float b = fb.contentRect.y - fb.padding.top - fb.border.top - fb.margin.top +
+        // (Where it stands in the flow, whatever position: relative moved it by.)
+        float moved = 0.0f;
+        if (!first->node->isTextNode() && styleVal(first->node, Prop::Position) == "relative")
+            moved = relativeShift(first->node, containerMain, definiteHeight > 0 ? definiteHeight : -1.0f, fontSize).y;
+        float b = fb.contentRect.y - moved - fb.padding.top - fb.border.top - fb.margin.top +
                   flexItemBaseline(node, first->node, fontSize, metrics);
         node->box.baselineOffset = node->box.firstBaselineOffset = b;
     }

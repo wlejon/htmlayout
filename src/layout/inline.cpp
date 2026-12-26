@@ -343,7 +343,7 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                 // overflow, else its bottom margin edge.
                 const std::string& ov = styleVal(child, Prop::Overflow);
                 bool visibleOv = ov.empty() || ov == "visible";
-                if (visibleOv && child->box.baselineOffset >= 0) {
+                if (visibleOv && hasBaseline(child->box.baselineOffset)) {
                     item.baseline = std::min(item.height,
                         child->box.margin.top + child->box.border.top +
                         child->box.padding.top + child->box.baselineOffset);
@@ -360,7 +360,7 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                 LineItem item;
                 item.width = child->box.fullWidth();
                 item.height = child->box.fullHeight();
-                item.baseline = (child->box.baselineOffset >= 0)
+                item.baseline = hasBaseline(child->box.baselineOffset)
                     ? child->box.baselineOffset : item.height * 0.8f;
                 if (child->box.inlineExtentAbove >= 0) {
                     // Strip-boxed inline: the box is only the font strip.

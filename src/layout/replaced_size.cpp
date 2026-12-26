@@ -146,10 +146,10 @@ float ratioContentWidth(const LayoutNode* node, float edgesH, float edgesV, bool
     return ratio.width(lh(h), edgesH, edgesV);
 }
 
-float ratioHeldWidth(const LayoutNode* node, float width, float edgesH, float edgesV, float fontSize) {
+float ratioHeldWidth(const LayoutNode* node, float width, float edgesH, float edgesV, float fontSize, bool percentages) {
     const PreferredRatio ratio = preferredRatio(node);
     if (!ratio || node->hasIntrinsicRatio()) return width;
-    const bool known = node->availableHeight > 0.0f;
+    const bool known = percentages && node->availableHeight > 0.0f;
     if (contentSize(node, Prop::Height, node->availableHeight, known, edgesV, fontSize) >= 0.0f) return width;
     const Limits lh = limits(node, Prop::MinHeight, Prop::MaxHeight, node->availableHeight, known, edgesV, fontSize);
     if (lh.hi < kNoLimit) width = std::min(width, ratio.width(lh.hi, edgesH, edgesV));

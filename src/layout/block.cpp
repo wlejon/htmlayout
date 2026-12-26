@@ -66,8 +66,8 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
     // Fresh layout pass: forget any baseline recorded by a previous layout
     // and any floats handed up to the parent last time.
-    node->box.baselineOffset = -1.0f;
-    node->box.firstBaselineOffset = -1.0f;
+    node->box.baselineOffset = kNoBaseline;
+    node->box.firstBaselineOffset = kNoBaseline;
     node->box.escapedFloats.clear();
     node->box.partBoxes.clear();
     node->box.fragments.clear();

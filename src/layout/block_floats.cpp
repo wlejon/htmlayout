@@ -154,14 +154,14 @@ bool isAutoOrIndefinite(LayoutNode* node) {
 
 void takeBaselines(LayoutNode* node, const LayoutNode* child, float y) {
     const LayoutBox& b = child->box;
-    if (b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f && !isScrollContainer(child)) return;
-    float last = b.baselineOffset >= 0.0f ? b.baselineOffset : b.firstBaselineOffset;
+    if (!hasBaseline(b.baselineOffset) && !hasBaseline(b.firstBaselineOffset) && !isScrollContainer(child)) return;
+    float last = hasBaseline(b.baselineOffset) ? b.baselineOffset : b.firstBaselineOffset;
     // What scrolls stands on its bottom edge.
     if (isScrollContainer(child)) last = b.contentRect.height + b.padding.bottom + b.border.bottom + b.margin.bottom;
     node->box.baselineOffset = y + last;
-    if (node->box.firstBaselineOffset < 0.0f && (b.firstBaselineOffset >= 0.0f || b.baselineOffset >= 0.0f))
+    if (!hasBaseline(node->box.firstBaselineOffset) && (hasBaseline(b.firstBaselineOffset) || hasBaseline(b.baselineOffset)))
         node->box.firstBaselineOffset =
-            y + (b.firstBaselineOffset >= 0.0f ? b.firstBaselineOffset : b.baselineOffset);
+            y + (hasBaseline(b.firstBaselineOffset) ? b.firstBaselineOffset : b.baselineOffset);
 }
 
 float layoutBesideFloats(LayoutNode* child, const std::vector<BlockFloatRect>& floats, float childAvailable,

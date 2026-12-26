@@ -115,7 +115,7 @@ bool applySizeContainment(LayoutNode* node, float preset, float availableWidth, 
     const Containment c = containmentOf(node);
     LayoutBox& b = node->box;
     // Nothing outside is aligned with a line inside.
-    if (c.layout) b.baselineOffset = b.firstBaselineOffset = -1.0f;
+    if (c.layout) b.baselineOffset = b.firstBaselineOffset = kNoBaseline;
     if (!c.size) return false;
 
     const float fontSize = fontSizeOf(node);

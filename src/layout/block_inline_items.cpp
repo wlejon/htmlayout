@@ -532,10 +532,10 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
         const std::string& ov = styleVal(child, Prop::Overflow);
         bool visibleOv = ov.empty() || ov == "visible";
         // baseline-source: first takes the first line's instead.
-        const float line = child->box.firstBaselineOffset >= 0 && styleVal(child, Prop::BaselineSource) == "first"
+        const float line = hasBaseline(child->box.firstBaselineOffset) && styleVal(child, Prop::BaselineSource) == "first"
                                ? child->box.firstBaselineOffset
                                : child->box.baselineOffset;
-        if (visibleOv && line >= 0) {
+        if (visibleOv && hasBaseline(line)) {
             it.baseline = child->box.margin.top + child->box.border.top +
                 child->box.padding.top + line;   // (below the box, where its lines are lower than their text)
         } else {
@@ -551,7 +551,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
         float cfs = resolveLength(styleVal(child, Prop::FontSize), c.fontSize, c.fontSize);
         if (cfs <= 0) cfs = c.fontSize;
         StrutMetrics cs = computeStrut(child, cfs, metrics);
-        float b = (child->box.baselineOffset >= 0)
+        float b = hasBaseline(child->box.baselineOffset)
             ? child->box.baselineOffset : cs.ascent;
         it.baseline = b;
         it.baselineFromContent = true;
@@ -612,8 +612,8 @@ void ItemCollector::inlineBox(LayoutNode* el, const InlineCtx& parent) {
     el->box.margin = resolveEdges(el, kMarginProps, childAvailable, fs);
     el->box.padding = resolveEdges(el, kPaddingProps, childAvailable, fs);
     el->box.border = resolveBorders(el, childAvailable, fs);
-    el->box.baselineOffset = -1.0f;
-    el->box.firstBaselineOffset = -1.0f;
+    el->box.baselineOffset = kNoBaseline;
+    el->box.firstBaselineOffset = kNoBaseline;
     el->box.inlineExtentAbove = -1.0f;
     el->box.inlineExtentBelow = -1.0f;
 
