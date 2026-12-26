@@ -24,6 +24,7 @@ struct TNode : public LayoutNode {
     std::vector<LayoutNode*> childNodes;
     ComputedStyle style_;
     std::unordered_map<std::string, std::string> attrs;
+    std::string text;   // of a text node, which has no display
 
     TNode(const char* display, const Styles& styles) {
         style_["display"] = display;
@@ -50,8 +51,8 @@ struct TNode : public LayoutNode {
     }
 
     std::string_view tagName() const override { return "div"; }
-    bool isTextNode() const override { return false; }
-    std::string_view textContent() const override { return {}; }
+    bool isTextNode() const override { return !text.empty(); }
+    std::string_view textContent() const override { return text; }
     LayoutNode* parent() const override { return parentNode; }
     std::span<LayoutNode* const> children() const override { return childNodes; }
     const ComputedStyle& computedStyle() const override { return style_; }
@@ -84,6 +85,11 @@ struct Page {
         TNode& c = add(&row, "table-cell", styles);
         add(&c, "block", {{"width", width}, {"height", height}});
         return c;
+    }
+    TNode& words(TNode& parent, const char* text) {
+        TNode& n = add(&parent, "inline", {});
+        n.text = text;
+        return n;
     }
     void lay() {
         TMetrics metrics;
@@ -228,6 +234,60 @@ void testWidths() {
     checkBox("a table with nothing in it", empty, {0, 0, 0, 0});
 }
 
+void testLoose() {
+    printf("--- Tables: text and boxes loose in them ---\n");
+    // They share an anonymous cell up to the next part of the table. (Text is
+    // 10px a letter, on lines of 20px.)
+    Page p;
+    TNode& table = p.add(&p.root, "table", {{"border-spacing", "5px"}});
+    p.words(table, " ");
+    TNode& before = p.words(table, "abc ");
+    TNode& box = p.add(&table, "inline-block", {{"width", "30px"}, {"height", "10px"}});
+    TNode& row = p.add(&table, "table-row", {});
+    p.words(row, " ");
+    TNode& cell = p.cell(row, "20px", "10px");
+    TNode& inRow = p.words(row, "de");
+    TNode& after = p.words(table, "xy");
+    p.lay();
+    check(near(table.box.contentRect.width, 105) && near(table.box.contentRect.height, 80), "the table holds them");
+    check(before.box.textRuns.size() == 1 && near(before.box.textRuns[0].x, 5) && near(before.box.textRuns[0].y, 5),
+          "text of a table is in its first cell");
+    checkBox("and the box after it on its line", box, {45, 11, 30, 10});
+    checkBox("a cell is beside the text of its row", cell, {0, 0, 70, 20});
+    check(inRow.box.textRuns.size() == 1 && near(inRow.box.textRuns[0].x, 75), "which is in another");
+    check(after.box.textRuns.size() == 1 && near(after.box.textRuns[0].y, 55), "text after a row is in a row of its own");
+}
+
+void testBaselines() {
+    printf("--- Tables: baselines ---\n");
+    Page p;
+    TNode& table = p.add(&p.root, "table", {});
+    TNode& row = p.add(&table, "table-row", {});
+    TNode& low = p.add(&row, "table-cell", {{"padding-top", "12px"}});
+    p.words(low, "a");
+    TNode& high = p.add(&row, "table-cell", {{"padding-bottom", "9px"}});
+    TNode& word = p.words(high, "b");
+    TNode& block = p.cell(row, "10px", "4px");
+    TNode& top = p.add(&row, "table-cell", {{"vertical-align", "top"}});
+    TNode& stays = p.words(top, "c");
+    p.lay();
+    // The first line of the lowest is at 12 + 16.
+    checkBox("a row is as high as its cells on one baseline", row, {0, 0, 40, 41});
+    check(near(word.box.textRuns.at(0).y, 12), "a cell's text comes down to its row's baseline");
+    checkBox("a cell without a line stands on its contents' end", static_cast<TNode&>(*block.childNodes[0]), {0, 24, 10, 4});
+    check(near(stays.box.textRuns.at(0).y, 0), "one aligned to the top stays there");
+
+    Page q;
+    TNode& line = q.add(&q.root, "inline-table", {});
+    q.words(line, "abc");
+    TNode& second = q.add(&line, "table-row", {});
+    q.cell(second, "10px", "30px");
+    TNode& beside = q.add(&q.root, "inline-block", {{"width", "10px"}, {"height", "10px"}});
+    q.lay();
+    checkBox("an inline table is on the line", line, {0, 0, 30, 50});
+    checkBox("by its first row's baseline", beside, {30, 6, 10, 10});
+}
+
 } // namespace
 
 void testTables() {
@@ -235,4 +295,6 @@ void testTables() {
     testPercentages();
     testTracks();
     testWidths();
+    testLoose();
+    testBaselines();
 }

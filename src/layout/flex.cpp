@@ -196,15 +196,19 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     auto itemAlignment = [&](const LayoutNode* n) {
         const std::string& self = styleVal(n, Prop::AlignSelf);
         Alignment a = parseAlignment(self == "auto" || self.empty() ? alignItems : self);
-        if (a.at == "baseline" && !isRow) a.at = "start";
         a.at = flipCrossAlign(a.at);
         return a;
     };
 
-    // An item with one across a row takes no part in its baseline alignment.
-    const auto hasAutoMargin = [](const LayoutNode* n) {
-        return !n->isTextNode() &&
-               (styleVal(n, Prop::MarginTop) == "auto" || styleVal(n, Prop::MarginBottom) == "auto");
+    // An item takes part in its line's baseline alignment but for an auto
+    // margin across it. In a column its baseline is its left edge.
+    const auto sharesBaseline = [&](const LayoutNode* n) {
+        if (!isBaseline(n)) return false;
+        return n->isTextNode() || (styleVal(n, isRow ? Prop::MarginTop : Prop::MarginLeft) != "auto" &&
+                                   styleVal(n, isRow ? Prop::MarginBottom : Prop::MarginRight) != "auto");
+    };
+    const auto baselineOf = [&](LayoutNode* n) {
+        return isRow ? flexItemBaseline(node, n, fontSize, metrics) : n->isTextNode() ? 0.0f : n->box.margin.left;
     };
 
     // A column flex container with an auto height has an *indefinite* main size,
@@ -440,15 +444,16 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // Determine line cross size (§9.4 step 8): the largest item's, or what
         // the baseline-aligned ones reach above and below their shared
         // baseline together, which can be more than any of them is.
-        float maxCross = 0, above = 0, below = std::numeric_limits<float>::lowest();   // (it can be under an item)
+        float maxCross = 0, above = std::numeric_limits<float>::lowest(), below = above;   // (it can be outside an item)
         for (auto* item : line.items) {
             maxCross = std::max(maxCross, item->crossSize);
-            if (!isRow || itemAlignment(item->node).at != "baseline") continue;
-            if (hasAutoMargin(item->node)) continue;
-            const float baseline = flexItemBaseline(node, item->node, fontSize, metrics);
+            if (!sharesBaseline(item->node)) continue;
+            const float baseline = baselineOf(item->node);
             above = std::max(above, baseline);
             below = std::max(below, item->crossSize - baseline);
         }
+        line.baselineBefore = above;
+        line.baselineAfter = below;
         line.crossSize = std::max(maxCross, above + below);
     }
 
@@ -713,20 +718,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                         item->node->box.margin.left + item->node->box.margin.right;
                 }
                 crossPos = crossCursor;
-            } else if (align == "baseline" && isRow) {
-                // Baseline alignment: each item's first baseline below its
-                // outer top edge (flexItemBaseline), lined up on the line's
-                // lowest.
-                auto itemBaselineOf = [&](auto* it) -> float {
-                    return flexItemBaseline(node, it->node, fontSize, metrics);
-                };
-                float itemBaseline = itemBaselineOf(item);
-
-                // Find max baseline in this line for baseline-aligned items
-                float maxBaseline = 0;
-                for (auto* li : line.items)
-                    if (itemAlignment(li->node).at == "baseline" && !hasAutoMargin(li->node)) maxBaseline = std::max(maxBaseline, itemBaselineOf(li));
-                crossPos = crossCursor + (maxBaseline - itemBaseline);
+            } else if (align == "baseline") {
+                // On the baseline the line's items share, which together stand
+                // at the edge it starts from.
+                if (crossFlips) crossPos += line.crossSize - line.baselineBefore - line.baselineAfter;
+                crossPos += line.baselineBefore - baselineOf(item->node);
             } else if (align == "center") {
                 crossPos = crossCursor + (line.crossSize - item->crossSize) / 2.0f;
             } else if (align == "flex-end") {
@@ -778,14 +774,6 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                     crossPos += line.crossSize - (isRow ? ib.fullHeight() + ib.margin.top + ib.margin.bottom
                                                         : ib.fullWidth() + ib.margin.left + ib.margin.right);
                 }
-            }
-            // Baseline-aligned items of a column stand side by side, together at
-            // the edge their line starts from.
-            else if (!isRow && crossFlips && isBaseline(item->node)) {
-                float widest = 0.0f;
-                for (auto* li : line.items)
-                    if (isBaseline(li->node)) widest = std::max(widest, li->crossSize);
-                crossPos = crossCursor + line.crossSize - widest;
             }
             // else flex-start (default): crossPos stays at crossCursor
 
@@ -847,10 +835,13 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     node->box.baselineOffset = kNoBaseline;
     node->box.firstBaselineOffset = kNoBaseline;
     if (!lines.empty() && !lines.front().items.empty()) {
-        auto* first = lines.front().items.front();
+        // (The first as they are seen, of a reversed line.)
+        std::vector<FlexItem*> seen = lines.front().items;
+        if (flexDir == "row-reverse" || flexDir == "column-reverse") std::reverse(seen.begin(), seen.end());
+        auto* first = seen.front();
         if (isRow) {
-            for (auto* li : lines.front().items)
-                if (itemAlignment(li->node).at == "baseline") { first = li; break; }
+            for (auto* li : seen)
+                if (sharesBaseline(li->node)) { first = li; break; }
         }
         const auto& fb = first->node->box;
         // (Where it stands in the flow, whatever position: relative moved it by.)

@@ -295,6 +295,11 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                 const float cross = !isRow ? containerMain
                     : childAvailableHeight > 0 ? childAvailableHeight : node->box.contentRect.height;
                 sizeByRatio(node, item, isRow, ratio, mainAvailable, cross, fs, minMainAuto);
+                // Its height's limits hold the least its contents make it too.
+                if (minMainAuto && !child->hasIntrinsicRatio())
+                    item.minMain = item.flexBasis >= 0 && item.maxMain < 0
+                        ? std::max(item.minMain, item.flexBasis)
+                        : ratioHeldWidth(child, item.minMain - item.edgesH, item.edgesH, item.edgesV, fs) + item.edgesH;
             }
         }
         if (!isRow) item.columnWidth = fittedColumnWidth(node, item, containerMain, fontSize, metrics);
@@ -320,9 +325,16 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
             const bool raises = item.colAutoMinPending && (item.minCap < 0 || item.minCap > item.flexBasis);
             if (columnAutoHeight && raises && !item.node->isTextNode()) {
                 settleMinimum(measureOuterHeight(item, containerMain, metrics));
+            } else if (raises && item.minCap < 0 && !item.node->isTextNode() && hasPercentHeightChild(item.node)) {
+                // Laid out at its size, a child that is a share of that would
+                // count as contents: those are measured with no height given.
+                settleMinimum(measureOuterHeight(item, containerMain, metrics));
             }
         } else if (isRow) {
-            item.hypotheticalMain = computeMaxContentWidth(item.node, metrics) + item.edgesH;
+            const float most = computeMaxContentWidth(item.node, metrics);
+            float fs = item.node->isTextNode() ? fontSize : resolveLength(styleVal(item.node, Prop::FontSize), fontSize, fontSize);
+            if (fs <= 0) fs = fontSize;
+            item.hypotheticalMain = ratioHeldWidth(item.node, most, item.edgesH, item.edgesV, fs) + item.edgesH;
         } else {
             const float measured = measureOuterHeight(item, containerMain, metrics);
             item.hypotheticalMain = item.contentBasis ? flexItemContentHeight(item) : measured;

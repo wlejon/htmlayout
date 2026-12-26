@@ -33,8 +33,7 @@ bool nodeEstablishesBFC(LayoutNode* node) {
         (ovy != "visible" && !ovy.empty()))
         return true;
     const std::string& disp = styleVal(node, Prop::Display);
-    if (disp == "inline-block" || disp == "flex" || disp == "inline-flex" ||
-        disp == "grid" || disp == "inline-grid" || disp == "flow-root" ||
+    if (isAtomicInlineDisplay(disp) || disp == "flex" || disp == "grid" || disp == "flow-root" ||
         disp == "table-cell" || disp == "table-caption" ||
         disp == "-webkit-box")  // (-webkit-inline-box reads as inline-block)
         return true;
@@ -154,10 +153,10 @@ bool isAutoOrIndefinite(LayoutNode* node) {
 
 void takeBaselines(LayoutNode* node, const LayoutNode* child, float y) {
     const LayoutBox& b = child->box;
-    if (!hasBaseline(b.baselineOffset) && !hasBaseline(b.firstBaselineOffset) && !isScrollContainer(child)) return;
+    if (!hasBaseline(b.baselineOffset) && !hasBaseline(b.firstBaselineOffset) && !standsOnItsEdge(child)) return;
     float last = hasBaseline(b.baselineOffset) ? b.baselineOffset : b.firstBaselineOffset;
     // What scrolls stands on its bottom edge.
-    if (isScrollContainer(child)) last = b.contentRect.height + b.padding.bottom + b.border.bottom + b.margin.bottom;
+    if (standsOnItsEdge(child)) last = b.contentRect.height + b.padding.bottom + b.border.bottom + b.margin.bottom;
     node->box.baselineOffset = y + last;
     if (!hasBaseline(node->box.firstBaselineOffset) && (hasBaseline(b.firstBaselineOffset) || hasBaseline(b.baselineOffset)))
         node->box.firstBaselineOffset =

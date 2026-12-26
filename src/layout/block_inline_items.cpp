@@ -15,6 +15,7 @@
 #include "layout/formatting_context.h"
 #include "layout/ruby.h"
 #include "layout/style_util.h"
+#include "layout/replaced_size.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
 #include "layout/text_breaks.h"
@@ -124,9 +125,6 @@ float inlineShift(LayoutNode* el, const InlineCtx& parent, const InlineCtx& self
 
 bool isBr(LayoutNode* n) { return n->tagName() == "br" || n->tagName() == "BR"; }
 
-bool isAtomicInlineDisplay(const std::string& d) {
-    return d == "inline-block" || d == "inline-flex" || d == "inline-grid";
-}
 
 // Whether inline element `el` can be flattened into its block's lines: all of
 // its in-flow content is inline-level, all the way down.
@@ -526,18 +524,19 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
         }
     } else if (isAtomicInlineDisplay(d)) {
         // Atomic inline: baseline is the last line box's baseline when the
-        // box has in-flow inline content and visible overflow; otherwise the
-        // bottom margin edge (CSS2 §10.8.1). The whole margin box
+        // box has in-flow inline content and is no block that scrolls;
+        // otherwise the bottom margin edge (CSS2 §10.8.1). The whole margin box
         // participates in line sizing — no half-leading.
-        const std::string& ov = styleVal(child, Prop::Overflow);
-        bool visibleOv = ov.empty() || ov == "visible";
         // baseline-source: first takes the first line's instead.
         const float line = hasBaseline(child->box.firstBaselineOffset) && styleVal(child, Prop::BaselineSource) == "first"
                                ? child->box.firstBaselineOffset
                                : child->box.baselineOffset;
-        if (visibleOv && hasBaseline(line)) {
+        if (!standsOnItsEdge(child) && hasBaseline(line)) {
             it.baseline = child->box.margin.top + child->box.border.top +
                 child->box.padding.top + line;   // (below the box, where its lines are lower than their text)
+            // One that scrolls has it within its edges.
+            if (isScrollContainer(child))
+                it.baseline = std::clamp(it.baseline, child->box.margin.top, std::max(child->box.margin.top, it.height - child->box.margin.bottom));
         } else {
             it.baseline = it.height;
         }

@@ -44,8 +44,8 @@ bool staticInContainer(const LayoutNode* child, float freeX, float freeY, float&
         return alignedOffset(a, free, flip);
     };
     Alignment main = parseAlignment(styleVal(parent, Prop::JustifyContent));
-    // One item: space-around and space-evenly centre it, where it fits.
-    if (main.at == "space-around" || main.at == "space-evenly") main = {"center", true};
+    // One item: space-around and space-evenly centre it.
+    if (main.at == "space-around" || main.at == "space-evenly") main = {"center", false};
     if (column && (main.at == "left" || main.at == "right")) main.at = "start";
     Alignment cross = selfOf(child, Prop::AlignSelf, parent, Prop::AlignItems);
     if (cross.at == "left" || cross.at == "right") cross.at = "start";

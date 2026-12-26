@@ -25,6 +25,8 @@ float resolveFlexDim(const std::string& value, float available, float fontSize) 
 } // namespace
 
 bool hasPercentHeightChild(LayoutNode* n) {
+    if (const std::string& d = styleVal(n, Prop::Display); d.find("flex") != std::string::npos || d.find("grid") != std::string::npos)
+        if (styleVal(n, Prop::RowGap).find('%') != std::string::npos) return true;
     for (const LayoutNode* child : getLayoutChildren(n)) {
         if (child->isTextNode()) continue;
         for (Prop p : {Prop::Height, Prop::MinHeight, Prop::MaxHeight})
@@ -98,12 +100,13 @@ void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metri
     const auto margin = n->box.margin;
     const float outer = width + n->box.padding.left + n->box.padding.right + n->box.border.left + n->box.border.right;
     n->overrideContentWidth = width;
+    if (const std::string& h = styleVal(n, Prop::Height); !h.empty() && h != "auto") n->overrideContentHeight = height;
     if (beginLayoutNode(n, outer)) {
         n->box.contentRect.height = item->asContents ? 0.0f : height;
         layoutNode(n, outer, metrics);
         placeBlockContentAt(n, height);
     }
-    n->overrideContentWidth = -1.0f;
+    n->overrideContentWidth = n->overrideContentHeight = -1.0f;
     n->box.contentRect.width = width;
     n->box.contentRect.height = height;
     n->box.margin = margin;
@@ -245,7 +248,6 @@ void offsetFlexTextRuns(LayoutNode* text) {
 float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, TextMetrics& metrics) {
     float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
     if (hasBaseline(n->box.firstBaselineOffset)) return top + n->box.firstBaselineOffset;
-    if (hasBaseline(n->box.baselineOffset)) return top + n->box.baselineOffset;
     // One with no line stands on its bottom edge.
     if (!n->isTextNode()) return top + n->box.contentRect.height + n->box.padding.bottom + n->box.border.bottom;
     LayoutNode* sn = container;

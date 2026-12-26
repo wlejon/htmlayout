@@ -5,6 +5,7 @@
 #include "layout/line_edges.h"
 #include "layout/long_flow.h"
 #include "layout/style_util.h"
+#include "layout/replaced_size.h"
 #include "layout/style_cache.h"
 #include "layout/text.h"
 #include "layout/text_breaks.h"
@@ -332,18 +333,16 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
                 allItems.push_back(std::move(item));
                 continue;
             }
-            if (childDisplay == "inline-block" || childDisplay == "inline-flex" || childDisplay == "inline-grid") {
+            if (isAtomicInlineDisplay(childDisplay)) {
                 // Layout as atomic inline-level box, then add to line items
                 layoutNode(child, contentAvail, metrics);
                 LineItem item;
                 item.width = child->box.fullWidth() + child->box.margin.left + child->box.margin.right;
                 item.height = child->box.fullHeight() + child->box.margin.top + child->box.margin.bottom;
                 // CSS2 §10.8.1: an inline-block's baseline is its last line
-                // box's baseline when it has in-flow content and visible
-                // overflow, else its bottom margin edge.
-                const std::string& ov = styleVal(child, Prop::Overflow);
-                bool visibleOv = ov.empty() || ov == "visible";
-                if (visibleOv && hasBaseline(child->box.baselineOffset)) {
+                // box's baseline when it has in-flow content and is no block
+                // that scrolls, else its bottom margin edge.
+                if (!standsOnItsEdge(child) && hasBaseline(child->box.baselineOffset)) {
                     item.baseline = std::min(item.height,
                         child->box.margin.top + child->box.border.top +
                         child->box.padding.top + child->box.baselineOffset);

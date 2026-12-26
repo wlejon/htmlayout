@@ -27,6 +27,11 @@ PreferredRatio preferredRatio(const LayoutNode* node);
 // axis, for the other then computes to auto.
 bool isScrollContainer(const LayoutNode* node);
 
+// Whether the box stands on its bottom margin edge whatever lines are in it: a
+// block that scrolls (CSS2 §10.8.1). A flex or grid container or a table that
+// does keeps its contents' baseline.
+bool standsOnItsEdge(const LayoutNode* node);
+
 // Whether the box is no smaller than its contents on the axis its ratio gives
 // (CSS Sizing 4 §5.3): the min property is auto and it does not scroll.
 bool hasAutomaticMinimum(const LayoutNode* node, Prop minSize);

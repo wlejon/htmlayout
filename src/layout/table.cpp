@@ -146,9 +146,8 @@ private:
         LayoutBox& b = cell->box;
         if (ts_.collapse) b.border = half;
         // A width on a cell is for its columns; the cell fills them.
-        if (isRealCell(cell))
-            b.contentRect.width = std::max(0.0f, width - b.padding.left - b.padding.right - b.border.left - b.border.right -
-                                                     b.margin.left - b.margin.right);
+        b.contentRect.width = std::max(0.0f, width - b.padding.left - b.padding.right - b.border.left - b.border.right -
+                                                 b.margin.left - b.margin.right);
     }
 
     static float edgesV(const LayoutBox& b) {
@@ -158,7 +157,25 @@ private:
     // A height given to a cell is the least it has.
     static float cellHeight(const LayoutNode* cell) {
         const LayoutBox& b = cell->box;
-        return (isRealCell(cell) ? std::max(b.contentRect.height, b.flowHeight) : b.contentRect.height) + edgesV(b);
+        return std::max(b.contentRect.height, b.flowHeight) + edgesV(b);
+    }
+
+    // How far below its top a cell has the baseline it shares with those of its
+    // row that are aligned by it: its first line's, or the end of contents
+    // without one. None for a cell aligned otherwise, or empty.
+    static float baselineOf(const LayoutNode* cell) {
+        const std::string& align = styleVal(cell, Prop::VerticalAlign);
+        if (align == "top" || align == "middle" || align == "bottom") return kNoBaseline;
+        const LayoutBox& b = cell->box;
+        const float top = b.border.top + b.padding.top;
+        if (hasBaseline(b.firstBaselineOffset)) return top + b.firstBaselineOffset;
+        return b.flowHeight > 0.0f ? top + b.flowHeight : kNoBaseline;
+    }
+
+    // How far a cell's contents move down to its row's.
+    float belowBaseline(const CellInfo& ci) const {
+        const float own = baselineOf(ci.node);
+        return hasBaseline(own) ? std::max(0.0f, rowBaselines_[ci.gridRow] - own) : 0.0f;
     }
 
     void measureRows() {
@@ -167,21 +184,28 @@ private:
             if (LayoutNode* row = ts_.rows[r].rowNode) ask(row, rows_[r].height, rows_[r].percent, rows_[r].constrained);
         }
         std::vector<const CellInfo*> tall;
+        rowBaselines_.assign(rowCount(), kNoBaseline);
         for (const CellInfo& ci : ts_.cellInfos) {
             // The cell is stretched and its content moved below, and in
             // collapse mode its border overwritten: it is laid out afresh each
             // time the table is (what is in it may still be reused).
             ci.node->box.dirty = true;
             layoutCell(ci, 0.0f);
+            if (const float b = baselineOf(ci.node); hasBaseline(b)) {
+                float& shared = rowBaselines_[ci.gridRow];
+                shared = hasBaseline(shared) ? std::max(shared, b) : b;
+            }
+        }
+        for (const CellInfo& ci : ts_.cellInfos) {
             TableRowMeasure& row = rows_[ci.gridRow];
             if (ci.rowspan > 1) {
                 tall.push_back(&ci);
                 row.startsSpan = true;
                 continue;
             }
-            row.height = std::max(row.height, cellHeight(ci.node));
+            row.height = std::max(row.height, belowBaseline(ci) + cellHeight(ci.node));
             float unused = 0.0f;
-            if (isRealCell(ci.node)) ask(ci.node, unused, row.percent, row.constrained);
+            ask(ci.node, unused, row.percent, row.constrained);
         }
         // Rows and nothing in them, not even a height, are not there.
         if (cols() == 0 && std::all_of(rows_.begin(), rows_.end(), [](const TableRowMeasure& r) { return r.height <= 0.0f; }))
@@ -192,7 +216,7 @@ private:
         });
         for (const CellInfo* ci : tall) {
             const std::span<TableRowMeasure> over = std::span<TableRowMeasure>(rows_).subspan(ci->gridRow, ci->rowspan);
-            shareSpanHeight(over, cellHeight(ci->node) - rowsHeight(over));
+            shareSpanHeight(over, belowBaseline(*ci) + cellHeight(ci->node) - rowsHeight(over));
         }
     }
 
@@ -375,15 +399,13 @@ private:
         for (const CellInfo& ci : ts_.cellInfos) {
             LayoutNode* cell = ci.node;
             LayoutBox& b = cell->box;
-            const bool real = isRealCell(cell);
-            if (real) {
-                const float whole = std::max(b.contentRect.height,
-                                             spanned(wholeRows_, ci.gridRow, ci.rowspan, spacingV_) - edgesV(b));
-                if (wantsHeight(cell)) layoutCell(ci, whole);
-                alignContent(cell, whole);
-                b.contentRect.height = whole;
-                hideInCollapsed(ci);
-            }
+            const float whole =
+                std::max(b.contentRect.height, spanned(wholeRows_, ci.gridRow, ci.rowspan, spacingV_) - edgesV(b));
+            if (wantsHeight(cell)) layoutCell(ci, whole);
+            if (hasBaseline(baselineOf(cell))) shiftContentY(cell, belowBaseline(ci));
+            else alignContent(cell, whole);
+            b.contentRect.height = whole;
+            hideInCollapsed(ci);
 
             // Its place is about its parent: the row, the group of an anonymous
             // row, or the table.
@@ -403,6 +425,7 @@ private:
             b.contentRect.y = y + b.margin.top + b.padding.top + b.border.top;
             cell->lastLayoutPass = currentLayoutPass();
         }
+        for (const auto& cell : ts_.anonymousCells) cell->placeChildren();
 
         float y = above_ + gridHeight_;
         for (LayoutNode* caption : ts_.captions)
@@ -410,6 +433,11 @@ private:
         box_.contentRect.width = width_;
         box_.contentRect.height = y;
         box_.flowHeight = natural_;
+        // The table's baseline is its first row's, or that row's end.
+        box_.baselineOffset = box_.firstBaselineOffset = kNoBaseline;
+        if (rowCount() > 0 && !ts_.cellInfos.empty())
+            box_.baselineOffset = box_.firstBaselineOffset =
+                rowAt_[0] + (hasBaseline(rowBaselines_[0]) ? rowBaselines_[0] : shownRows_[0].size);
     }
 
     // Moves the content of a cell this high to where vertical-align has it.
@@ -485,6 +513,7 @@ private:
     float asked_ = -1.0f, natural_ = 0.0f, gridHeight_ = 0.0f;
     float partsX_ = 0.0f;                       // where rows and row groups start
     std::vector<TableRowMeasure> rows_;
+    std::vector<float> rowBaselines_;           // below the top of each row
     // The tracks as they are sized, and without the collapsed ones.
     std::vector<TableTrack> wholeCols_, shownCols_, wholeRows_, shownRows_;
     std::vector<float> colAt_, rowAt_;

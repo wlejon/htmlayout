@@ -131,6 +131,12 @@ bool isScrollContainer(const LayoutNode* node) {
     return false;
 }
 
+bool standsOnItsEdge(const LayoutNode* node) {
+    const std::string& d = styleVal(node, Prop::Display);
+    return isScrollContainer(node) && d.find("flex") == std::string::npos && d.find("grid") == std::string::npos &&
+           d.find("table") == std::string::npos;
+}
+
 bool hasAutomaticMinimum(const LayoutNode* node, Prop minSize) {
     const std::string& v = styleVal(node, minSize);
     return (v.empty() || v == "auto") && !isScrollContainer(node);
@@ -153,6 +159,8 @@ float ratioHeldWidth(const LayoutNode* node, float width, float edgesH, float ed
     if (contentSize(node, Prop::Height, node->availableHeight, known, edgesV, fontSize) >= 0.0f) return width;
     const Limits lh = limits(node, Prop::MinHeight, Prop::MaxHeight, node->availableHeight, known, edgesV, fontSize);
     if (lh.hi < kNoLimit) width = std::min(width, ratio.width(lh.hi, edgesH, edgesV));
+    // A border box is as high as its padding and border at the least.
+    if (ratio.ofBorderBox) width = std::max(width, ratio.width(0.0f, edgesH, edgesV));
     return lh.lo > 0.0f ? std::max(width, ratio.width(lh.lo, edgesH, edgesV)) : width;
 }
 

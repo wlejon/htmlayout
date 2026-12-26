@@ -1,6 +1,7 @@
 #include "layout/formatting_context.h"
 #include "layout/block.h"
 #include "layout/containment.h"
+#include "layout/flex_items.h"
 #include "layout/flow_axes.h"
 #include "layout/line_edges.h"
 #include "layout/text.h"
@@ -257,6 +258,10 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
         if (w > 0.0f) w += spacesInMaxContent(node, metrics);
     }
     if (widthThroughRatio(node) >= 0.0f) w = computeMinContentWidth(node, metrics);
+    // A flex-basis holds an item's share of the most, not of a wrapping row's least.
+    if (const std::string& wrap = styleVal(node, Prop::FlexWrap);
+        wrap != "nowrap" && !wrap.empty() && styleVal(node, Prop::Display).ends_with("flex"))
+        w = std::max(w, computeMinContentWidth(node, metrics));
     node->cachedMaxContentW = w;
     return w;
 }
@@ -382,11 +387,45 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
     return size + margins;
 }
 
+// The outer width of an item that is stretched over a height its container
+// sets as a length and that has its width through its ratio; negative for any
+// other.
+static float stretchedRatioWidth(const LayoutNode* container, const LayoutNode* item, float fontSize) {
+    const std::string& height = styleVal(container, Prop::Height);
+    if (height.empty() || height == "auto" || height.find('%') != std::string::npos || isIntrinsicSizingKeyword(height))
+        return -1.0f;
+    const std::string& width = styleVal(item, Prop::Width);
+    if ((!width.empty() && width != "auto") || item->isTextNode() || item->hasIntrinsicRatio() ||
+        !flexItemStretches(item, styleVal(container, Prop::AlignItems), /*isRow=*/true))
+        return -1.0f;
+    const PreferredRatio ratio = preferredRatio(item);
+    if (!ratio) return -1.0f;
+    float fs = resolveLength(styleVal(item, Prop::FontSize), fontSize, fontSize);
+    if (fs <= 0) fs = fontSize;
+    float room = resolveLength(height, 0.0f, fontSize);
+    if (styleVal(container, Prop::BoxSizing) == "border-box") {
+        const Edges p = resolveEdges(container, kPaddingProps, 0.0f, fontSize), b = resolveBorders(container, 0.0f, fontSize);
+        room -= p.top + p.bottom + b.top + b.bottom;
+    }
+    const Edges p = resolveEdges(item, kPaddingProps, 0.0f, fs), b = resolveBorders(item, 0.0f, fs);
+    const Edges m = resolveEdges(item, kMarginProps, 0.0f, fs);
+    const float edgesH = p.left + p.right + b.left + b.right, edgesV = p.top + p.bottom + b.top + b.bottom;
+    const float cross = clampFlexCross(item, std::max(0.0f, room - m.top - m.bottom - edgesV), /*isRow=*/true,
+                                       std::max(0.0f, room), edgesV, fontSize);
+    return ratio.width(cross, edgesH, edgesV) + edgesH + m.left + m.right;
+}
+
 // What an item adds to a row container's: a flex-basis is the most one that
 // does not grow is (and still its contents' least), and the least of one that
-// does not shrink.
+// does not shrink. One stretched over a height the
+// container sets has its width through its ratio.
 static float flexContribution(LayoutNode* item, float parentFontSize, bool maxContent, TextMetrics& metrics) {
     float size = widthContribution(item, parentFontSize, maxContent, metrics);
+    const LayoutNode* container = item->parent();
+    const std::string& wrap = styleVal(container, Prop::FlexWrap);
+    const bool oneLine = wrap.empty() || wrap == "nowrap";
+    if (const float w = oneLine ? stretchedRatioWidth(container, item, parentFontSize) : -1.0f; w >= 0.0f)
+        size = std::max(size, w);
     const std::string& basis = styleVal(item, Prop::FlexBasis);
     if (basis.empty() || basis == "auto" || basis == "content" || basis.find('%') != std::string::npos ||
         isIntrinsicSizingKeyword(basis))
@@ -835,9 +874,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 ++inflowCount;
                 continue;
             }
-            const bool inlineLevel = cdisp == "inline" || cdisp == "inline-block" ||
-                                     cdisp == "inline-flex" || cdisp == "inline-grid" ||
-                                     cdisp == "inline-table";
+            const bool inlineLevel = cdisp == "inline" || isAtomicInlineDisplay(cdisp);
             const std::string& cfloat = styleVal(child, Prop::Float);
             const bool floating = !isFlexContainer && (cfloat == "left" || cfloat == "right");
             // A float shares the line with inline content, so it does not end

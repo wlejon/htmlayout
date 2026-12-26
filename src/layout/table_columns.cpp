@@ -25,8 +25,6 @@ TableLength tableLength(const LayoutNode* node, Prop prop, float fontSize) {
     return length;
 }
 
-bool isRealCell(const LayoutNode* node) { return styleVal(node, Prop::Display) == "table-cell"; }
-
 namespace {
 
 // A cell's border-box widths.
@@ -39,12 +37,7 @@ struct CellMeasure {
 CellMeasure measureCell(const TableStructure& ts, const CellInfo& ci, TextMetrics& metrics) {
     LayoutNode* cell = ci.node;
     const float fontSize = cellFontSize(cell, ts.fontSize);
-    const bool real = isRealCell(cell);
-    float edges = cellPadBorderH(ts, ci);
-    if (!real) {
-        // In an anonymous cell, with its margins.
-        for (Prop p : {Prop::MarginLeft, Prop::MarginRight}) edges += std::max(0.0f, tableLength(cell, p, fontSize).px);
-    }
+    const float edges = cellPadBorderH(ts, ci);
     const bool borderBox = styleVal(cell, Prop::BoxSizing) == "border-box";
     const auto asked = [&](Prop p) {
         const float px = tableLength(cell, p, fontSize).px;
@@ -61,10 +54,9 @@ CellMeasure measureCell(const TableStructure& ts, const CellInfo& ci, TextMetric
         m.min = std::min(m.min, hi);
     }
     m.min = std::max(m.min, lo);
-    if (!real && width >= 0.0f) m.min = std::max(wanted, lo);
     m.max = std::max(m.min, wanted);
-    m.constrained = real && width >= 0.0f;
-    if (real) m.percent = tableLength(cell, Prop::Width, fontSize).percent;
+    m.constrained = width >= 0.0f;
+    m.percent = tableLength(cell, Prop::Width, fontSize).percent;
     return m;
 }
 

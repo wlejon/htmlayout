@@ -2,6 +2,7 @@
 #include "layout/block_internal.h"
 #include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
+#include "layout/replaced_size.h"
 #include "layout/style_cache.h"
 #include "layout/style_util.h"
 #include "layout/text_parts.h"
@@ -94,10 +95,8 @@ AtomicInlineGeom atomicInlineGeometry(LayoutNode* child, float height,
         }
     } else {
         // Atomic inline: baseline of the last line box when it has in-flow
-        // content and visible overflow; otherwise the bottom margin edge.
-        const std::string& ov = styleVal(child, Prop::Overflow);
-        bool visibleOv = ov.empty() || ov == "visible";
-        if (visibleOv && hasBaseline(child->box.baselineOffset)) {
+        // content and is no block that scrolls; otherwise the bottom margin edge.
+        if (!standsOnItsEdge(child) && hasBaseline(child->box.baselineOffset)) {
             g.baseline = child->box.margin.top + child->box.border.top +
                 child->box.padding.top + child->box.baselineOffset;
             if (g.baseline > height) g.baseline = height;
@@ -319,8 +318,7 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                 const std::string& f = styleVal(c, Prop::Float);
                 if (!f.empty() && f != "none") return false;
                 const std::string& d = styleVal(c, Prop::Display);
-                return d == "inline" || d == "inline-block" ||
-                       d == "inline-flex" || d == "inline-grid";
+                return d == "inline" || isAtomicInlineDisplay(d);
             };
 
             size_t ci = 0;

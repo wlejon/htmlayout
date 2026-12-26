@@ -40,4 +40,9 @@ inline const std::string& styleVal(const css::ComputedStyle& style, std::string_
     return css::initialValueRef(prop);
 }
 
+// A box that stands on a line whole, laid out inside by itself.
+inline bool isAtomicInlineDisplay(const std::string& d) {
+    return d == "inline-block" || d == "inline-flex" || d == "inline-grid" || d == "inline-table";
+}
+
 } // namespace htmlayout::layout

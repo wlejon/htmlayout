@@ -1,4 +1,5 @@
 #include "layout/table_structure.h"
+#include "css/properties.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -34,7 +35,7 @@ float cellBorderSide(LayoutNode* cell, Prop styleProp, Prop widthProp, float fal
 // Whether a child has a place in the table. One that is not displayed loses
 // the box it had.
 bool isInFlow(LayoutNode* child) {
-    if (child->isTextNode()) return false;
+    if (child->isTextNode()) return true;
     if (styleVal(child, Prop::Display) == "none") {
         clearHiddenBox(child);
         return false;
@@ -43,29 +44,60 @@ bool isInFlow(LayoutNode* child) {
     return position != "absolute" && position != "fixed";
 }
 
-TableRow rowOf(LayoutNode* rowNode, LayoutNode* groupNode) {
+bool isBlank(const LayoutNode* node) {
+    if (!node->isTextNode()) return false;
+    const std::string_view text = node->textContent();
+    return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
+}
+
+// Puts a child of a row into it: a cell, or what stands loose in one with the
+// siblings just before it (`open`). White space beside a part of the table is
+// not there.
+void addToRow(TableStructure& ts, TableRow& row, LayoutNode* parent, LayoutNode* child, AnonymousCell*& open) {
+    if (!child->isTextNode() && styleVal(child, Prop::Display) == "table-cell") {
+        row.cells.push_back(child);
+        open = nullptr;
+        return;
+    }
+    if (!open) {
+        ts.anonymousCells.push_back(std::make_unique<AnonymousCell>(parent));
+        open = ts.anonymousCells.back().get();
+        row.cells.push_back(open);
+    }
+    open->add(child);
+}
+
+bool dropBlank(LayoutNode* child, const AnonymousCell* open) {
+    if (open || !isBlank(child)) return false;
+    child->box = LayoutBox{};
+    return true;
+}
+
+TableRow rowOf(TableStructure& ts, LayoutNode* rowNode, LayoutNode* groupNode) {
     TableRow row;
     row.rowNode = rowNode;
     row.groupNode = groupNode;
+    AnonymousCell* open = nullptr;
     for (LayoutNode* cell : getLayoutChildren(rowNode))
-        if (isInFlow(cell)) row.cells.push_back(cell);
+        if (isInFlow(cell) && !dropBlank(cell, open)) addToRow(ts, row, rowNode, cell, open);
     return row;
 }
 
-// The last sibling that was in no row.
-enum class Loose { None, Cell, Box };
+// The anonymous row of the siblings that are in none, while it goes on.
+struct LooseRow {
+    bool on = false;
+    AnonymousCell* cell = nullptr;
+};
 
-// Puts a box that is in no row into an anonymous one, with the siblings just
-// before it that are in none either. Boxes that are no cells stand below each
-// other, as they would in the one anonymous cell they share.
-void addLoose(std::vector<TableRow>& rows, LayoutNode* child, LayoutNode* groupNode, Loose& last) {
-    const Loose kind = isRealCell(child) ? Loose::Cell : Loose::Box;
-    if (last == Loose::None || (last == Loose::Box && kind == Loose::Box)) {
+void addLoose(TableStructure& ts, std::vector<TableRow>& rows, LayoutNode* parent, LayoutNode* child,
+              LayoutNode* groupNode, LooseRow& loose) {
+    if (dropBlank(child, loose.cell)) return;
+    if (!loose.on) {
         rows.push_back(TableRow{});
         rows.back().groupNode = groupNode;
+        loose.on = true;
     }
-    rows.back().cells.push_back(child);
-    last = kind;
+    addToRow(ts, rows.back(), parent, child, loose.cell);
 }
 
 void addColumns(TableStructure& ts, LayoutNode* colNode, LayoutNode* groupNode) {
@@ -89,13 +121,17 @@ void collectParts(TableStructure& ts, LayoutNode* table) {
     std::vector<LayoutNode*> groupNodes;
     const LayoutNode* header = nullptr;
     const LayoutNode* footer = nullptr;
-    Loose loose = Loose::None;
+    LooseRow loose;
 
     for (LayoutNode* child : getLayoutChildren(table)) {
         if (!isInFlow(child)) continue;
+        if (child->isTextNode()) {
+            addLoose(ts, bodyRows, table, child, nullptr, loose);
+            continue;
+        }
         const std::string& d = styleVal(child, Prop::Display);
         if (d == "table-row") {
-            bodyRows.push_back(rowOf(child, nullptr));
+            bodyRows.push_back(rowOf(ts, child, nullptr));
         } else if (isTableRowGroup(d)) {
             // The first header group goes to the top and the first footer group
             // to the bottom; any other is a body.
@@ -103,14 +139,14 @@ void collectParts(TableStructure& ts, LayoutNode* table) {
             if (d == "table-footer-group" && !footer) footer = child;
             std::vector<TableRow>& rows = child == header ? headerRows : child == footer ? footerRows : bodyRows;
             const size_t before = rows.size();
-            Loose looseInGroup = Loose::None;
+            LooseRow looseInGroup;
             for (LayoutNode* groupChild : getLayoutChildren(child)) {
                 if (!isInFlow(groupChild)) continue;
-                if (styleVal(groupChild, Prop::Display) == "table-row") {
-                    rows.push_back(rowOf(groupChild, child));
-                    looseInGroup = Loose::None;
+                if (!groupChild->isTextNode() && styleVal(groupChild, Prop::Display) == "table-row") {
+                    rows.push_back(rowOf(ts, groupChild, child));
+                    looseInGroup = {};
                 } else {
-                    addLoose(rows, groupChild, child, looseInGroup);
+                    addLoose(ts, rows, child, groupChild, child, looseInGroup);
                 }
             }
             if (rows.size() > before) {
@@ -141,10 +177,10 @@ void collectParts(TableStructure& ts, LayoutNode* table) {
         } else if (d == "table-caption") {
             ts.captions.push_back(child);
         } else {
-            addLoose(bodyRows, child, nullptr, loose);
+            addLoose(ts, bodyRows, table, child, nullptr, loose);
             continue;
         }
-        loose = Loose::None;
+        loose = {};
     }
 
     std::vector<TableRow>& rows = ts.rows;
@@ -218,6 +254,31 @@ void placeCells(TableStructure& ts) {
 }
 
 } // anonymous namespace
+
+AnonymousCell::AnonymousCell(LayoutNode* parent) : parent_(parent) {
+    const css::ComputedStyle& from = parent->computedStyle();
+    for (const auto& [name, value] : from)
+        if (css::isInherited(name)) style_[name] = value;
+    style_["display"] = "table-cell";
+    style_.inheritedVars = from.varsForChildren();
+    style_.registered = from.registered;
+    viewportHeight = parent->viewportHeight;
+}
+
+void AnonymousCell::placeChildren() {
+    const float dx = box.contentRect.x, dy = box.contentRect.y;
+    for (LayoutNode* child : children_) {
+        child->box.contentRect.x += dx;
+        child->box.contentRect.y += dy;
+        if (box.clampHidden) child->box.clampHidden = true;
+        if (!child->isTextNode()) continue;
+        for (PlacedTextRun& run : child->box.textRuns) {
+            run.x += dx;
+            run.y += dy;
+        }
+    }
+    parent_->changedPass = currentLayoutPass();
+}
 
 float cellFontSize(LayoutNode* cell, float fallback) {
     float cfs = resolveLength(styleVal(cell, Prop::FontSize), fallback, fallback);

@@ -44,6 +44,9 @@ struct FlexLine {
     std::vector<FlexItem*> items;
     float mainSize = 0;
     float crossSize = 0;
+    // How far its baseline-aligned items reach before and after the baseline
+    // they share, which for a column is the left edge of each inside its margin.
+    float baselineBefore = 0, baselineAfter = 0;
 };
 
 // How high a container's items make it, before they flex or stretch to its own height.
@@ -58,8 +61,8 @@ inline float flexItemMarginMain(const FlexItem& item, bool isRow) {
 // Whether align-items or the item's align-self stretches it over its line: not
 // one with a cross size of its own (a percentage of an indefinite height is
 // none) or an auto margin beside it.
-// Whether a child's height, a limit of it, or how far it is moved is a share of
-// this box's height.
+// Whether a child's height, a limit of it, how far it is moved, or the gap
+// between two is a share of this box's height.
 bool hasPercentHeightChild(LayoutNode* n);
 bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow);
 
