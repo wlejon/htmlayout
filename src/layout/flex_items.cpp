@@ -174,7 +174,8 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
         collapsedFlexLineText(content, styleVal(container, Prop::WhiteSpace)), transform,
         transformContextOf(text, transform));
     text->box.contentRect.width = metrics.measureWidth(shaped, fontFamily, fontSize, fontWeight);
-    text->box.contentRect.height = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+    text->box.contentRect.height =
+        resolveLineHeight(styleVal(container, Prop::LineHeight), fontSize, fontFamily, fontWeight, metrics);
     if (!widestWord) return true;
     *widestWord = 0.0f;
     std::string word;
@@ -198,28 +199,30 @@ float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, flo
     const bool wraps = !(ws == "nowrap" || ws == "pre");
     const std::string& fontFamily = styleVal(container, Prop::FontFamily);
     const std::string& fontWeight = styleVal(container, Prop::FontWeight);
-    // One line's height, as measureFlexItems measured it.
-    const float lineH = metrics.lineHeight(fontFamily, fontSize, fontWeight);
+    // Each line is line-height high, the text in the middle of it.
+    const float lineH = resolveLineHeight(styleVal(container, Prop::LineHeight), fontSize, fontFamily, fontWeight, metrics);
+    const float textH = metrics.naturalHeight(fontFamily, fontSize, fontWeight);
+    const float lead = std::floor((lineH - textH) * 0.5f);
     box.contentRect.width = width;
     box.contentRect.height = lineH;
-    if (!wraps || width + kFitSlack >= natural || width <= 0) return lineH;
+    const bool whole = !wraps || width + kFitSlack >= natural || width <= 0;
     FontFeatureScope features(metrics, fontFeaturesOf(container));
     const std::string& transform = styleVal(container, Prop::TextTransform);
     const std::string shaped = applyTextTransform(collapsedFlexLineText(text->textContent(), ws), transform,
                                                   transformContextOf(text, transform));
-    const auto lines = breakTextIntoRuns(shaped, width, fontFamily, fontSize, fontWeight, ws, metrics,
+    const auto lines = breakTextIntoRuns(shaped, whole ? std::max(width, natural) + 1.0f : width, fontFamily, fontSize, fontWeight, ws, metrics,
                                          styleVal(container, Prop::OverflowWrap),
                                          styleVal(container, Prop::WordBreak));
-    if (lines.size() <= 1) return lineH;
+    if (lines.empty()) return lineH;
     float y = 0;
     for (const auto& l : lines) {
         PlacedTextRun r;
         r.srcStart = l.srcStart;
         r.srcEnd = l.srcEnd;
         r.x = 0;
-        r.y = y;
+        r.y = y + lead;
         r.width = l.width;
-        r.height = lineH;
+        r.height = textH;
         r.text = l.text;
         box.textRuns.push_back(std::move(r));
         y += lineH;
@@ -236,26 +239,10 @@ void offsetFlexTextRuns(LayoutNode* text) {
     }
 }
 
-// The first baseline in a block, below its content top; -1 where it has no line.
-static float firstBaselineIn(LayoutNode* n) {
-    if (n->box.firstBaselineOffset >= 0) return n->box.firstBaselineOffset;
-    if (n->box.baselineOffset >= 0) return n->box.baselineOffset;
-    for (LayoutNode* child : getLayoutChildren(n)) {
-        if (child->isTextNode()) continue;
-        const std::string& display = styleVal(child, Prop::Display);
-        const std::string& position = styleVal(child, Prop::Position);
-        const std::string& flt = styleVal(child, Prop::Float);
-        if (display == "none" || display.starts_with("inline") || position == "absolute" || position == "fixed" ||
-            flt == "left" || flt == "right")
-            continue;
-        if (const float b = firstBaselineIn(child); b >= 0) return child->box.contentRect.y + b;
-    }
-    return -1.0f;
-}
-
 float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, TextMetrics& metrics) {
     float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
-    if (const float b = firstBaselineIn(n); b >= 0) return top + b;
+    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
+    if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
     // One with no line stands on its bottom edge.
     if (!n->isTextNode()) return top + n->box.contentRect.height + n->box.padding.bottom + n->box.border.bottom;
     LayoutNode* sn = container;

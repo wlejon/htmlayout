@@ -823,7 +823,20 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     // The block's own baseline: the last line box's baseline, measured from
     // the content top (used when this block is an inline-block child of
     // another IFC).
-    if (!env.anonymous && !lines.empty()) {
+    if (env.anonymous) {
+        // (A block between others keeps the first and the last of them all.)
+        float top = cursorY;
+        bool last = true;
+        for (size_t i = lines.size(); i-- > 0;) {
+            const LineBounds& line = lines[i];
+            if (line.totalWidth <= 0 && !line.endsWithBreak && !line.holdsBox) continue;
+            top -= line.maxHeight;
+            if (last) node->box.baselineOffset = top + line.above;
+            last = false;
+            if (i == 0 && node->box.firstBaselineOffset < 0) node->box.firstBaselineOffset = top + line.above;
+            top -= line.drop;
+        }
+    } else if (!lines.empty()) {
         node->box.baselineOffset =
             (cursorY - lines.back().maxHeight) + lines.back().above;
         // And its first line's baseline, the first run that has one: what

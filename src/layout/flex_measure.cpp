@@ -186,6 +186,8 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
             if (!measureTextItem(node, child, fontSize, metrics, isRow ? &widestWord : nullptr)) continue;
             const std::string& ws = styleVal(node, Prop::WhiteSpace);
             const Rect& r = child->box.contentRect;
+            // In a column its lines break at the column's width, and make its height.
+            if (!isRow) wrapFlexTextItem(node, child, std::min(r.width, containerMain), r.width, fontSize, metrics);
             item.flexBasis = isRow ? r.width : r.height;
             item.minMain = isRow && (ws == "nowrap" || ws == "pre") ? r.width : widestWord;
             items.push_back(item);

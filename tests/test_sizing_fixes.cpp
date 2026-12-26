@@ -592,11 +592,11 @@ static void testFlexTextItemWraps() {
     check(!t.box.textRuns.empty() && t.box.textRuns.back().x + t.box.textRuns.back().width <= chip.box.contentRect.x + 0.5f,
           "no line runs under the chip");
 
-    // Room enough: one line, no runs (painted from its box).
+    // Room enough: one line.
     row.style_["width"] = "400px";
     markDirty(&row);
     layoutTree(&row, 1200, m);
-    check(t.box.textRuns.empty() && near(row.box.contentRect.height, 20), "with room it stays one line");
+    check(t.box.textRuns.size() == 1 && near(row.box.contentRect.height, 20), "with room it stays one line");
 }
 
 void testSizingFixes() {

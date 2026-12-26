@@ -221,7 +221,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // A height the ratio gave is no less than the items' least.
     if (!isRow && ratioGrows && lines.size() == 1) {
         float needed = gapMain * static_cast<float>(items.empty() ? 0 : items.size() - 1);
-        for (const FlexItem& item : items) needed += item.minMain + itemMarginMain(item);
+        for (const FlexItem& item : items) needed += item.hypotheticalMain + itemMarginMain(item);
         mainAvailable = clampHeight(std::max(mainAvailable, needed));
     }
 
@@ -376,7 +376,11 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 // the re-apply below simply re-states what the box already holds.
                 bool laidNow = beginLayoutNode(item->node, containerMain);
                 if (laidNow) {
-                    item->node->box.contentRect.height = grownContentH;
+                    // (As its contents make it in a column its contents make, it is
+                    // no height percentages inside could be of.)
+                    const bool own = columnAutoHeight && item->flexBasis < 0 && !item->contentBasis &&
+                                     std::abs(item->finalMain - item->baseMain) < 0.01f;
+                    item->node->box.contentRect.height = own ? 0.0f : grownContentH;
                     layoutNode(item->node, containerMain, metrics);
                     centerButtonAtHeight(item->node, grownContentH);
                 }

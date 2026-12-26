@@ -33,12 +33,6 @@ float resolveDimension(const std::string& value, float available, float fontSize
     return resolveLength(value, available, fontSize);
 }
 
-// Whether a block's height is its contents' to give.
-bool isAutoOrIndefinite(LayoutNode* node) {
-    const std::string& h = styleVal(node, Prop::Height);
-    return h.empty() || h == "auto" || isIndefiniteHeight(node, h);
-}
-
 } // anonymous namespace
 
 void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
@@ -495,16 +489,6 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // the space between the float edges and shifts beside them.
         // (Tables and replaced boxes neither.)
         const bool childBFC = nodeEstablishesBFC(child) || childDisplay == "table" || child->hasIntrinsicRatio();
-        float childLeftOffset = 0.0f;
-        float inFlowAvail = childAvailable;
-        if (childBFC) {
-            float probeY = childHasClear ? std::max(nextY(), clearY) : nextY();
-            auto [leftEdge, rightEdge] = getAvailableAtY(probeY, 0);
-            inFlowAvail = rightEdge - leftEdge;
-            if (inFlowAvail < 0) inFlowAvail = 0;
-            childLeftOffset = leftEdge;
-        }
-
         // A block never decides an in-flow child's height. On a repeat visit
         // in this pass the child's box still holds its last visit's answer
         // (a measure at another width, when an outer grid or flex sized this
@@ -519,7 +503,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             const bool answered = !child->box.dirty &&
                 child->visitPresetH == 0.0f &&
                 child->visitPresetW == child->box.contentRect.width &&
-                child->cachedAvailWidth == inFlowAvail &&
+                child->cachedAvailWidth == childAvailable &&
                 child->cachedAvailHeight == child->availableHeight &&
                 child->cachedOverrideWidth == child->overrideContentWidth;
             if (isAutoOrIndefinite(child) && !answered)
@@ -547,12 +531,12 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         };
         if (besideFloats) takeFloats();
         else setFloatsBeside(child, {}, 0.0f, 0.0f);
-        layoutNode(child, inFlowAvail, metrics);
+        layoutNode(child, childAvailable, metrics);
         for (int tries = 0; besideFloats && tries < 3 && (assumedX != child->box.margin.left || assumedY != settledY());
              ++tries) {
             takeFloats();
             if (isAutoOrIndefinite(child)) child->box.contentRect.height = 0.0f;
-            layoutNode(child, inFlowAvail, metrics);
+            layoutNode(child, childAvailable, metrics);
         }
         settledY();
         float childY = flow.open ? 0.0f : cursorY + above.sum();
@@ -565,27 +549,15 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             settle();
             childY = clearY;
         }
-        // Position the child's content rect (a BFC child shifts beside the
-        // floats it narrowed for, or goes below those it has no room beside;
-        // a plain block keeps the full width)
-        if (childBFC) {
+        // (A plain block keeps the full width beside the floats.)
+        float childX = child->box.margin.left;
+        if (childBFC && !floats.empty()) {
             const float from = childY;
-            for (;;) {
-                auto [left, right] = getAvailableAtY(childY, child->box.fullHeight());
-                childLeftOffset = left;
-                if (right - left != inFlowAvail) {   // its width was for another place
-                    inFlowAvail = std::max(0.0f, right - left);
-                    if (isAutoOrIndefinite(child)) child->box.contentRect.height = 0.0f;
-                    layoutNode(child, inFlowAvail, metrics);
-                }
-                const float next = nextFloatEnd(floats, childY, child->box.fullHeight());
-                if (next < 0 || child->box.margin.left + child->box.fullWidth() <= inFlowAvail + 0.01f) break;
-                childY = next;
-            }
+            childX = layoutBesideFloats(child, floats, childAvailable, metrics, childY);
             // (The room it was moved by is no margin.)
             if (childY > from && flow.open) settle();
         }
-        child->box.contentRect.x = childLeftOffset + child->box.margin.left + child->box.padding.left + child->box.border.left;
+        child->box.contentRect.x = childX + child->box.padding.left + child->box.border.left;
         child->box.contentRect.y = childY + child->box.padding.top + child->box.border.top;
 
         if (child->box.marginsThrough) {
@@ -610,6 +582,8 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             flow.margins.add(child->box.margin.bottom);
         }
         firstChild = false;
+
+        takeBaselines(node, child, child->box.contentRect.y);
 
         // Adopt floats that escaped the child (it isn't a BFC root, so its
         // floats belong to this formatting context and keep excluding

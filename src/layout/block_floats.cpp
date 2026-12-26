@@ -3,6 +3,7 @@
 #include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
+#include "layout/replaced_size.h"
 #include "../from_chars_compat.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
@@ -112,6 +113,60 @@ float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h) 
     for (const auto& f : floats)
         if (y + std::max(h, 1.0f) > f.y && y < f.y + f.height) next = std::min(next, f.y + f.height);
     return next == std::numeric_limits<float>::max() ? -1.0f : next;
+}
+
+bool isAutoOrIndefinite(LayoutNode* node) {
+    const std::string& h = styleVal(node, Prop::Height);
+    return h.empty() || h == "auto" || isIndefiniteHeight(node, h);
+}
+
+void takeBaselines(LayoutNode* node, const LayoutNode* child, float y) {
+    const LayoutBox& b = child->box;
+    if (b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f) return;
+    float last = b.baselineOffset >= 0.0f ? b.baselineOffset : b.firstBaselineOffset;
+    // What scrolls stands on its bottom edge.
+    if (isScrollContainer(child)) last = b.contentRect.height + b.padding.bottom + b.border.bottom + b.margin.bottom;
+    node->box.baselineOffset = y + last;
+    if (node->box.firstBaselineOffset < 0.0f)
+        node->box.firstBaselineOffset =
+            y + (b.firstBaselineOffset >= 0.0f ? b.firstBaselineOffset : b.baselineOffset);
+}
+
+float layoutBesideFloats(LayoutNode* child, const std::vector<BlockFloatRect>& floats, float childAvailable,
+                         TextMetrics& metrics, float& y) {
+    LayoutBox& b = child->box;
+    const auto isAuto = [&](Prop p) { const std::string& v = styleVal(child, p); return v.empty() || v == "auto"; };
+    const bool fills = isAuto(Prop::Width) && styleVal(child, Prop::Display) != "table" && !child->hasIntrinsicRatio();
+    const bool autoLeft = styleVal(child, Prop::MarginLeft) == "auto", autoRight = styleVal(child, Prop::MarginRight) == "auto";
+    float fontSize = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
+    const auto layoutAt = [&](float width) {
+        if (child->overrideContentWidth == width) return;
+        child->overrideContentWidth = width;
+        if (isAutoOrIndefinite(child)) b.contentRect.height = 0.0f;
+        layoutNode(child, childAvailable, metrics);
+    };
+    for (;;) {
+        const auto [from, to] = blockAvailableAtY(floats, childAvailable, y, b.fullHeight());
+        const bool narrowed = from > 0.0f || to < childAvailable;
+        if (!narrowed) {
+            layoutAt(-1.0f);
+            return b.margin.left;
+        }
+        const float left = autoLeft ? from : std::max(from, b.margin.left);
+        const float right = autoRight ? to : std::min(to, childAvailable - b.margin.right);
+        const float edges = b.fullWidth() - b.contentRect.width;
+        if (fills) {
+            const float width = std::max(0.0f, right - left - edges);
+            layoutAt(holdWidth(child, width, childAvailable, fontSize, metrics));
+        }
+        const float next = nextFloatEnd(floats, y, b.fullHeight());
+        if (next < 0.0f || left + b.fullWidth() <= (fills ? right : to) + 0.01f) {
+            child->overrideContentWidth = -1.0f;
+            const float room = std::max(0.0f, right - left - b.fullWidth());
+            return left + (autoLeft ? (autoRight ? room / 2.0f : room) : 0.0f);
+        }
+        y = next;
+    }
 }
 
 // Place a floated child with its margin-box top at `atY`, register its

@@ -238,6 +238,65 @@ void testFloatsBesideBlocks() {
           "floats: a line with no room beside one goes below it");
 }
 
+// A box that keeps clear of a float has its percentages and margins of the
+// whole width; only an auto width is what the float leaves.
+void testBoxesBesideFloats() {
+    McMetrics m;
+    Tree t;
+    McNode* root = t.el(nullptr);
+    set(t.el(root), {{"float", "left"}, {"width", "100px"}, {"height", "50px"}});
+    McNode* half = t.el(root);
+    set(half, {{"overflow", "hidden"}, {"width", "50%"}, {"height", "10px"}});
+    McNode* fills = t.el(root);
+    set(fills, {{"overflow", "hidden"}, {"margin-left", "130px"}, {"height", "10px"}});
+    McNode* wide = t.el(root);
+    set(wide, {{"overflow", "hidden"}, {"width", "80%"}, {"height", "10px"}});
+    layoutTree(root, 300, m);
+    check(approx(half->box.contentRect.x, 100.0f) && approx(half->box.contentRect.width, 150.0f),
+          "beside a float: a percentage width is of the container");
+    check(approx(fills->box.contentRect.x, 130.0f) && approx(fills->box.contentRect.width, 170.0f),
+          "beside a float: a margin wider than it is measured from the container's edge");
+    check(approx(wide->box.contentRect.x, 0.0f) && approx(wide->box.contentRect.y, 50.0f),
+          "beside a float: a box with no room goes below");
+}
+
+// An inline-block stands on the last line in it, whichever block that is in, and
+// where the box is shorter than its lines too.
+void testInlineBlockBaseline() {
+    McMetrics m;
+    const auto markY = [&](const char* height) {
+        Tree t;
+        McNode* root = t.el(nullptr);
+        McNode* box = t.el(root);
+        set(box, {{"display", "inline-block"}, {"height", height}});
+        t.txt(t.el(box), "a");
+        t.txt(t.el(box), "b");
+        McNode* mark = t.el(root);
+        set(mark, {{"display", "inline-block"}, {"width", "10px"}, {"height", "10px"}});
+        layoutTree(root, 300, m);
+        return mark->box.contentRect.y - box->box.contentRect.y;
+    };
+    // (20 px lines: the second one's baseline is 20 below the first one's.)
+    check(approx(markY("auto"), markY("10px")), "inline-block: its baseline is its last line's, however high it is");
+    check(markY("auto") > 20.0f, "inline-block: the last line is the second block's");
+}
+
+// Text straight in a flex container has lines of the container's line-height.
+void testFlexTextLineHeight() {
+    McMetrics m;
+    for (const char* direction : {"row", "column"}) {
+        Tree t;
+        McNode* root = t.el(nullptr);
+        set(root, {{"display", "flex"}, {"flex-direction", direction}, {"line-height", "50px"}});
+        McNode* text = t.txt(root, "aa bb");
+        layoutTree(root, 300, m);
+        check(approx(root->box.contentRect.height, 50.0f), "flex text: a line is line-height high");
+        check(text->box.textRuns.size() == 1 && text->box.textRuns[0].y > 0.0f &&
+                  approx(text->box.textRuns[0].y * 2 + text->box.textRuns[0].height, 50.0f),
+              "flex text: in the middle of its line");
+    }
+}
+
 } // namespace
 
 void testMarginCollapse() {
@@ -247,4 +306,7 @@ void testMarginCollapse() {
     testInlineBesideCollapsingChild();
     testMarginStruts();
     testFloatsBesideBlocks();
+    testBoxesBesideFloats();
+    testInlineBlockBaseline();
+    testFlexTextLineHeight();
 }

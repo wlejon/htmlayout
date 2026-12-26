@@ -88,6 +88,21 @@ std::pair<float, float> blockAvailableAtY(const std::vector<BlockFloatRect>& flo
 // Where the first to end of the floats at y does; -1 where none is.
 float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h);
 
+// Lays out a child that keeps clear of the floats as a whole (one that contains
+// its own, a table, a replaced box) at y or below the floats it has no room
+// beside, and returns where its border box starts. Its margins and percentages
+// are of the whole width; an auto width is what the floats leave.
+float layoutBesideFloats(LayoutNode* child, const std::vector<BlockFloatRect>& floats, float childAvailable,
+                         TextMetrics& metrics, float& y);
+
+// Whether a block's height is its contents' to give.
+bool isAutoOrIndefinite(LayoutNode* node);
+
+// An in-flow child's baselines are the block's: its first one the first of
+// them, its last one the last. `y` is where its content is, before any shift of
+// position: relative.
+void takeBaselines(LayoutNode* node, const LayoutNode* child, float y);
+
 void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float fontSize,
                      TextMetrics& metrics, std::vector<BlockFloatRect>& floats);
 

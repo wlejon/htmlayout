@@ -426,6 +426,19 @@ bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& met
 
     node->box.escapedFloats.clear();
     node->box.marginsAtTop = m.atTop;
+    // The first baseline from the front, the last from the back: as a rule the
+    // first child looked at has it.
+    const auto standsOn = [&](size_t i) {
+        if (m.entries[i].kind != Kind::Block) return false;
+        takeBaselines(node, kids[i], m.entries[i].y - m.entries[i].relY);
+        return node->box.baselineOffset >= 0.0f;
+    };
+    size_t first = 0, last = kids.size();
+    while (first < kids.size() && !standsOn(first)) ++first;
+    if (first < kids.size()) {
+        node->box.baselineOffset = -1.0f;
+        while (last > first && !standsOn(last - 1)) --last;
+    }
     end = m.end;
     return true;
 }
