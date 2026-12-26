@@ -35,6 +35,9 @@ struct FlexItem {
     // item sets one, and the content width it is fitted to (-1: its own).
     bool contentBasis = false;
     float columnWidth = -1.0f;
+    // Column flex only: it is as high as its contents make it, in a column that
+    // is too, so percentages inside it have no height to be of.
+    bool asContents = false;
 };
 
 struct FlexLine {
@@ -42,6 +45,9 @@ struct FlexLine {
     float mainSize = 0;
     float crossSize = 0;
 };
+
+// How high a container's items make it, before they flex or stretch to its own height.
+float contentHeight(const std::vector<FlexLine>& lines, bool isRow, float gapMain, float gapCross);
 
 inline float flexItemMarginMain(const FlexItem& item, bool isRow) {
     if (isRow)
@@ -52,6 +58,8 @@ inline float flexItemMarginMain(const FlexItem& item, bool isRow) {
 // Whether align-items or the item's align-self stretches it over its line: not
 // one with a cross size of its own (a percentage of an indefinite height is
 // none) or an auto margin beside it.
+// Whether a child's height, or a limit of it, is a share of this box's.
+bool hasPercentHeightChild(LayoutNode* n);
 bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow);
 
 // A stretched item's content cross size held to its min and max. `available` is

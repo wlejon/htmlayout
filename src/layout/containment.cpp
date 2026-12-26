@@ -129,7 +129,7 @@ bool applySizeContainment(LayoutNode* node, float preset, float availableWidth, 
     }
     const float content = standIn(node, Prop::ContainIntrinsicHeight, fontSize);
     if (b.flowHeight >= 0.0f) b.flowHeight = content;
-    if (preset > 0.0f || resolveHeight(node, styleVal(node, Prop::Height), fontSize) >= 0.0f) return false;
+    if (preset > 0.0f || usedHeight(node, fontSize) >= 0.0f) return false;
 
     float height = content;
     if (const PreferredRatio ratio = replaced ? PreferredRatio{} : preferredRatio(node)) {

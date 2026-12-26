@@ -464,6 +464,7 @@ void ItemCollector::emitRun(LayoutNode* child, const InlineCtx& c, const TextRun
 // inline element that cannot be flattened): laid out on its own and placed as
 // one item.
 void ItemCollector::atomic(LayoutNode* child, const std::string& d, const InlineCtx& c) {
+    askAfresh(child, childAvailable);
     layoutNode(child, childAvailable, metrics);
 
     IFCItem it{};

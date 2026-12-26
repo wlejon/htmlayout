@@ -22,6 +22,8 @@ float resolveFlexDim(const std::string& value, float available, float fontSize) 
     return resolveLength(value, available, fontSize);
 }
 
+} // namespace
+
 bool hasPercentHeightChild(LayoutNode* n) {
     for (const LayoutNode* child : getLayoutChildren(n)) {
         if (child->isTextNode()) continue;
@@ -30,8 +32,6 @@ bool hasPercentHeightChild(LayoutNode* n) {
     }
     return false;
 }
-
-} // namespace
 
 bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow) {
     const std::string& size = styleVal(item, isRow ? Prop::Height : Prop::Width);
@@ -70,20 +70,20 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     // At its natural height its contents stand as they are, reused ones too
     // (they were laid out at it, or would not have been), but for percentages
     // of the height, which only now is one.
-    const bool grew = stretchCross > naturalH + 0.01f;
-    if (!grew && !hasPercentHeightChild(n)) return;
+    if (std::abs(stretchCross - naturalH) <= 0.01f && !hasPercentHeightChild(n)) return;
     const float contentW = n->box.contentRect.width;
     const float availW = item->finalMain;
     // Its margins are the line's: its own layout would resolve the auto ones anew.
     const auto margin = n->box.margin;
     n->availableHeight = stretchCross + vExtra;
     n->overrideContentWidth = contentW;
+    if (stretchCross <= 0.0f) n->overrideContentHeight = 0.0f;   // (0 in the box would say it has none)
     if (beginLayoutNode(n, availW)) {
         n->box.contentRect.height = stretchCross;
         layoutNode(n, availW, metrics);
-        centerButtonAtHeight(n, stretchCross);
+        placeBlockContentAt(n, stretchCross);
     }
-    n->overrideContentWidth = -1.0f;
+    n->overrideContentWidth = n->overrideContentHeight = -1.0f;
     n->box.contentRect.width = contentW;
     n->box.margin = margin;
 }
@@ -96,9 +96,9 @@ void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metri
     const float outer = width + n->box.padding.left + n->box.padding.right + n->box.border.left + n->box.border.right;
     n->overrideContentWidth = width;
     if (beginLayoutNode(n, outer)) {
-        n->box.contentRect.height = height;
+        n->box.contentRect.height = item->asContents ? 0.0f : height;
         layoutNode(n, outer, metrics);
-        centerButtonAtHeight(n, height);
+        placeBlockContentAt(n, height);
     }
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = width;
@@ -266,6 +266,12 @@ void resolveFlexibleLineLengths(FlexLine& line, float mainAvailable, float gapMa
     }
 
     bool growing = totalHypothetical + totalMargins + totalGaps < mainAvailable;
+    // An item shrinks in proportion to its content size, and to no less than its
+    // padding and border.
+    const auto edges = [&](const FlexItem& item) { return isRow ? item.edgesH : item.edgesV; };
+    const auto scaledShrink = [&](const FlexItem& item) {
+        return item.flexShrink * std::max(0.0f, item.baseMain - edges(item));
+    };
 
     for (auto* item : line.items) {
         item->finalMain = item->hypotheticalMain;
@@ -285,7 +291,7 @@ void resolveFlexibleLineLengths(FlexLine& line, float mainAvailable, float gapMa
             } else {
                 freeSpace -= item->baseMain;
                 totalFactor += growing ? item->flexGrow : item->flexShrink;
-                totalScaled += item->flexShrink * item->baseMain;
+                totalScaled += scaledShrink(*item);
                 anyUnfrozen = true;
             }
         }
@@ -303,12 +309,12 @@ void resolveFlexibleLineLengths(FlexLine& line, float mainAvailable, float gapMa
                     target += used * (item->flexGrow / std::max(totalFactor, 1.0f));
             } else {
                 if (used < 0 && totalScaled > 0)
-                    target += used * ((item->flexShrink * item->baseMain) / totalScaled);
+                    target += used * (scaledShrink(*item) / totalScaled);
             }
             float clamped = target;
             if (item->maxMain >= 0 && clamped > item->maxMain) clamped = item->maxMain;
             if (clamped < item->minMain) clamped = item->minMain;
-            if (clamped < 0) clamped = 0;
+            clamped = std::max(clamped, edges(*item));
             item->finalMain = clamped;
             totalViolation += clamped - target;
         }

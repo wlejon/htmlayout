@@ -1,4 +1,5 @@
 #include "layout/formatting_context.h"
+#include "layout/grid_plan.h"
 #include "layout/block_internal.h"
 #include "css/length.h"
 #include "layout/text.h"
@@ -181,6 +182,7 @@ static void claimLayoutNode(LayoutNode* node, float availableWidth) {
     node->cachedAvailWidth = availableWidth;
     node->cachedAvailHeight = node->availableHeight;
     node->cachedOverrideWidth = node->overrideContentWidth;
+    node->cachedOverrideHeight = node->overrideContentHeight;
     node->visitPresetW = std::numeric_limits<float>::quiet_NaN();
     node->visitPresetH = std::numeric_limits<float>::quiet_NaN();
     node->changedPass = currentLayoutPass();
@@ -237,7 +239,8 @@ bool beginLayoutNode(LayoutNode* node, float availableWidth) {
     if (sameParts && !node->box.dirty &&
         node->cachedAvailWidth == availableWidth &&
         node->cachedAvailHeight == node->availableHeight &&
-        node->cachedOverrideWidth == node->overrideContentWidth) {
+        node->cachedOverrideWidth == node->overrideContentWidth &&
+        node->cachedOverrideHeight == node->overrideContentHeight) {
         layoutStatsMut().reused++;
         return false;   // cached subtree still valid — don't touch the box
     }
@@ -306,6 +309,7 @@ void layoutNode(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             node->cachedAvailWidth == availableWidth &&
             node->cachedAvailHeight == node->availableHeight &&
             node->cachedOverrideWidth == node->overrideContentWidth &&
+            node->cachedOverrideHeight == node->overrideContentHeight &&
             node->visitPresetW == node->box.contentRect.width &&
             node->visitPresetH == node->box.contentRect.height) {
             layoutStatsMut().revisitsSkipped++;
@@ -314,6 +318,7 @@ void layoutNode(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         node->cachedAvailWidth = availableWidth;
         node->cachedAvailHeight = node->availableHeight;
         node->cachedOverrideWidth = node->overrideContentWidth;
+        node->cachedOverrideHeight = node->overrideContentHeight;
         noteFlowClaim(node);
         node->box.dirty = false;
     }
@@ -437,6 +442,14 @@ float resolveHeight(const LayoutNode* node, const std::string& value, float font
     return std::max(0.0f, resolveLength(value, node->availableHeight, fontSize));
 }
 
+float usedHeight(const LayoutNode* node, float fontSize) {
+    if (node->overrideContentHeight < 0.0f) return resolveHeight(node, styleVal(node, Prop::Height), fontSize);
+    const LayoutBox& b = node->box;
+    const bool borderBox = styleVal(node, Prop::BoxSizing) == "border-box";
+    return node->overrideContentHeight +
+           (borderBox ? b.padding.top + b.padding.bottom + b.border.top + b.border.bottom : 0.0f);
+}
+
 RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize) {
     float fs = resolveLength(styleVal(node, Prop::FontSize), fontSize, fontSize);
     if (fs <= 0) fs = fontSize;
@@ -469,21 +482,43 @@ bool centresContent(const LayoutNode* node) {
     return d != "flex" && d != "inline-flex" && d != "grid" && d != "inline-grid";
 }
 
-float buttonContentTop(float height, float flowHeight) {
+// How far below a block's top its contents start, being flowHeight high.
+float contentTop(const LayoutNode* node, float height, float flowHeight) {
     const float spare = height - flowHeight;
-    return spare > 0.5f ? spare / 2.0f : 0.0f;
+    if (centresContent(node)) return spare > 0.5f ? spare / 2.0f : 0.0f;
+    Alignment a = parseAlignment(styleVal(node, Prop::AlignContent));
+    // (One thing to place: what shares space out puts it in the middle. It does
+    // not go above the top.)
+    if (a.at == "space-around" || a.at == "space-evenly") a.at = "center";
+    a.safe = true;
+    return alignedOffset(a, spare, false);
+}
+
+void moveContents(LayoutNode* node, float dy) {
+    shiftContentY(node, dy);
+    if (centresContent(node)) return;
+    if (node->box.baselineOffset >= 0.0f) node->box.baselineOffset += dy;
+    if (node->box.firstBaselineOffset >= 0.0f) node->box.firstBaselineOffset += dy;
 }
 
 } // namespace
 
-void centerButtonContent(LayoutNode* node, float flowHeight) {
-    if (centresContent(node)) shiftContentY(node, buttonContentTop(node->box.contentRect.height, flowHeight));
+bool alignsBlockContent(const LayoutNode* node) {
+    const std::string& v = styleVal(node, Prop::AlignContent);
+    if (v.empty() || v == "normal") return false;
+    const std::string& d = styleVal(node, Prop::Display);
+    return d == "block" || d == "flow-root" || d == "inline-block" || d == "list-item";
 }
 
-void centerButtonAtHeight(LayoutNode* node, float height) {
-    if (!centresContent(node)) return;
+void placeBlockContent(LayoutNode* node, float flowHeight) {
+    if (centresContent(node) || alignsBlockContent(node))
+        moveContents(node, contentTop(node, node->box.contentRect.height, flowHeight));
+}
+
+void placeBlockContentAt(LayoutNode* node, float height) {
+    if (!node || node->isTextNode() || !(centresContent(node) || alignsBlockContent(node))) return;
     const LayoutBox& box = node->box;
-    shiftContentY(node, buttonContentTop(height, box.flowHeight) - buttonContentTop(box.contentRect.height, box.flowHeight));
+    moveContents(node, contentTop(node, height, box.flowHeight) - contentTop(node, box.contentRect.height, box.flowHeight));
 }
 
 void shiftContentY(LayoutNode* node, float dy) {

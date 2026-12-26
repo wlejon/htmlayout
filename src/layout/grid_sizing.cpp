@@ -295,10 +295,15 @@ private:
     // The free space grows the bases equally towards the limits.
     void maximize() {
         if (axis_.constraint == SizeConstraint::MinContent) return;
+        // (Rows go past a max-height where none is flexible, as in browsers.)
         if (axis_.available < 0) {
             float full = gutters();
-            for (const Track& t : tracks_) full += t.limit;
-            if (axis_.maxSize < 0 || full <= axis_.maxSize) {
+            bool anyFlexible = false;
+            for (size_t i = 0; i < tracks_.size(); ++i) {
+                full += tracks_[i].limit;
+                anyFlexible |= flexible(i);
+            }
+            if (!anyFlexible || axis_.maxSize < 0 || full <= axis_.maxSize) {
                 for (Track& t : tracks_) t.base = t.limit;
                 return;
             }

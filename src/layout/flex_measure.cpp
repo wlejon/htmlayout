@@ -156,6 +156,33 @@ float flexItemContentHeight(const FlexItem& item) {
     return b.flowHeight + item.edgesV;
 }
 
+float contentHeight(const std::vector<FlexLine>& lines, bool isRow, float gapMain, float gapCross) {
+    float height = 0.0f;
+    for (const FlexLine& line : lines) {
+        float size = isRow || line.items.empty() ? 0.0f : gapMain * static_cast<float>(line.items.size() - 1);
+        for (const FlexItem* item : line.items) {
+            const Edges& m = item->node->box.margin;
+            if (isRow) {
+                float outer = item->crossSize;
+                if (item->preStretched) outer = std::min(outer, flexItemContentHeight(*item) + m.top + m.bottom);
+                size = std::max(size, outer);
+                continue;
+            }
+            float outer = item->hypotheticalMain;
+            if (item->colAutoMinPending) {
+                float content = flexItemContentHeight(*item);
+                if (item->minCap >= 0) content = std::min(content, item->minCap);
+                if (item->maxMain >= 0) content = std::min(content, item->maxMain);
+                outer = std::max(outer, content);
+            }
+            size += outer + m.top + m.bottom;
+        }
+        // Lines are stacked down the page in a row, side by side in a column.
+        height = isRow ? height + size : std::max(height, size);
+    }
+    return isRow && lines.size() > 1 ? height + gapCross * static_cast<float>(lines.size() - 1) : height;
+}
+
 bool raiseColumnMinimums(FlexLine& line) {
     bool raised = false;
     for (FlexItem* item : line.items) {

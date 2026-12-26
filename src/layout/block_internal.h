@@ -95,6 +95,19 @@ float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h);
 float layoutBesideFloats(LayoutNode* child, const std::vector<BlockFloatRect>& floats, float childAvailable,
                          TextMetrics& metrics, float& y);
 
+// Whether justify-self, or the parent's justify-items, places an in-flow block
+// across its container (CSS Box Alignment §6.1.1); and the width it then has
+// where its own is auto, its contents': negative where it is not.
+bool alignsAcross(const LayoutNode* child, const LayoutNode* parent);
+float fitAcross(LayoutNode* child, float room, float fontSize, TextMetrics& metrics);
+
+// Before a box whose height its container does not decide is laid out: on a
+// repeat visit in a pass its box still holds the last visit's answer (a measure
+// at another width, when an outer grid or flex sized the container first), which
+// layoutNode would take for the container's decision. So that is cleared, unless
+// that visit was asked this very question: then the box holds its answer.
+void askAfresh(LayoutNode* child, float available);
+
 // Whether a block's height is its contents' to give.
 bool isAutoOrIndefinite(LayoutNode* node);
 

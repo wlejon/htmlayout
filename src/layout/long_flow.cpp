@@ -90,6 +90,7 @@ bool containerQualifies(LayoutNode* node, size_t childCount) {
     const std::string_view tag = node->tagName();
     if (tag == "fieldset" || tag == "FIELDSET" || tag == "button" || tag == "BUTTON") return false;
     if (node->pseudoBefore() || node->pseudoAfter()) return false;
+    if (alignsBlockContent(node)) return false;
     // A cell's contents are moved by the row that aligns them.
     if (startsWith(styleVal(node, Prop::Display), "table")) return false;
     if (LayoutNode* p = node->parent(); p && startsWith(styleVal(p, Prop::Display), "table")) return false;
@@ -122,7 +123,7 @@ struct FlowRun {
         const bool positioned = pos == "relative" || pos == "sticky" || pos == "absolute" || pos == "fixed";
         if (positioned || (!z.empty() && z != "auto" && z != "0")) e.flags |= FlowEntry::kStacked;
         if (pos == "absolute" || pos == "fixed") { e.kind = Kind::Out; return true; }
-        if (styleVal(child, Prop::XFlowCollapse) == "collapse") return false;
+        if (styleVal(child, Prop::XFlowCollapse) == "collapse" || alignsAcross(child, child->parent())) return false;
         const std::string& flt = styleVal(child, Prop::Float);
         if (flt == "left" || flt == "right") return false;
         const std::string& clear = styleVal(child, Prop::Clear);
@@ -137,18 +138,7 @@ struct FlowRun {
     bool measure(LayoutNode* child, uint32_t i) {
         child->viewportHeight = node->viewportHeight;
         child->availableHeight = in.childAvailableHeight;
-        if (child->lastLayoutPass == currentLayoutPass()) {
-            // The height a last visit left in the box is an answer and not a
-            // decision of ours: ask afresh, unless it answers this very question.
-            const std::string& h = styleVal(child, Prop::Height);
-            const bool answered = !child->box.dirty && child->visitPresetH == 0.0f &&
-                                  child->visitPresetW == child->box.contentRect.width &&
-                                  child->cachedAvailWidth == in.childAvailable &&
-                                  child->cachedAvailHeight == child->availableHeight &&
-                                  child->cachedOverrideWidth == child->overrideContentWidth;
-            if ((h.empty() || h == "auto" || isIndefiniteHeight(child, h)) && !answered)
-                child->box.contentRect.height = 0.0f;
-        }
+        askAfresh(child, in.childAvailable);
         setFloatsBeside(child, {}, 0.0f, 0.0f);
         const uint32_t visits = layoutStatsMut().visits;
         layoutNode(child, in.childAvailable, metrics);

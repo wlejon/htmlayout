@@ -189,7 +189,7 @@ private:
     }
 
     void resolveHeights() {
-        setHeight_ = heightOf(Prop::Height);
+        setHeight_ = node_->overrideContentHeight >= 0 ? node_->overrideContentHeight : heightOf(Prop::Height);
         minHeight_ = heightOf(Prop::MinHeight);
         maxHeight_ = heightOf(Prop::MaxHeight);
         height_ = setHeight_;
@@ -318,7 +318,8 @@ private:
             } else {
                 const float margins = b.margin.top + b.margin.bottom;
                 t.edges = std::max(0.0f, margins + edgesV(b));
-                if (isAuto(styleVal(item.node, Prop::Height))) {
+                if (const std::string& own = styleVal(item.node, Prop::Height);
+                    isAuto(own) || own.find('%') != std::string::npos) {
                     // The least it can be (Grid §6.6): its min-height, and
                     // nothing for one that scrolls and sets none.
                     const bool sets = !isAuto(minH) && minH.find('%') == std::string::npos && !isIntrinsicSizingKeyword(minH);
@@ -389,20 +390,23 @@ private:
         if (std::isnan(natural)) natural = n->box.contentRect.height;
         // A stretched height is definite (Grid §6.2), shorter than the content
         // too: a pane inside scrolls because its height is this.
-        const bool resized = h > 0.0f && std::abs(h - natural) > 0.01f;
+        const bool resized = std::abs(h - natural) > 0.01f || (h > 0.0f && hasPercentHeightChild(n));
         const float available = resized ? h + edges : 0.0f;
         const bool changed = !(n->cachedAvailHeight == available);
         if (resized || changed) {
             n->availableHeight = available;
+            // (A height of 0 in the box would say it has none.)
+            n->overrideContentHeight = resized && h <= 0.0f ? 0.0f : -1.0f;
             if (beginLayoutNode(n, areaW)) {
                 // Back at its natural height it must enter with 0
                 // (indefinite), just like fresh layout.
                 n->box.contentRect.height = resized ? h : 0.0f;
                 layoutNode(n, areaW, metrics_);
-                if (resized) centerButtonAtHeight(n, h);
+                if (resized) placeBlockContentAt(n, h);
             }
             if (isAuto(styleVal(n, Prop::Width)) && item.justify.at == "stretch") stretchAcross(n, areaW);
             if (n->box.contentRect.width < 0) n->box.contentRect.width = 0;
+            n->overrideContentHeight = -1.0f;
         }
         if (h > 0.0f) n->box.contentRect.height = h;
         else if (!changed && n->lastLayoutPass != currentLayoutPass()) n->box.contentRect.height = natural;

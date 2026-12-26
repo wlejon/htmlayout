@@ -2,6 +2,7 @@
 #include "layout/block_internal.h"
 #include "layout/flow_axes.h"
 #include "layout/formatting_context.h"
+#include "layout/grid_plan.h"
 #include "layout/multicol.h"
 #include "layout/replaced_size.h"
 #include "../from_chars_compat.h"
@@ -176,8 +177,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // percentage heights only resolve against definite containing-block heights).
     float paddingV = node->box.padding.top + node->box.padding.bottom;
     float borderV = node->box.border.top + node->box.border.bottom;
-    const std::string& heightVal = styleVal(node, Prop::Height);
-    const float setHeight = resolveHeight(node, heightVal, fontSize);
+    const float setHeight = usedHeight(node, fontSize);
     float earlyHeight = setHeight;
     // An auto height follows from the width through aspect-ratio; negative
     // where there is none.
@@ -489,26 +489,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // the space between the float edges and shifts beside them.
         // (Tables and replaced boxes neither.)
         const bool childBFC = nodeEstablishesBFC(child) || childDisplay == "table" || child->hasIntrinsicRatio();
-        // A block never decides an in-flow child's height. On a repeat visit
-        // in this pass the child's box still holds its last visit's answer
-        // (a measure at another width, when an outer grid or flex sized this
-        // block first), and layoutNode takes the box it is re-entered with as
-        // its container's decision: a grid then stretched its auto rows to
-        // that stale height. Ask afresh, as a first visit does — unless the
-        // last visit already asked this very question afresh (no preset
-        // height, the same keyed inputs): then the box holds its answer, and
-        // layoutNode hands that back without laying out again, so zeroing it
-        // would leave the child 0 tall (a canvas lost its intrinsic height).
-        if (child->lastLayoutPass == currentLayoutPass()) {
-            const bool answered = !child->box.dirty &&
-                child->visitPresetH == 0.0f &&
-                child->visitPresetW == child->box.contentRect.width &&
-                child->cachedAvailWidth == childAvailable &&
-                child->cachedAvailHeight == child->availableHeight &&
-                child->cachedOverrideWidth == child->overrideContentWidth;
-            if (isAutoOrIndefinite(child) && !answered)
-                child->box.contentRect.height = 0.0f;
-        }
+        const bool across = alignsAcross(child, node);
+        if (across) child->overrideContentWidth = fitAcross(child, childAvailable, fontSize, metrics);
+        askAfresh(child, childAvailable);
         // Where the margins above it and those that go out through its top
         // collapse to.
         MarginStrut above;
@@ -551,7 +534,16 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
         // (A plain block keeps the full width beside the floats.)
         float childX = child->box.margin.left;
-        if (childBFC && !floats.empty()) {
+        if (across) {
+            child->overrideContentWidth = -1.0f;
+            const std::string& own = styleVal(child, Prop::JustifySelf);
+            const Alignment a = parseAlignment(own.empty() || own == "auto" ? styleVal(node, Prop::JustifyItems) : own);
+            const bool rtl = styleVal(node, Prop::Direction) == "rtl";
+            const float room = childAvailable - child->box.fullWidth() - child->box.margin.left - child->box.margin.right;
+            // (Auto margins have taken it already.)
+            const float in = alignedOffset(a, room, rtl);
+            childX += rtl ? room - in : in;
+        } else if (childBFC && !floats.empty()) {
             const float from = childY;
             childX = layoutBesideFloats(child, floats, childAvailable, metrics, childY);
             // (The room it was moved by is no margin.)
@@ -656,7 +648,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (cursorY == 0.0f && naturalSize(node, intrW, intrH, ctW)) {
             node->box.contentRect.height = intrH;
         } else {
-            node->box.contentRect.height = cursorY;
+            node->box.contentRect.height = std::max(0.0f, cursorY);
         }
     }
 
@@ -712,7 +704,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (hasMulticol) node->clearedPass = currentLayoutPass();
 
     // A height: 32px "Save" button reads in its middle, as in browsers.
-    if (!hasMulticol) centerButtonContent(node, cursorY);
+    if (!hasMulticol) placeBlockContent(node, cursorY);
 }
 
 } // namespace htmlayout::layout

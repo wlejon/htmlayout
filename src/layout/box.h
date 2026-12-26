@@ -355,6 +355,9 @@ struct LayoutNode {
     // specified one (and a percentage width is not resolved a second time).
     // -1 means "no override". The flex container resets it after layout.
     float overrideContentWidth = -1.0f;
+    // And its content height, where that is not what its own height says: a
+    // column's item that has flexed, or one stretched to nothing.
+    float overrideContentHeight = -1.0f;
 
     // The floats of the blocks around this one that reach into it, about its
     // border box's top left: its lines keep clear of them. An input of its
@@ -406,6 +409,7 @@ struct LayoutNode {
     float cachedAvailWidth    = std::numeric_limits<float>::quiet_NaN();
     float cachedAvailHeight   = std::numeric_limits<float>::quiet_NaN();
     float cachedOverrideWidth = std::numeric_limits<float>::quiet_NaN();
+    float cachedOverrideHeight = std::numeric_limits<float>::quiet_NaN();
     // The content size the box held when this pass last laid the node out —
     // the height a flex or grid parent writes in before the final layout is an
     // input to it (a nested `flex: 1` distributes that space), so a re-visit

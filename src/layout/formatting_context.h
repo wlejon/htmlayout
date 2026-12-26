@@ -180,14 +180,23 @@ void moveOnLine(LayoutNode* node, float width, float fontSize);
 // vertical-align and a button's centred content.
 void shiftContentY(LayoutNode* node, float dy);
 
+// The height a box is laid out at, as its height property would say it: the one
+// its container decided on, else its own; negative where its contents say.
+float usedHeight(const LayoutNode* node, float fontSize);
+
+// Whether a block's align-content places its contents, which makes it a
+// formatting context of its own (CSS Box Alignment §5.1.1).
+bool alignsBlockContent(const LayoutNode* node);
+
 // A <button>'s content sits in an anonymous box centred in the block
 // dimension when the button is taller than it (HTML §15.5 button layout; a
 // flex or grid button lays out its own items and is left alone): called with
 // the content's flowed height once the button's content box height is final.
-void centerButtonContent(LayoutNode* node, float flowHeight);
+// Any other block's go where its align-content says.
+void placeBlockContent(LayoutNode* node, float flowHeight);
 // The same for one that a flex or grid container gives another height than the
 // one it has just been laid out at (nothing is done if that is its height).
-void centerButtonAtHeight(LayoutNode* node, float height);
+void placeBlockContentAt(LayoutNode* node, float height);
 
 // Post-layout pass: position all absolute/fixed elements against their
 // correct containing blocks. Called automatically by layoutTree().

@@ -47,6 +47,7 @@ bool nodeEstablishesBFC(LayoutNode* node) {
     const std::string& flt = styleVal(node, Prop::Float);
     if (flt == "left" || flt == "right")
         return true;
+    if (alignsBlockContent(node)) return true;
     // A flex or grid item establishes an independent formatting context
     // (Flexbox §4, Grid §6.1).
     if (LayoutNode* p = node->parent()) {
@@ -115,6 +116,37 @@ float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h) 
     return next == std::numeric_limits<float>::max() ? -1.0f : next;
 }
 
+void askAfresh(LayoutNode* child, float available) {
+    if (child->lastLayoutPass != currentLayoutPass() || !isAutoOrIndefinite(child)) return;
+    const bool answered = !child->box.dirty && child->visitPresetH == 0.0f &&
+                          child->visitPresetW == child->box.contentRect.width &&
+                          child->cachedAvailWidth == available &&
+                          child->cachedAvailHeight == child->availableHeight &&
+                          child->cachedOverrideWidth == child->overrideContentWidth &&
+                          child->cachedOverrideHeight == child->overrideContentHeight;
+    if (!answered) child->box.contentRect.height = 0.0f;
+}
+
+bool alignsAcross(const LayoutNode* child, const LayoutNode* parent) {
+    const std::string& own = styleVal(child, Prop::JustifySelf);
+    const std::string& v = own.empty() || own == "auto" ? styleVal(parent, Prop::JustifyItems) : own;
+    return !v.empty() && v != "auto" && v != "normal" && v != "legacy" && v != "stretch";
+}
+
+float fitAcross(LayoutNode* child, float room, float fontSize, TextMetrics& metrics) {
+    const std::string& w = styleVal(child, Prop::Width);
+    float ownW = 0.0f, ownH = 0.0f;
+    if (!(w.empty() || w == "auto") || styleVal(child, Prop::Display) == "table" || child->intrinsicSize(ownW, ownH, room))
+        return -1.0f;
+    float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
+    if (fs <= 0.0f) fs = fontSize;
+    const Edges m = resolveEdges(child, kMarginProps, room, fs), p = resolveEdges(child, kPaddingProps, room, fs);
+    const Edges b = resolveBorders(child, room, fs);
+    const float avail = std::max(0.0f, room - m.left - m.right - p.left - p.right - b.left - b.right);
+    const float fit = std::min(computeMaxContentWidth(child, metrics), std::max(computeMinContentWidth(child, metrics), avail));
+    return holdWidth(child, fit, room, fs, metrics);
+}
+
 bool isAutoOrIndefinite(LayoutNode* node) {
     const std::string& h = styleVal(node, Prop::Height);
     return h.empty() || h == "auto" || isIndefiniteHeight(node, h);
@@ -122,12 +154,12 @@ bool isAutoOrIndefinite(LayoutNode* node) {
 
 void takeBaselines(LayoutNode* node, const LayoutNode* child, float y) {
     const LayoutBox& b = child->box;
-    if (b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f) return;
+    if (b.baselineOffset < 0.0f && b.firstBaselineOffset < 0.0f && !isScrollContainer(child)) return;
     float last = b.baselineOffset >= 0.0f ? b.baselineOffset : b.firstBaselineOffset;
     // What scrolls stands on its bottom edge.
     if (isScrollContainer(child)) last = b.contentRect.height + b.padding.bottom + b.border.bottom + b.margin.bottom;
     node->box.baselineOffset = y + last;
-    if (node->box.firstBaselineOffset < 0.0f)
+    if (node->box.firstBaselineOffset < 0.0f && (b.firstBaselineOffset >= 0.0f || b.baselineOffset >= 0.0f))
         node->box.firstBaselineOffset =
             y + (b.firstBaselineOffset >= 0.0f ? b.firstBaselineOffset : b.baselineOffset);
 }
@@ -175,6 +207,7 @@ void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float f
                      TextMetrics& metrics, std::vector<BlockFloatRect>& floats) {
     auto& childStyle = child->computedStyle();
     const std::string& childFloat = styleVal(child, Prop::Float);
+    askAfresh(child, childAvailable);
     layoutNode(child, childAvailable, metrics);
 
     float floatWidth = child->box.fullWidth() + child->box.margin.left + child->box.margin.right;
@@ -191,7 +224,7 @@ void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float f
     // itself just overflows).
     for (;;) {
         auto [le, re] = blockAvailableAtY(floats, childAvailable, atY, floatHeight);
-        if (floatWidth <= re - le) break;
+        if (floatWidth <= std::max(0.0f, re - le)) break;
         const float nextY = nextFloatEnd(floats, atY, floatHeight);
         if (nextY < 0) break;
         atY = nextY;
