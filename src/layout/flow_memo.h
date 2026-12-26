@@ -36,12 +36,14 @@ struct FlowReach {
     FlowExtents scroll;    // scrollBounds
     float right = 0.0f;    // how far right the flow itself reaches: margin boxes and lines
     float spill = 0.0f;    // how far right what sticks out of it does, padding or not
+    float left = 0.0f;     // where its margin boxes and lines begin, when left of the box
 
     void add(const FlowReach& o) {
         grow.add(o.grow);
         scroll.add(o.scroll);
         right = std::max(right, o.right);
         spill = std::max(spill, o.spill);
+        left = std::min(left, o.left);
     }
 };
 

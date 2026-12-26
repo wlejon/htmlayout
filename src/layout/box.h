@@ -99,6 +99,12 @@ struct LayoutBox {
     // layout mode (block, flex, grid, table) and the absolute pass.
     float naturalWidth = 0, naturalHeight = 0;
 
+    // The same to the left of the content box and above it, for a box that
+    // scrolls that way (scrollsBack in subtree_bounds.h), whose content past
+    // the other edge is out of reach; 0 for any other. They add to scrollWidth
+    // and scrollHeight, and scrollLeft and scrollTop go down to minus them.
+    float naturalLeft = 0, naturalTop = 0;
+
     // Pure flow height of the content (line-box stack / block-children
     // extent), BEFORE any explicit height / min-max override — unlike
     // flowExtent, which folds contentRect.height in. Table cells center

@@ -7,6 +7,7 @@
 #include "layout/layout_stats.h"
 #include "layout/multicol.h"
 #include "layout/style_cache.h"
+#include "layout/subtree_bounds.h"
 #include "layout/text_parts.h"
 #include <algorithm>
 #include <memory>
@@ -341,7 +342,7 @@ void addRect(FlowExtents& to, const Rect& r) {
     if ((r.width > 0 || r.height > 0) && r.width >= 0) to.add(r.x, r.y, r.x + r.width, r.y + r.height);
 }
 
-void takeReach(FlowMemo& m, uint32_t i, const LayoutNode* child) {
+void takeReach(FlowMemo& m, uint32_t i, const LayoutNode* node, ScrollsBack back, const LayoutNode* child) {
     FlowEntry& e = m.entries[i];
     e.reach = FlowReach{};
     addRect(e.reach.grow, child->box.hitBounds);
@@ -351,6 +352,13 @@ void takeReach(FlowMemo& m, uint32_t i, const LayoutNode* child) {
     if (box) {
         const Rect mb = child->box.marginBox();
         if (mb.width >= 0.0f) e.reach.right = std::max(e.reach.right, mb.x + mb.width);
+        if (back.left && mb.width >= 0.0f) {
+            float x = 0.0f, y = 0.0f;
+            startOfMarginBox(node, back, child, x, y);
+            e.reach.left = std::min(0.0f, x);
+        }
+    } else if (!e.reach.scroll.empty()) {
+        e.reach.left = std::min(0.0f, e.reach.scroll.minX);
     }
     const bool escapes = child->escapeAbsBounds.width >= 0.0f || child->escapeFixedBounds.width >= 0.0f;
     if (escapes != ((e.flags & FlowEntry::kEscapes) != 0)) {
@@ -528,10 +536,11 @@ FlowFold foldFlowHitBounds(LayoutNode* node, FlowHitVisit visit, FlowReach& out)
     m->visitedAll = all;
     m->visitedPass = currentLayoutPass();
 
+    const ScrollsBack back = scrollsBack(node);
     const auto look = [&](uint32_t i) {
         const FlowEntry& e = m->entries[i];
         visit(kids[i], !all && !(e.flags & FlowEntry::kFresh) && e.positioned == 2);
-        takeReach(*m, i, kids[i]);
+        takeReach(*m, i, node, back, kids[i]);
         ++layoutStatsMut().flowBounds;
     };
     if (all) {

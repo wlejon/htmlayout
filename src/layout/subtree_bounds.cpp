@@ -35,6 +35,33 @@ Rect shifted(const Rect& r, float dx, float dy) {
 
 }  // namespace
 
+ScrollsBack scrollsBack(const LayoutNode* node) {
+    const std::string& mode = styleVal(node, Prop::WritingMode);
+    const bool vertical = mode.starts_with("vertical") || mode.starts_with("sideways");
+    bool lines = (styleVal(node, Prop::Direction) == "rtl") != (mode == "sideways-lr");
+    bool stack = mode == "vertical-rl" || mode == "sideways-rl";
+    if (isScrollContainer(node) && styleVal(node, Prop::Display).ends_with("flex")) {
+        const std::string& way = styleVal(node, Prop::FlexDirection);
+        const bool column = way.starts_with("column");
+        if (way.ends_with("-reverse")) (column ? stack : lines) ^= true;
+        if (styleVal(node, Prop::FlexWrap).find("wrap-reverse") != std::string::npos) (column ? lines : stack) ^= true;
+    }
+    return vertical ? ScrollsBack{stack, lines} : ScrollsBack{lines, stack};
+}
+
+
+void startOfMarginBox(const LayoutNode* node, ScrollsBack back, const LayoutNode* child, float& x, float& y) {
+    const LayoutBox& b = child->box;
+    const Rect box = b.marginBox();
+    x = box.x;
+    y = box.y;
+    if (!(back.left && x + b.margin.left < 0.0f) && !(back.up && y + b.margin.top < 0.0f)) return;
+    float fontSize = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
+    if (fontSize <= 0.0f) fontSize = 16.0f;
+    const Edges set = resolveEdges(child, kMarginProps, node->box.contentRect.width, fontSize);
+    if (back.left) x = std::min(x, x + b.margin.left - set.left);
+    if (back.up) y = std::min(y, y + b.margin.top - set.top);
+}
 
 // Post-order pass computing box.hitBounds for every node: the union of the
 // node's border box and all descendant boxes, folding in each descendant's own
@@ -139,6 +166,11 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     float anyRight = reach.scroll.empty() ? 0.0f : reach.scroll.maxX;
     float anyBottom = reach.scroll.empty() ? 0.0f : reach.scroll.maxY;
     float floatBottom = 0.0f;
+    float anyLeft = reach.scroll.empty() ? 0.0f : reach.scroll.minX;
+    float anyTop = reach.scroll.empty() ? 0.0f : reach.scroll.minY;
+    const ScrollsBack back = scrollsBack(node);
+    // And to the left and up, of margin boxes and lines.
+    float flowLeft = reach.left, flowTop = 0.0f;
     if (clips) reach = FlowReach{};
     const auto children = fold == FlowFold::Folded ? std::span<LayoutNode* const>{} : node->children();
     auto reachRight = [](float& to, const Rect& r) {
@@ -205,12 +237,25 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
         const bool inLine = !outOfFlow && (child->isTextNode() || display.starts_with("inline") || display == "contents");
         if (!escaping && nonEmpty(cs)) {
             reachRight(inLine ? contentRight : spillRight, cs);
+            if (inLine) flowLeft = std::min(flowLeft, cs.x);
             reachAny(cs);
+            anyLeft = std::min(anyLeft, cs.x);
+            anyTop = std::min(anyTop, cs.y);
         }
         reachRight(spillRight, absorbed);
         reachAny(absorbed);
+        if (nonEmpty(absorbed)) {
+            anyLeft = std::min(anyLeft, absorbed.x);
+            anyTop = std::min(anyTop, absorbed.y);
+        }
         if (!outOfFlow && !child->isTextNode() && display != "none") {
             const Rect margins = child->box.marginBox();
+            if (margins.width >= 0.0f && (back.left || back.up)) {
+                float x = 0.0f, y = 0.0f;
+                startOfMarginBox(node, back, child, x, y);
+                flowLeft = std::min(flowLeft, x);
+                flowTop = std::min(flowTop, y);
+            }
             reachRight(contentRight, margins);
             if (styleVal(child, Prop::Float) != "none") floatBottom = std::max(floatBottom, margins.y + margins.height);
         }
@@ -229,6 +274,18 @@ Rect computeSubtreeHitBounds(LayoutNode* node, bool contentsKept) {
     contentRight = std::max(contentRight, node->textOverflowReach);
     node->box.naturalWidth = std::max(node->box.contentRect.width, contentRight);
     node->box.naturalHeight = std::max(node->box.contentRect.height, contentBottom);
+    node->box.naturalLeft = node->box.naturalTop = 0.0f;
+    if (back.left || back.up) {
+        const Edges& p = node->box.padding;
+        if (back.left) {
+            node->box.naturalLeft = std::max(0.0f, -std::min(anyLeft + p.left, scrolls ? flowLeft : 0.0f));
+            node->box.naturalWidth = node->box.contentRect.width;
+        }
+        if (back.up) {
+            node->box.naturalTop = std::max(0.0f, -std::min(anyTop + p.top, scrolls ? flowTop : 0.0f));
+            node->box.naturalHeight = node->box.contentRect.height;
+        }
+    }
 
     // Children live in this node's content space, shifted by its scroll offset —
     // union in local content space first (translation-invariant width/height),

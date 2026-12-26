@@ -87,6 +87,8 @@ bool compareTreesExact(const OracleNode& inc, const OracleNode& fresh, std::stri
         !chk("border.left", a.border.left, b.border.left) ||
         !chk("naturalWidth", a.naturalWidth, b.naturalWidth) ||
         !chk("naturalHeight", a.naturalHeight, b.naturalHeight) ||
+        !chk("naturalLeft", a.naturalLeft, b.naturalLeft) ||
+        !chk("naturalTop", a.naturalTop, b.naturalTop) ||
         !chk("hitBounds.x", a.hitBounds.x, b.hitBounds.x) ||
         !chk("hitBounds.y", a.hitBounds.y, b.hitBounds.y) ||
         !chk("hitBounds.w", a.hitBounds.width, b.hitBounds.width) ||
