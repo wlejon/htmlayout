@@ -6,6 +6,7 @@
 #include "layout/layout_stats.h"
 #include "layout/style_props.h"
 #include <array>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -970,8 +971,12 @@ void applyOverflowClipping(LayoutNode* root);
 // whose containing block is the viewport does not move with that scroll, nor
 // with any scrolling ancestor, so it is tested where it paints: its
 // ancestors' content origins summed, plus the viewport scroll.
+//
+// With `accept`, the topmost box there it says yes to, whatever pointer-events
+// says: what is seen at the point, rather than what the pointer is over.
+using HitFilter = std::function<bool(const LayoutNode*)>;
 LayoutNode* hitTest(LayoutNode* root, float x, float y,
-                    float viewportScrollX = 0.0f, float viewportScrollY = 0.0f);
+                    float viewportScrollX = 0.0f, float viewportScrollY = 0.0f, const HitFilter& accept = {});
 
 // Hit test one subtree on its own, as if nothing else were painted: `node` is
 // placed where layout put it (its ancestors' content origins summed, with no

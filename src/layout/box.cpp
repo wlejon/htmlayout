@@ -512,6 +512,11 @@ struct ClipEscape {
 struct HitViewport {
     float scrollX = 0.0f;
     float scrollY = 0.0f;
+    const HitFilter* accept = nullptr;  // null: as pointer-events says
+
+    bool takes(const LayoutNode* node) const {
+        return accept ? (*accept)(node) : styleVal(node, Prop::PointerEvents) != "none";
+    }
 };
 
 // `placed`: the offsets are the node's own already, and the point is one of its
@@ -622,8 +627,7 @@ LayoutNode* hitDepth(LayoutNode* root, float x, float y, float offsetX, float of
         const float absX = box.contentRect.x + p.offsetX, absY = box.contentRect.y + p.offsetY;
         const float bx = absX - box.padding.left - box.border.left, by = absY - box.padding.top - box.border.top;
         if (p.x >= bx && p.x < bx + box.fullWidth() && p.y >= by && p.y < by + box.fullHeight() &&
-            styleVal(p.node, Prop::PointerEvents) != "none" &&
-            onOwnLines(p.node, p.x, p.y, p.offsetX, p.offsetY, absX, absY))
+            onOwnLines(p.node, p.x, p.y, p.offsetX, p.offsetY, absX, absY) && viewport.takes(p.node))
             return p.node;
     }
     return nullptr;
@@ -651,11 +655,6 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
             escape.sawFixedCB |= establishesFixedContainingBlock(node);
         }
     }
-
-    // pointer-events:none makes *this node* non-hittable, but descendants
-    // with pointer-events:auto must still be reachable. Track it and skip
-    // returning `node` below — children are still traversed normally.
-    bool pointerEventsNone = (styleVal(node, Prop::PointerEvents) == "none");
 
     // Subtree prune: box.hitBounds (cached at layout time) is the union of this
     // node and every descendant, in the same space as the incoming point + the
@@ -790,18 +789,18 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // actually inside its bounds (overflow:visible descendants may have
     // extended us past the border box, but the node itself is not hittable
     // there). pointer-events:none keeps this node out of the result even
-    // when the point is inside.
-    if (insideBounds && !pointerEventsNone && !escape.active &&
-        onOwnLines(node, testX, testY, offsetX, offsetY, absX, absY)) return node;
+    // when the point is inside, though not its descendants.
+    if (insideBounds && !escape.active &&
+        onOwnLines(node, testX, testY, offsetX, offsetY, absX, absY) && viewport.takes(node)) return node;
     return nullptr;
 }
 
 } // anonymous namespace
 
 LayoutNode* hitTest(LayoutNode* root, float x, float y,
-                    float viewportScrollX, float viewportScrollY) {
+                    float viewportScrollX, float viewportScrollY, const HitFilter& accept) {
     return hitTestRecursive(root, x, y, 0.0f, 0.0f,
-                            HitViewport{viewportScrollX, viewportScrollY}, false);
+                            HitViewport{viewportScrollX, viewportScrollY, accept ? &accept : nullptr}, false);
 }
 
 LayoutNode* hitTestSubtree(LayoutNode* node, float x, float y) {
