@@ -81,27 +81,27 @@ struct LayoutBox {
     MarginStrut marginsAtTop, marginsAtBottom;
     bool marginsThrough = false;
 
-    // Natural content height before min/max-height clamping (for scroll extent).
-    // For overflow:auto/scroll elements, scrollHeight = naturalHeight.
-    float naturalHeight = 0;
+    // How far down its flow reaches, margins and all, before min/max-height
+    // clamping: layout's part of naturalHeight.
+    float flowExtent = 0;
 
-    // The horizontal counterpart of naturalHeight: how far this box's content
-    // reaches to the right of its content-box left edge, never less than
-    // contentRect.width. Scrollable overflow in CSS Overflow 3 terms — the
-    // in-flow children's margin boxes, every descendant box that is not clipped
-    // by a scroll container below this one, and the absolutely positioned boxes
-    // whose containing block is this box or lies inside it (fixed boxes still
-    // looking for the viewport are left out). Independent of this box's own
-    // scroll offset. What is not the flow itself counts only past the right
-    // padding, so that for overflow:auto/scroll elements
-    // scrollWidth = naturalWidth + horizontal padding. Computed by the
+    // How far this box's content reaches to the right of its content box's left
+    // edge and down from its top, never less than contentRect's size.
+    // Scrollable overflow in CSS Overflow 3 terms: every descendant box that is
+    // not clipped by a scroll container below this one, and the absolutely
+    // positioned boxes whose containing block is this box or lies inside it
+    // (fixed boxes still looking for the viewport are left out); in a scroll
+    // container the in-flow children's margin boxes too. Independent of this
+    // box's own scroll offset. What is not such a flow counts only past the end
+    // padding, so that scrollWidth = naturalWidth + horizontal padding and
+    // scrollHeight = naturalHeight + vertical padding. Computed by the
     // post-order hit-bounds pass at the end of layoutTree(), so it covers every
     // layout mode (block, flex, grid, table) and the absolute pass.
-    float naturalWidth = 0;
+    float naturalWidth = 0, naturalHeight = 0;
 
     // Pure flow height of the content (line-box stack / block-children
     // extent), BEFORE any explicit height / min-max override — unlike
-    // naturalHeight, which folds contentRect.height in. Table cells center
+    // flowExtent, which folds contentRect.height in. Table cells center
     // their content against this (a height:120px cell with one 20px line
     // must report 20 here, not 120). Negative = not computed (non-block
     // layout paths).

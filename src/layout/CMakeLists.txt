@@ -12,6 +12,7 @@ configure_file(data/hyphen_patterns.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/hyphen_p
 add_library(htmlayout_layout STATIC
     "${CMAKE_CURRENT_BINARY_DIR}/hyphen_patterns.cpp"
     box.cpp
+    subtree_bounds.cpp
     box_rules.cpp
     anchor_place.cpp
     anchor_follow.cpp

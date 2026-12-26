@@ -500,7 +500,7 @@ private:
         }
         applyCalcSizeLimits(node_, naturalH_, fontSize_);
         box.flowHeight = naturalH_;
-        box.naturalHeight = std::max(naturalH_, box.contentRect.height);
+        box.flowExtent = std::max(naturalH_, box.contentRect.height);
 
         // The first row's baseline-aligned item, else its first (Grid §10.6).
         const GridItem* first = nullptr;

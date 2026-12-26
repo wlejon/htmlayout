@@ -22,7 +22,7 @@ struct FlowPlace {
     Rect shown;   // where it was put on the page last
     // What the box holds about its own contents.
     bool inside = false;
-    float naturalHeight = 0.0f;
+    float flowExtent = 0.0f;
     std::vector<LayoutBox::PartBox> partBoxes;
     std::vector<Rect> fragments;
     std::vector<LayoutBox::LineBoxRecord> lineBoxes;
@@ -261,7 +261,7 @@ void layoutAcrossFlows(LayoutNode* node, float availableWidth, TextMetrics& metr
     b.baselineOffset = b.firstBaselineOffset = kNoBaseline;
     b.inlineExtentAbove = b.inlineExtentBelow = -1.0f;
     b.escapedFloats.clear();
-    b.naturalHeight = b.flowHeight = b.contentRect.height;
+    b.flowExtent = b.flowHeight = b.contentRect.height;
 }
 
 bool crossesFlow(const LayoutNode* node) {
@@ -321,7 +321,7 @@ void restoreFlows(LayoutNode* node) {
         }
         if (p->inside) {
             p->inside = false;
-            b.naturalHeight = p->naturalHeight;
+            b.flowExtent = p->flowExtent;
             b.partBoxes = std::move(p->partBoxes);
             b.fragments = std::move(p->fragments);
             b.lineBoxes = std::move(p->lineBoxes);
@@ -377,7 +377,7 @@ void placeFlows(LayoutNode* node) {
         p = &placeOf(node);
         if (p->inside) return;
         p->inside = true;
-        p->naturalHeight = b.naturalHeight;
+        p->flowExtent = b.flowExtent;
         p->partBoxes = b.partBoxes;
         p->fragments = b.fragments;
         p->lineBoxes = b.lineBoxes;
@@ -413,7 +413,7 @@ void placeFlows(LayoutNode* node) {
         }
         if (!text) placeFlows(child);
     }
-    if (p) b.naturalHeight = std::max(height, bottom);
+    if (p) b.flowExtent = std::max(height, bottom);
 }
 
 void noteFlowAround(LayoutNode* node, FlowMode m) {

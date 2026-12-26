@@ -402,7 +402,7 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
                 if (child != legend) child->box.contentRect.y += push;
             const std::string& h = styleVal(node, Prop::Height);
             if ((h.empty() || h == "auto") && !containmentOf(node).size) node->box.contentRect.height += push;
-            node->box.naturalHeight += push;
+            node->box.flowExtent += push;
         }
     }
 }

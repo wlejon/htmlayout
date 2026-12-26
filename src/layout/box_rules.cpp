@@ -42,6 +42,11 @@ static bool overflowBelongsToViewport(const LayoutNode* node) {
     return !overflowStyleClips(parent);
 }
 
+bool isPositionedNode(const LayoutNode* node) {
+    const std::string& p = styleVal(node, Prop::Position);
+    return p == "relative" || p == "absolute" || p == "fixed" || p == "sticky";
+}
+
 bool clipsHitTesting(const LayoutNode* node) {
     if (!overflowStyleClips(node)) return false;
     return !overflowBelongsToViewport(node);

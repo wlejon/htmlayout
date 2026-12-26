@@ -657,7 +657,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     applyCalcSizeHeight(node, fontSize);
 
     // Store natural height before clamping (for scroll extent calculation)
-    node->box.naturalHeight = std::max(cursorY, node->box.contentRect.height);
+    node->box.flowExtent = std::max(cursorY, node->box.contentRect.height);
     // Pure flow height, without the explicit-height fold — table cells
     // center content against this (see LayoutBox::flowHeight).
     node->box.flowHeight = cursorY;
