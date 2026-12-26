@@ -179,7 +179,12 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
     const std::string shaped = applyTextTransform(
         collapsedFlexLineText(content, styleVal(container, Prop::WhiteSpace)), transform,
         transformContextOf(text, transform));
-    text->box.contentRect.width = metrics.measureWidth(shaped, fontFamily, fontSize, fontWeight);
+    const float letters = resolveLength(styleVal(container, Prop::LetterSpacing), 0, fontSize);
+    const float words = resolveLength(styleVal(container, Prop::WordSpacing), 0, fontSize);
+    const auto measure = [&](const std::string& s) {
+        return measureRunWidth(s, fontFamily, fontSize, fontWeight, metrics, letters, words);
+    };
+    text->box.contentRect.width = measure(shaped);
     text->box.contentRect.height =
         resolveLineHeight(styleVal(container, Prop::LineHeight), fontSize, fontFamily, fontWeight, metrics);
     if (!widestWord) return true;
@@ -190,7 +195,7 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
         if (!std::isspace(static_cast<unsigned char>(c))) {
             word += c;
         } else if (!word.empty()) {
-            *widestWord = std::max(*widestWord, metrics.measureWidth(word, fontFamily, fontSize, fontWeight));
+            *widestWord = std::max(*widestWord, measure(word));
             word.clear();
         }
     }
@@ -218,7 +223,9 @@ float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, flo
                                                   transformContextOf(text, transform));
     const auto lines = breakTextIntoRuns(shaped, whole ? std::max(width, natural) + 1.0f : width, fontFamily, fontSize, fontWeight, ws, metrics,
                                          styleVal(container, Prop::OverflowWrap),
-                                         styleVal(container, Prop::WordBreak));
+                                         styleVal(container, Prop::WordBreak),
+                                         resolveLength(styleVal(container, Prop::LetterSpacing), 0, fontSize),
+                                         resolveLength(styleVal(container, Prop::WordSpacing), 0, fontSize));
     if (lines.empty()) return lineH;
     float y = 0;
     for (const auto& l : lines) {
