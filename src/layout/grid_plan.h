@@ -27,6 +27,7 @@ struct GridItem {
     bool text = false;           // an anonymous item: a text node of the container's own
     bool fresh = false;          // laid out by this visit of the container
     float textW = 0, textMin = 0;   // its one line, and its widest word
+    float rowWidth = -1;         // the content width its ratio gives it from its rows, once they are known
     float shim = 0;              // what baseline alignment puts above it
     bool baseline() const { return align.at == "baseline"; }
 };

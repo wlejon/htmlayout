@@ -122,9 +122,14 @@ float measureOuterHeight(const FlexItem& item, float containerWidth, TextMetrics
         // Or the last pass, which is no answer to this question either.
         n->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
     }
+    // Under a flex-basis the height it sets only holds its automatic minimum:
+    // a child that is a share of that height is no higher than its contents.
+    const bool asAuto = item.colAutoMinPending && item.minCap > item.flexBasis && item.flexBasis >= 0 && hasPercentHeightChild(n);
     n->overrideContentWidth = item.columnWidth;
+    if (asAuto) n->overrideContentHeight = LayoutNode::kHeightAsAuto;
     layoutNode(n, containerWidth, metrics);
     n->overrideContentWidth = -1.0f;
+    if (asAuto) n->overrideContentHeight = -1.0f;
     n->measuredAtW = containerWidth;
     n->measuredOuterMain = n->box.fullHeight();
     return n->measuredOuterMain;
@@ -316,6 +321,19 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
                         : ratioHeldWidth(child, item.minMain - item.edgesH, item.edgesH, item.edgesV, fs) + item.edgesH;
             }
         }
+        // Beside a basis of its own, the least a ratio's item is still counts
+        // what its cross size makes of it.
+        else if (item.flexBasis >= 0 && isRow && minMainAuto && isAuto(size)) {
+            if (const PreferredRatio ratio = preferredRatio(child)) {
+                FlexItem sized = item;
+                sized.flexBasis = -1.0f;
+                const float cross = childAvailableHeight > 0 ? childAvailableHeight : node->box.contentRect.height;
+                sizeByRatio(node, sized, isRow, ratio, mainAvailable, cross, fs, minMainAuto);
+                float least = std::max(item.minMain, sized.flexBasis);
+                if (item.maxMain >= 0) least = std::min(least, item.maxMain);
+                item.minMain = least;
+            }
+        }
         if (!isRow) item.columnWidth = fittedColumnWidth(node, item, containerMain, fontSize, metrics);
         items.push_back(item);
     }
@@ -339,7 +357,7 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
             const bool raises = item.colAutoMinPending && (item.minCap < 0 || item.minCap > item.flexBasis);
             if (columnAutoHeight && raises && !item.node->isTextNode()) {
                 settleMinimum(measureOuterHeight(item, containerMain, metrics));
-            } else if (raises && item.minCap < 0 && !item.node->isTextNode() && hasPercentHeightChild(item.node)) {
+            } else if (raises && !item.node->isTextNode() && hasPercentHeightChild(item.node)) {
                 // Laid out at its size, a child that is a share of that would
                 // count as contents: those are measured with no height given.
                 settleMinimum(measureOuterHeight(item, containerMain, metrics));

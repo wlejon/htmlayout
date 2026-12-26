@@ -136,8 +136,11 @@ GridPlan planGrid(LayoutNode* node, float fontSize, const GridRoom& room, TextMe
         };
         item.justify = eitherAuto(Prop::MarginLeft, Prop::MarginRight)
             ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::JustifySelf), justifyItems, media || fromHeight);
+        // One with neither size that is not stretched across is as high as its
+        // rows, and as wide as that makes it.
+        const bool fromRows = ratio && item.justify.at != "stretch" && isAuto(styleVal(child, Prop::Width)) && !fromHeight;
         item.align = eitherAuto(Prop::MarginTop, Prop::MarginBottom)
-            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::AlignSelf), alignItems, media || ratio);
+            ? Alignment{"start", false} : selfAlignment(styleVal(child, Prop::AlignSelf), alignItems, media || (ratio && !fromRows));
         const PlacementValues at = placementValues(child);
         item.place.col = resolvePlacement(at.colStart, at.colEnd, columnLines);
         item.place.row = resolvePlacement(at.rowStart, at.rowEnd, rowLines);
@@ -223,7 +226,8 @@ std::vector<TrackItem> columnItems(const GridPlan& plan, float parentFontSize, T
             return lo >= 0 ? std::max(v, lo) : v;
         };
         const std::string& width = styleVal(n, Prop::Width);
-        const float set = width == "fit-content" ? -1.0f : outerOf(Prop::Width);
+        const float set = item.rowWidth >= 0 ? item.rowWidth + inner + margins
+            : width == "fit-content" ? -1.0f : outerOf(Prop::Width);
         if (set >= 0) {
             t.minContent = t.maxContent = t.minimum = held(set);
         } else {

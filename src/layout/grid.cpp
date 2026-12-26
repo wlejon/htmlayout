@@ -149,6 +149,12 @@ public:
         for (GridItem& item : plan_.items) layoutAtColumn(item);
         shimBaselines();
         sizeRows(room.rowGap);
+        if (widthsFromRows()) {
+            sizeColumns(room.columnGap);
+            for (GridItem& item : plan_.items) layoutAtColumn(item);
+            shimBaselines();
+            sizeRows(room.rowGap);
+        }
         for (GridItem& item : plan_.items) place(item);
         finish();
     }
@@ -254,7 +260,7 @@ private:
         float ownW = 0.0f, ownH = 0.0f;
         if (autoW && item.justify.at != "stretch" && !isTableDisplay(d) &&
             !n->intrinsicSize(ownW, ownH, areaW))
-            n->overrideContentWidth = fitItemWidth(n, areaW, fontSize_, metrics_);
+            n->overrideContentWidth = item.rowWidth >= 0 ? item.rowWidth : fitItemWidth(n, areaW, fontSize_, metrics_);
         if (autoW && item.justify.at == "stretch" && isTableDisplay(d)) {
             const TableEdges edges = tableEdges(n, areaW, fontSize_);
             const Edges margin = resolveEdges(n, kMarginProps, areaW, fontSize_);
@@ -393,6 +399,35 @@ private:
         }
         const float room = height_ >= 0 ? height_ : finalH_;
         used.starts = placeTracks(align, used.sizes, plan_.emptyRows, room, gap, false);
+    }
+
+    // An item with a ratio and neither size, stretched down its rows and not
+    // across its columns, has its width from its height (Grid §6.2). Whether
+    // there are any whose width that changes: the columns are sized again.
+    bool widthsFromRows() {
+        bool any = false;
+        for (GridItem& item : plan_.items) {
+            LayoutNode* n = item.node;
+            if (item.text || item.justify.at == "stretch" || item.align.at != "stretch" || n->hasIntrinsicRatio() ||
+                !isAuto(styleVal(n, Prop::Width)) || !isAuto(styleVal(n, Prop::Height)))
+                continue;
+            const PreferredRatio ratio = preferredRatio(n);
+            if (!ratio) continue;
+            const LayoutBox& b = n->box;
+            const float areaW = spanOf(item.place.col, plan_.used.columns).size;
+            const float w = ratio.width(stretchedHeight(n, spanOf(item.place.row, plan_.used.rows).size), edgesH(b), edgesV(b));
+            item.rowWidth = clampToMinMax(n, w, Prop::MinWidth, Prop::MaxWidth, areaW, edgesH(b), fontSize_);
+            // Held to another width, it is as high as that makes it.
+            if (std::abs(item.rowWidth - w) > 0.01f) item.align.at = "start";
+            any |= std::abs(item.rowWidth - b.contentRect.width) > 0.01f;
+        }
+        return any;
+    }
+
+    float stretchedHeight(const LayoutNode* n, float areaH) const {
+        const float edges = edgesV(n->box);
+        return std::max(0.0f, clampToMinMax(n, areaH - n->box.margin.top - n->box.margin.bottom - edges,
+                                            Prop::MinHeight, Prop::MaxHeight, areaH, edges, fontSize_));
     }
 
     void stretchDown(GridItem& item, float areaW, float areaH) {
