@@ -99,7 +99,9 @@ private:
     float contribution(const TrackItem& it, Step step) const {
         switch (step) {
             case Step::Minimum:
-                if (axis_.constraint != SizeConstraint::None)
+                // (§12.5.1 has this of a min-content constraint too; browsers
+                // take the plain minimum there.)
+                if (axis_.constraint == SizeConstraint::MaxContent)
                     return std::max(minimumOf(it), std::min(it.minContent, fixedRoom(it, true)));
                 return minimumOf(it);
             case Step::ContentMin:
