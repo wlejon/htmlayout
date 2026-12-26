@@ -231,12 +231,12 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         flow = {};
     };
     // The last margins reach the block's own bottom one, where nothing holds
-    // them in; or they are part of its height.
+    // them in; or they are part of its height. From a height the ratio gives
+    // they are neither.
     auto closeFlow = [&]() {
         if (flow.open) node->box.marginsAtTop = flow.margins;
-        else if (!bottomHeld && !flow.cleared && setHeight < 0.0f && aspectRatioCBH < 0.0f)
-            node->box.marginsAtBottom = flow.margins;
-        else cursorY += flow.margins.sum();
+        else if (bottomHeld || flow.cleared || setHeight >= 0.0f) cursorY += flow.margins.sum();
+        else if (aspectRatioCBH < 0.0f) node->box.marginsAtBottom = flow.margins;
     };
     // The floats of the blocks around, about this one's content box.
     auto floatsAround = [&]() {

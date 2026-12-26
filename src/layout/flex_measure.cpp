@@ -360,4 +360,48 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
     }
 }
 
+float wrappedColumnsWidth(LayoutNode* node, float widest, TextMetrics& metrics) {
+    const std::string& display = styleVal(node, Prop::Display);
+    if (display != "flex" && display != "inline-flex") return -1.0f;
+    if (!styleVal(node, Prop::FlexDirection).starts_with("column")) return -1.0f;
+    const std::string& wrap = styleVal(node, Prop::FlexWrap);
+    if (wrap.empty() || wrap == "nowrap") return -1.0f;
+
+    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
+    if (fontSize <= 0) fontSize = 16.0f;
+    const Edges p = resolveEdges(node, kPaddingProps, 0.0f, fontSize), b = resolveBorders(node, 0.0f, fontSize);
+    const float edges = styleVal(node, Prop::BoxSizing) == "border-box" ? p.top + p.bottom + b.top + b.bottom : 0.0f;
+    // A content height that is a length: percentages count as auto here.
+    const auto lengthOf = [&](Prop prop) {
+        const std::string& v = styleVal(node, prop);
+        if (isAuto(v) || v == "none" || v.find('%') != std::string::npos || isIntrinsicSizingKeyword(v)) return -1.0f;
+        return std::max(0.0f, resolveLength(v, 0.0f, fontSize) - edges);
+    };
+    const float height = lengthOf(Prop::Height), most = lengthOf(Prop::MaxHeight);
+    float room = height < 0 ? most : most < 0 ? height : std::min(height, most);
+    if (room < 0) return -1.0f;
+    room = std::max(room, lengthOf(Prop::MinHeight));
+
+    std::vector<FlexItem> items;
+    measureFlexItems(node, /*isRow=*/false, fontSize, widest, height < 0 ? widest : room, height < 0 ? 0.0f : room,
+                     /*columnAutoHeight=*/height < 0, metrics, items);
+    const float rowGap = resolveLength(styleVal(node, Prop::RowGap), height < 0 ? 0.0f : room, fontSize);
+    const std::vector<FlexLine> lines =
+        breakFlexLines(items, room, rowGap, /*isRow=*/false, wrap.find("balance") != std::string::npos);
+    float width = lines.empty() ? 0.0f
+        : resolveLength(styleVal(node, Prop::ColumnGap), 0.0f, fontSize) * static_cast<float>(lines.size() - 1);
+    for (const FlexLine& line : lines) {
+        float across = 0.0f;
+        for (const FlexItem* item : line.items)
+            across = std::max(across, item->node->isTextNode()
+                                          ? item->node->box.contentRect.width
+                                          : widthContribution(item->node, fontSize, /*maxContent=*/true, metrics));
+        width += across;
+    }
+    // The items stand as they were measured: whatever holds them is laid out
+    // again, though it be asked for the width it had.
+    for (LayoutNode* n = node; n; n = n->parent()) n->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+    return width;
+}
+
 } // namespace htmlayout::layout

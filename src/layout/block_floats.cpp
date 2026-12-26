@@ -24,14 +24,7 @@ using layout::styleVal;
 // between the float edges instead of overlapping them.
 bool nodeEstablishesBFC(LayoutNode* node) {
     if (!node->parent()) return true; // root element: the initial BFC
-    auto& style = node->computedStyle();
-    const std::string& ov = styleVal(node, Prop::Overflow);
-    const std::string& ovx = styleVal(node, Prop::OverflowX);
-    const std::string& ovy = styleVal(node, Prop::OverflowY);
-    if ((ov != "visible" && !ov.empty()) ||
-        (ovx != "visible" && !ovx.empty()) ||
-        (ovy != "visible" && !ovy.empty()))
-        return true;
+    if (isScrollContainer(node)) return true;   // (clipping alone does not)
     const std::string& disp = styleVal(node, Prop::Display);
     if (isAtomicInlineDisplay(disp) || disp == "flex" || disp == "grid" || disp == "flow-root" ||
         disp == "table-cell" || disp == "table-caption" ||

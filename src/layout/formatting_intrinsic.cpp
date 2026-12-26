@@ -254,6 +254,7 @@ float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     float w = containedWidth(node);
     if (w < 0.0f) {
         w = computeMaxContentWidthImpl(node, metrics);
+        w = std::max(w, wrappedColumnsWidth(node, w, metrics));
         if (partStylesInUse()) w += partIntrinsicExtra(node, w, /*wholeText=*/true, metrics);
         if (w > 0.0f) w += spacesInMaxContent(node, metrics);
     }
@@ -290,10 +291,35 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
                                    std::max(0.0f, available)));
 }
 
+// The content height a container sets as a length; negative for any other.
+static float lengthHeight(const LayoutNode* container, float fontSize) {
+    const std::string& height = styleVal(container, Prop::Height);
+    if (height.empty() || height == "auto" || height.find('%') != std::string::npos || isIntrinsicSizingKeyword(height))
+        return -1.0f;
+    float h = resolveLength(height, 0.0f, fontSize);
+    if (styleVal(container, Prop::BoxSizing) == "border-box") {
+        const Edges p = resolveEdges(container, kPaddingProps, 0.0f, fontSize), b = resolveBorders(container, 0.0f, fontSize);
+        h -= p.top + p.bottom + b.top + b.bottom;
+    }
+    return std::max(0.0f, h);
+}
+
+// The content width a child has through its ratio from a height that is a share
+// of the one its container sets; negative for any other.
+static float sharedHeightRatioWidth(const LayoutNode* child, float parentFontSize, float edgesH, float edgesV, float fontSize) {
+    const std::string& share = styleVal(child, Prop::Height);
+    if (share.find('%') == std::string::npos || !child->parent() || child->hasIntrinsicRatio()) return -1.0f;
+    const PreferredRatio ratio = preferredRatio(child);
+    const float room = ratio ? lengthHeight(child->parent(), parentFontSize) : -1.0f;
+    if (room < 0.0f) return -1.0f;
+    const float edges = styleVal(child, Prop::BoxSizing) == "border-box" ? edgesV : 0.0f;
+    return ratio.width(std::max(0.0f, resolveLength(share, room, fontSize) - edges), edgesH, edgesV);
+}
+
 // What an in-flow child adds to its container's intrinsic width (CSS Sizing 3
 // §5.2): its outer size at its min-content or max-content width, or at the
 // width it sets, held by its min-width and max-width.
-static float widthContribution(LayoutNode* child, float parentFontSize, bool maxContent, TextMetrics& metrics) {
+float widthContribution(LayoutNode* child, float parentFontSize, bool maxContent, TextMetrics& metrics) {
     float fs = resolveLength(styleVal(child, Prop::FontSize), parentFontSize, parentFontSize);
     if (fs <= 0) fs = parentFontSize;
     const float padding = resolveLength(styleVal(child, Prop::PaddingLeft), 0, fs) +
@@ -335,7 +361,10 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
         size = nothing ? 0.0f : content(maxContent);
         if (!nothing && preferredRatio(child)) {
             const Edges p = resolveEdges(child, kPaddingProps, 0.0f, fs);
-            size = ratioHeldWidth(child, size, edges, p.top + p.bottom + border.top + border.bottom, fs, /*percentages=*/false);
+            const float edgesV = p.top + p.bottom + border.top + border.bottom;
+            if (const float w = sharedHeightRatioWidth(child, parentFontSize, edges, edgesV, fs); w >= 0.0f)
+                size = hasAutomaticMinimum(child, Prop::MinWidth) ? std::max(content(false), w) : w;
+            size = ratioHeldWidth(child, size, edges, edgesV, fs, /*percentages=*/false);
         }
         size += edges;
     }
@@ -349,9 +378,8 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
 // sets as a length and that has its width through its ratio; negative for any
 // other.
 static float stretchedRatioWidth(const LayoutNode* container, const LayoutNode* item, float fontSize) {
-    const std::string& height = styleVal(container, Prop::Height);
-    if (height.empty() || height == "auto" || height.find('%') != std::string::npos || isIntrinsicSizingKeyword(height))
-        return -1.0f;
+    const float room = lengthHeight(container, fontSize);
+    if (room < 0.0f) return -1.0f;
     const std::string& width = styleVal(item, Prop::Width);
     if ((!width.empty() && width != "auto") || item->isTextNode() || item->hasIntrinsicRatio() ||
         !flexItemStretches(item, styleVal(container, Prop::AlignItems), /*isRow=*/true))
@@ -360,11 +388,6 @@ static float stretchedRatioWidth(const LayoutNode* container, const LayoutNode* 
     if (!ratio) return -1.0f;
     float fs = resolveLength(styleVal(item, Prop::FontSize), fontSize, fontSize);
     if (fs <= 0) fs = fontSize;
-    float room = resolveLength(height, 0.0f, fontSize);
-    if (styleVal(container, Prop::BoxSizing) == "border-box") {
-        const Edges p = resolveEdges(container, kPaddingProps, 0.0f, fontSize), b = resolveBorders(container, 0.0f, fontSize);
-        room -= p.top + p.bottom + b.top + b.bottom;
-    }
     const Edges p = resolveEdges(item, kPaddingProps, 0.0f, fs), b = resolveBorders(item, 0.0f, fs);
     const Edges m = resolveEdges(item, kMarginProps, 0.0f, fs);
     const float edgesH = p.left + p.right + b.left + b.right, edgesV = p.top + p.bottom + b.top + b.bottom;

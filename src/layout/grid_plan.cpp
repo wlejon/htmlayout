@@ -227,8 +227,13 @@ std::vector<TrackItem> columnItems(const GridPlan& plan, float parentFontSize, T
         if (set >= 0) {
             t.minContent = t.maxContent = t.minimum = held(set);
         } else {
-            t.minContent = held(computeMinContentWidth(n, metrics) + inner + margins);
-            t.maxContent = held(computeMaxContentWidth(n, metrics) + inner + margins);
+            // (No less than a ratio makes of the least height.)
+            const float edgesV = p.top + p.bottom + b.top + b.bottom;
+            const auto outer = [&](float content) {
+                return held(std::max(content, ratioHeldWidth(n, content, inner, edgesV, fs, /*percentages=*/false)) + inner + margins);
+            };
+            t.minContent = outer(computeMinContentWidth(n, metrics));
+            t.maxContent = outer(computeMaxContentWidth(n, metrics));
             t.automaticMinimum = isAuto(styleVal(n, Prop::MinWidth)) && !scrollsInline(n);
             t.minimum = std::max(lo, margins + inner);
             if (isCompressible(n, Prop::Width, Prop::MaxWidth)) {

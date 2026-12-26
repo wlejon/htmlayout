@@ -122,6 +122,15 @@ bool raiseColumnMinimums(FlexLine& line);
 // `balance` takes as few lines, and the shortest that so many can be.
 std::vector<FlexLine> breakFlexLines(std::vector<FlexItem>& items, float room, float gapMain, bool isRow, bool balance);
 
+// The max-content width of a wrapping column that has a height or a max-height
+// to break its lines at: its lines side by side, each as wide as its widest
+// item. `widest` is the widest of them all. Negative for any other box.
+float wrappedColumnsWidth(LayoutNode* node, float widest, TextMetrics& metrics);
+
+// What an in-flow child adds to its container's min-content or max-content
+// width (formatting_intrinsic.cpp).
+float widthContribution(LayoutNode* child, float parentFontSize, bool maxContent, TextMetrics& metrics);
+
 // The same for a column's item, stretched to the width of a line that was not
 // known when it was laid out.
 void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metrics);
