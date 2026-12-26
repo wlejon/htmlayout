@@ -97,7 +97,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // handed in as availableWidth by table.cpp's final layout pass. Flow as
     // width:auto so inline content (text-align, centering) positions against
     // the real span: a colspan cell is much wider than its specified width.
-    if (specifiedWidth >= 0.0f && styleVal(node, Prop::Display) == "table-cell")
+    // So are its min-width and max-width.
+    const bool isCell = styleVal(node, Prop::Display) == "table-cell";
+    if (specifiedWidth >= 0.0f && isCell)
         specifiedWidth = -1.0f;
     float contentWidth;
     if (specifiedWidth == SIZING_MIN_CONTENT) {
@@ -150,7 +152,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         }
     }
 
-    contentWidth = holdWidth(node, contentWidth, availableWidth, fontSize, metrics);
+    if (!isCell) contentWidth = holdWidth(node, contentWidth, availableWidth, fontSize, metrics);
 
     // Flex-item override: the flex algorithm already resolved (and min/max-
     // clamped) the used main size; honor it over the style width so children

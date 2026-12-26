@@ -208,6 +208,19 @@ void testWidths() {
     checkBox("a cell's min-width", limited, {0, 0, 40, 10});
     checkBox("the rest goes to the column without a width", other, {40, 0, 110, 10});
 
+    // A cell's max-width is for its column alone: what is in the cell has all
+    // of the column, and a cell held to nothing takes the room that is left.
+    Page r;
+    TNode& wide = r.add(&r.root, "table", {{"width", "200px"}});
+    TNode& line = r.add(&wide, "table-row", {});
+    TNode& held = r.cell(line, "300px", "10px", {{"width", "99%"}, {"max-width", "0"}});
+    TNode& full = r.add(&held, "block", {{"height", "5px"}});
+    TNode& last = r.cell(line, "50px", "10px");
+    r.lay();
+    checkBox("a cell with max-width: 0", held, {0, 0, 150, 15});
+    checkBox("beside another", last, {150, 0, 50, 15});
+    check(near(full.box.fullWidth(), 150), "and what is in it has the whole column");
+
     Page q;
     TNode& empty = q.add(&q.root, "table", {{"border-spacing", "10px"}});
     q.add(&empty, "table-column", {{"width", "50px"}});

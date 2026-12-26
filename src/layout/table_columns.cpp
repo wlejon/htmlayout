@@ -55,7 +55,11 @@ CellMeasure measureCell(const TableStructure& ts, const CellInfo& ci, TextMetric
     CellMeasure m;
     m.min = computeMinContentWidth(cell, metrics) + edges;
     float wanted = width >= 0.0f ? width : computeMaxContentWidth(cell, metrics) + edges;
-    if (hi >= 0.0f) wanted = std::min(wanted, hi);
+    if (hi >= 0.0f) {
+        // `max-width: 0` on a cell with a long name: it takes what room is left.
+        wanted = std::min(wanted, hi);
+        m.min = std::min(m.min, hi);
+    }
     m.min = std::max(m.min, lo);
     if (!real && width >= 0.0f) m.min = std::max(wanted, lo);
     m.max = std::max(m.min, wanted);
