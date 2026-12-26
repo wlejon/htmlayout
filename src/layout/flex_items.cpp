@@ -29,6 +29,9 @@ bool hasPercentHeightChild(LayoutNode* n) {
         if (child->isTextNode()) continue;
         for (Prop p : {Prop::Height, Prop::MinHeight, Prop::MaxHeight})
             if (styleVal(child, p).find('%') != std::string::npos) return true;
+        if (styleVal(child, Prop::Position) == "relative" && (styleVal(child, Prop::Top).find('%') != std::string::npos ||
+                                                              styleVal(child, Prop::Bottom).find('%') != std::string::npos))
+            return true;
     }
     return false;
 }

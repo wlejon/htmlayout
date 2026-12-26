@@ -58,7 +58,8 @@ inline float flexItemMarginMain(const FlexItem& item, bool isRow) {
 // Whether align-items or the item's align-self stretches it over its line: not
 // one with a cross size of its own (a percentage of an indefinite height is
 // none) or an auto margin beside it.
-// Whether a child's height, or a limit of it, is a share of this box's.
+// Whether a child's height, a limit of it, or how far it is moved is a share of
+// this box's height.
 bool hasPercentHeightChild(LayoutNode* n);
 bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow);
 

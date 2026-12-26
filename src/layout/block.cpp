@@ -412,7 +412,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // `auto`, that pass has nothing else to place the box against.
         if (childPos == "absolute" || childPos == "fixed") {
             if (pendingInline.empty()) {
-                child->staticPosX = 0.0f;
+                // (An inline box would start a line here, beside the floats.)
+                const bool startsLine = !floats.empty() && styleVal(child, Prop::WasInline) == "1" &&
+                                        styleVal(node, Prop::Direction) != "rtl";
+                child->staticPosX = startsLine ? getAvailableAtY(nextY(), 0.0f).first : 0.0f;
                 child->staticPosY = nextY();
                 child->staticPosPass = currentLayoutPass();
             } else {
