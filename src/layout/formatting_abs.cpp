@@ -9,6 +9,7 @@
 #include "layout/replaced_size.h"
 #include "layout/style_util.h"
 #include "layout/style_cache.h"
+#include "layout/table.h"
 #include <algorithm>
 #include <optional>
 #include <string>
@@ -129,7 +130,7 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     const bool alignedY = isAligned(alignY, top && bottom, Prop::MarginTop, Prop::MarginBottom);
     // A table is its content's size unless it is told to stretch.
     const std::string& display = styleVal(child, Prop::Display);
-    const bool table = display == "table" || display == "inline-table";
+    const bool table = isTableDisplay(display);
     const bool shrinkX = (byCaller ? byCaller->x : alignedX) || (table && alignX.at != css::SelfAlign::Stretch);
     const bool shrinkY = (byCaller ? byCaller->y : alignedY) || (table && alignY.at != css::SelfAlign::Stretch);
 
@@ -168,9 +169,11 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     // in-flow pass skips absolute/fixed children, so their box holds no resolved
     // edges at this point.
     const Edges margins = resolveEdges(child, kMarginProps, cbWidth, fontSize);
-    const Edges paddings = resolveEdges(child, kPaddingProps, cbWidth, fontSize);
-    const Edges borders = table && styleVal(child, Prop::BorderCollapse) == "collapse"
-                              ? Edges{} : resolveBorders(child, cbWidth, fontSize);
+    const TableEdges around = table ? tableEdges(child, cbWidth, fontSize)
+                                    : TableEdges{resolveEdges(child, kPaddingProps, cbWidth, fontSize),
+                                                 resolveBorders(child, cbWidth, fontSize)};
+    const Edges& paddings = around.padding;
+    const Edges& borders = around.border;
     float layoutW = cbWidth;
     float overrideW = -1.0f;        // the content width, where it is settled here
     bool exactW = false, exactH = false;   // a stretched size that fills what the offsets leave

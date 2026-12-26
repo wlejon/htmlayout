@@ -137,13 +137,46 @@ void testHeights() {
     checkBox("min-height", table, {0, 0, 50, 80});
 }
 
+// Captions stand outside the border and are as wide as it.
+void testCaptions() {
+    printf("--- tables: captions ---\n");
+    Page p;
+    TNode& table = p.add(&p.root, "table", {{"border-top-width", "4px"}, {"border-right-width", "4px"},
+                                            {"border-bottom-width", "4px"}, {"border-left-width", "4px"},
+                                            {"border-top-style", "solid"}, {"border-right-style", "solid"},
+                                            {"border-bottom-style", "solid"}, {"border-left-style", "solid"}});
+    TNode& above = p.add(&table, "table-caption", {{"height", "10px"}});
+    TNode& below = p.add(&table, "table-caption", {{"height", "5px"}, {"caption-side", "bottom"}});
+    TNode& row = p.add(&table, "table-row", {});
+    p.cell(row, "50px", "20px");
+    p.lay();
+    checkBox("a caption above", above, {-4, -4, 58, 10});
+    checkBox("a caption below", below, {-4, 34, 58, 5});
+    checkBox("the row between the borders", row, {0, 10, 50, 20});
+    check(table.box.captionsAbove == 10.0f && table.box.captionsBelow == 5.0f, "the border is around the grid");
+}
+
+// From right to left what does not fit reaches out to the left.
+void testRightToLeft() {
+    printf("--- tables: right to left ---\n");
+    Page p;
+    TNode& around = p.add(&p.root, "block", {{"direction", "rtl"}, {"width", "65px"}});
+    TNode& narrow = p.add(&around, "table", {{"width", "40px"}});
+    TNode& wide = p.add(&around, "table", {{"width", "90px"}});
+    TNode& block = p.add(&around, "block", {{"width", "70px"}, {"height", "5px"}});
+    p.lay();
+    checkBox("a narrow table is at the right", narrow, {25, 0, 40, 0});
+    checkBox("a wide one reaches out", wide, {-25, 0, 90, 0});
+    checkBox("so does a block", block, {-5, 0, 70, 5});
+}
+
 void testPercentages() {
     printf("--- tables: percentages ---\n");
     Page p;
     TNode& table = p.add(&p.root, "table", {});
     TNode& row = p.add(&table, "table-row", {{"height", "60px"}});
     TNode& half = p.cell(row, "50px", "10px", {{"width", "25%"}});
-    TNode& rest = p.cell(row, "30px", "10px");
+    TNode& rest = p.cell(row, "30px", "10px", {{"height", "30px"}});
     TNode& tall = p.add(&rest, "block", {{"height", "100%"}, {"width", "5px"}});
     rest.childNodes.erase(rest.childNodes.begin());
     p.lay();
@@ -231,7 +264,7 @@ void testWidths() {
     TNode& empty = q.add(&q.root, "table", {{"border-spacing", "10px"}});
     q.add(&empty, "table-column", {{"width", "50px"}});
     q.lay();
-    checkBox("a table with nothing in it", empty, {0, 0, 0, 0});
+    checkBox("a table with a column alone", empty, {0, 0, 70, 0});
 }
 
 void testLoose() {
@@ -292,6 +325,8 @@ void testBaselines() {
 
 void testTables() {
     testHeights();
+    testCaptions();
+    testRightToLeft();
     testPercentages();
     testTracks();
     testWidths();

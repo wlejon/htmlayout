@@ -602,6 +602,8 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                 if (plan.gaps > 0) gap = extraSpace / static_cast<float>(plan.gaps);
                 else if (direction == "rtl") xOffset = extraSpace;
             }
+        } else if (direction == "rtl") {
+            xOffset = extraSpace;   // what does not fit reaches out at the end, however aligned
         }
         float cursorX = line.left + indent + xOffset - line.hangLeft;
 

@@ -28,14 +28,19 @@ bool shareOut(Items& items, float extra, Takes takes, Weight weight, Add add) {
 // returns what remains.
 template <typename Item>
 float growToPercents(std::span<Item> items, float extra, float whole) {
-    const auto room = [&](size_t i) {
-        return items[i].percent >= 0.0f ? std::max(0.0f, items[i].percent * whole - items[i].height) : 0.0f;
-    };
-    float wanted = 0.0f;
-    for (size_t i = 0; i < items.size(); i++) wanted += room(i);
+    // (No more than all of it together: the first ones have theirs.)
+    std::vector<float> room(items.size(), 0.0f);
+    float left = 1.0f, wanted = 0.0f;
+    for (size_t i = 0; i < items.size(); i++) {
+        if (items[i].percent < 0.0f) continue;
+        const float percent = std::min(items[i].percent, left);
+        left -= percent;
+        room[i] = std::max(0.0f, percent * whole - items[i].height);
+        wanted += room[i];
+    }
     if (wanted <= 0.0f) return extra;
     const float given = std::min(extra, wanted);
-    for (size_t i = 0; i < items.size(); i++) items[i].height += given * (room(i) / wanted);
+    for (size_t i = 0; i < items.size(); i++) items[i].height += given * (room[i] / wanted);
     return extra - given;
 }
 

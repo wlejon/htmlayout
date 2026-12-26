@@ -61,6 +61,7 @@ add_library(htmlayout_layout STATIC
     formatting_context.cpp
     formatting_intrinsic.cpp
     formatting_abs.cpp
+    used_width.cpp
     style_cache.cpp
     math/math_font.cpp
     math/math_operators.cpp

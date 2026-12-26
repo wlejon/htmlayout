@@ -81,11 +81,18 @@ struct TableSection {
     size_t firstRow = 0, rowCount = 0;
 };
 
+// A row group without rows, and the row it would be followed by.
+struct EmptyGroup {
+    LayoutNode* node = nullptr;
+    size_t before = 0;
+};
+
 // The cell grid, and what is asked of its columns. Built once and shared by
 // layoutTable() and the intrinsic width queries so both always agree.
 struct TableStructure {
     float fontSize = 16.0f;
     bool collapse = false;
+    bool rtl = false;      // the first column is the one at the right
     Edges borderWidth{};   // the table's own computed border widths
     Edges collapseInset{}; // outer half of the collapsed edge borders
     float borderSpacingH = 0;
@@ -96,6 +103,7 @@ struct TableStructure {
     std::vector<LayoutNode*> captions;
     std::vector<RowGroup> rowGroups;
     std::vector<TableSection> sections;
+    std::vector<EmptyGroup> emptyGroups;
     std::vector<ColInfo> colInfos;
     std::vector<LayoutNode*> colGroups; // for box assignment
     std::vector<CellInfo> cellInfos;
@@ -120,6 +128,8 @@ void cellSharedHalfBorders(const TableStructure& ts, LayoutNode* cell,
 
 float cellPadBorderH(const TableStructure& ts, const CellInfo& ci);
 
+// The parts and the grid, the columns not measured.
+TableStructure collectTableStructure(LayoutNode* node, float availableWidth);
 TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
                                    TextMetrics& metrics);
 

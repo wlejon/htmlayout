@@ -107,6 +107,10 @@ struct LayoutBox {
     // layout paths).
     float flowHeight = -1.0f;
 
+    // A table's captions stand above and below what its border and background
+    // go around, inside its box: how high they are.
+    float captionsAbove = 0.0f, captionsBelow = 0.0f;
+
     // Whether text content was truncated: by overflow (text-overflow: ellipsis,
     // on inline boxes), or — on a block container — by line-clamp cutting
     // lines off after the clamp point.
@@ -362,8 +366,10 @@ struct LayoutNode {
     // -1 means "no override". The flex container resets it after layout.
     float overrideContentWidth = -1.0f;
     // And its content height, where that is not what its own height says: a
-    // column's item that has flexed, or one stretched to nothing.
+    // column's item that has flexed, or one stretched to nothing. kHeightAsAuto
+    // where its own height is the parent's to add (a table's cell).
     float overrideContentHeight = -1.0f;
+    static constexpr float kHeightAsAuto = -2.0f;
 
     // The floats of the blocks around this one that reach into it, about its
     // border box's top left: its lines keep clear of them. An input of its

@@ -1,4 +1,5 @@
 #include "layout/table_structure.h"
+#include "layout/table.h"
 #include "css/properties.h"
 #include "layout/formatting_context.h"
 #include "layout/style_util.h"
@@ -119,6 +120,7 @@ void addColumns(TableStructure& ts, LayoutNode* colNode, LayoutNode* groupNode) 
 void collectParts(TableStructure& ts, LayoutNode* table) {
     std::vector<TableRow> headerRows, bodyRows, footerRows;
     std::vector<LayoutNode*> groupNodes;
+    std::vector<EmptyGroup> emptyHeader, emptyBodies, emptyFooter;
     const LayoutNode* header = nullptr;
     const LayoutNode* footer = nullptr;
     LooseRow loose;
@@ -152,8 +154,7 @@ void collectParts(TableStructure& ts, LayoutNode* table) {
             if (rows.size() > before) {
                 groupNodes.push_back(child);
             } else {
-                child->box = LayoutBox{};
-                child->lastLayoutPass = currentLayoutPass();
+                (child == header ? emptyHeader : child == footer ? emptyFooter : emptyBodies).push_back({child, before});
             }
         } else if (d == "table-column-group") {
             ts.colGroups.push_back(child);
@@ -182,6 +183,13 @@ void collectParts(TableStructure& ts, LayoutNode* table) {
         }
         loose = {};
     }
+
+    const auto keepEmpty = [&](const std::vector<EmptyGroup>& groups, size_t first) {
+        for (const EmptyGroup& g : groups) ts.emptyGroups.push_back({g.node, first + g.before});
+    };
+    keepEmpty(emptyHeader, 0);
+    keepEmpty(emptyBodies, headerRows.size());
+    keepEmpty(emptyFooter, headerRows.size() + bodyRows.size());
 
     std::vector<TableRow>& rows = ts.rows;
     rows.reserve(headerRows.size() + bodyRows.size() + footerRows.size());
@@ -218,7 +226,7 @@ int readSpan(LayoutNode* cell, const char* name, int maxSpan, float fontSize) {
 
 void placeCells(TableStructure& ts) {
     const std::vector<TableRow>& rows = ts.rows;
-    size_t numCols = rows.empty() ? 0 : ts.colInfos.size();
+    size_t numCols = ts.colInfos.size();
     size_t totalCells = 0;
     for (const TableRow& row : rows) totalCells += row.cells.size();
     // (The grid holds pointers into it.)
@@ -254,6 +262,11 @@ void placeCells(TableStructure& ts) {
 }
 
 } // anonymous namespace
+
+TableEdges tableEdges(const LayoutNode* table, float basis, float fontSize) {
+    if (styleVal(table, Prop::BorderCollapse) == "collapse") return {};
+    return {resolveEdges(table, kPaddingProps, basis, fontSize), resolveBorders(table, basis, fontSize)};
+}
 
 AnonymousCell::AnonymousCell(LayoutNode* parent) : parent_(parent) {
     const css::ComputedStyle& from = parent->computedStyle();
@@ -315,26 +328,23 @@ void cellSharedHalfBorders(const TableStructure& ts, LayoutNode* cell,
     float ownT = getCellBorderT(cell, fs);
     float ownB = getCellBorderB(cell, fs);
 
-    // Left edge: scan over rowspan rows on the left side.
-    float leftMax = ownL;
-    if (gridCol == 0) {
-        leftMax = std::max(leftMax, ts.borderWidth.left);
-    } else {
-        for (size_t dr = 0; dr < rowspan && gridRow + dr < ts.numRows; dr++) {
-            CellInfo* nb = ts.grid[gridRow + dr][gridCol - 1];
-            if (nb && nb->node) leftMax = std::max(leftMax, getCellBorderR(nb->node, fs));
+    // Left and right edges: scan over rowspan rows on each side. From right to
+    // left the column before is the one to the right.
+    float leftMax = ownL, rightMax = ownR;
+    const auto beside = [&](bool left) {
+        float& most = left ? leftMax : rightMax;
+        const bool before = left != ts.rtl;
+        if (before ? gridCol == 0 : rcol + 1 >= ts.numCols) {
+            most = std::max(most, left ? ts.borderWidth.left : ts.borderWidth.right);
+            return;
         }
-    }
-    // Right edge.
-    float rightMax = ownR;
-    if (rcol >= ts.numCols - 1) {
-        rightMax = std::max(rightMax, ts.borderWidth.right);
-    } else {
         for (size_t dr = 0; dr < rowspan && gridRow + dr < ts.numRows; dr++) {
-            CellInfo* nb = ts.grid[gridRow + dr][rcol + 1];
-            if (nb && nb->node) rightMax = std::max(rightMax, getCellBorderL(nb->node, fs));
+            const CellInfo* nb = ts.grid[gridRow + dr][before ? gridCol - 1 : rcol + 1];
+            if (nb && nb->node) most = std::max(most, left ? getCellBorderR(nb->node, fs) : getCellBorderL(nb->node, fs));
         }
-    }
+    };
+    beside(true);
+    beside(false);
     // Top edge.
     float topMax = ownT;
     if (gridRow == 0) {
@@ -384,11 +394,15 @@ float cellPadBorderH(const TableStructure& ts, const CellInfo& ci) {
     return pl + pr + bl + br;
 }
 
-// Collect rows/columns/captions, place cells into the span-aware grid, and
-// measure the columns.
-TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
-                                   TextMetrics& metrics) {
+Edges collapsedInset(LayoutNode* table) {
+    if (styleVal(table, Prop::BorderCollapse) != "collapse") return {};
+    return collectTableStructure(table, 0.0f).collapseInset;
+}
+
+// Collect rows/columns/captions, and place cells into the span-aware grid.
+TableStructure collectTableStructure(LayoutNode* node, float availableWidth) {
     TableStructure ts;
+    ts.rtl = styleVal(node, Prop::Direction) == "rtl";
     float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
     if (fontSize <= 0.0f) fontSize = 16.0f;
     ts.fontSize = fontSize;
@@ -425,16 +439,23 @@ TableStructure buildTableStructure(LayoutNode* node, float availableWidth,
     // max(tableBorder, max boundary-cell border) — the outer half of the
     // collapsed edge border, which the table reserves as a cell inset.
     if (ts.collapse) {
-        Edges most = ts.borderWidth;
+        // (Around no cells there is none.)
+        Edges most = ts.cellInfos.empty() ? Edges{} : ts.borderWidth;
         for (const CellInfo& ci : ts.cellInfos) {
-            if (ci.gridCol == 0) most.left = std::max(most.left, getCellBorderL(ci.node, fontSize));
-            if (ci.gridCol + ci.colspan == numCols) most.right = std::max(most.right, getCellBorderR(ci.node, fontSize));
+            const bool first = ci.gridCol == 0, last = ci.gridCol + ci.colspan == numCols;
+            if (ts.rtl ? last : first) most.left = std::max(most.left, getCellBorderL(ci.node, fontSize));
+            if (ts.rtl ? first : last) most.right = std::max(most.right, getCellBorderR(ci.node, fontSize));
             if (ci.gridRow == 0) most.top = std::max(most.top, getCellBorderT(ci.node, fontSize));
             if (ci.gridRow + ci.rowspan == numRows) most.bottom = std::max(most.bottom, getCellBorderB(ci.node, fontSize));
         }
         ts.collapseInset = {most.top * 0.5f, most.right * 0.5f, most.bottom * 0.5f, most.left * 0.5f};
     }
 
+    return ts;
+}
+
+TableStructure buildTableStructure(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
+    TableStructure ts = collectTableStructure(node, availableWidth);
     measureTableColumns(ts, metrics);
     return ts;
 }

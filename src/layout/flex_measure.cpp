@@ -4,6 +4,7 @@
 #include "layout/formatting_context.h"
 #include "layout/replaced_size.h"
 #include "layout/style_cache.h"
+#include "layout/table.h"
 #include "layout/style_util.h"
 #include <algorithm>
 #include <climits>
@@ -25,6 +26,7 @@ struct MainAxis {
     float available = -1;      // its main size, negative where that follows from the contents
     float fontSize = 16;       // the item's
     float edges = 0, margins = 0;   // the item's padding and border, and margins, along the axis
+    float inset = 0;                // what a table has of its collapsed borders beside a content size
 };
 
 // A main size property as the size of the item's border box; negative where it
@@ -48,7 +50,7 @@ float outerMainSize(LayoutNode* n, const std::string& v, const MainAxis& axis, c
     }
     if (axis.available < 0 && v.find('%') != std::string::npos) return -1.0f;
     const float px = std::max(0.0f, resolveLength(v, std::max(0.0f, axis.available), axis.fontSize));
-    return styleVal(n, Prop::BoxSizing) == "border-box" ? std::max(px, axis.edges) : px + axis.edges;
+    return styleVal(n, Prop::BoxSizing) == "border-box" ? std::max(px, axis.edges) : px + axis.edges + axis.inset;
 }
 
 // The flex base size of an item with a ratio whose main size is auto (CSS
@@ -138,7 +140,7 @@ float fittedColumnWidth(LayoutNode* container, const FlexItem& item, float conta
     const std::string& wrap = styleVal(container, Prop::FlexWrap);
     const bool oneLine = wrap.empty() || wrap == "nowrap";
     float w = 0, h = 0;
-    if (!isAuto(styleVal(n, Prop::Width)) || styleVal(n, Prop::Display) == "table" || n->intrinsicSize(w, h, 0.0f) ||
+    if (!isAuto(styleVal(n, Prop::Width)) || isTableDisplay(styleVal(n, Prop::Display)) || n->intrinsicSize(w, h, 0.0f) ||
         (oneLine && flexItemStretches(n, styleVal(container, Prop::AlignItems), /*isRow=*/false)))
         return -1.0f;
     const float room = containerWidth - n->box.margin.left - n->box.margin.right - item.edgesH;
@@ -246,11 +248,12 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
 
         // Percentages of all four sides are of the container's width.
         setEdgeBasis(child, containerMain);
-        const Edges padding = resolveEdges(child, kPaddingProps, containerMain, fs);
-        Edges border = resolveBorders(child, containerMain, fs);
-        // A collapsed table's border is within its width.
-        if (styleVal(child, Prop::Display) == "table" && styleVal(child, Prop::BorderCollapse) == "collapse")
-            border = Edges{};
+        const bool table = isTableDisplay(styleVal(child, Prop::Display));
+        const TableEdges around = table ? tableEdges(child, containerMain, fs)
+                                        : TableEdges{resolveEdges(child, kPaddingProps, containerMain, fs),
+                                                     resolveBorders(child, containerMain, fs)};
+        const Edges& padding = around.padding;
+        const Edges& border = around.border;
         child->box.margin = resolveEdges(child, kMarginProps, containerMain, fs);
         const Edges& margin = child->box.margin;
         item.edgesH = padding.left + padding.right + border.left + border.right;
@@ -263,6 +266,10 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
         axis.fontSize = fs;
         axis.edges = isRow ? item.edgesH : item.edgesV;
         axis.margins = isRow ? margin.left + margin.right : margin.top + margin.bottom;
+        if (table) {
+            const Edges halves = collapsedInset(child);
+            axis.inset = isRow ? halves.left + halves.right : halves.top + halves.bottom;
+        }
         const auto sizeOf = [&](const std::string& v) { return outerMainSize(child, v, axis, padding, border, metrics); };
 
         const std::string& basis = styleVal(child, Prop::FlexBasis);
@@ -287,6 +294,13 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
         } else {
             item.minMain = std::max(0.0f, sizeOf(least));
             item.colAutoMinPending = !isRow && isIntrinsicSizingKeyword(least);
+        }
+
+        // Whatever is set, a table is no smaller than its cells.
+        if (table) {
+            item.minCap = -1.0f;
+            if (isRow) item.minMain = std::max(item.minMain, computeMinContentWidth(child, metrics) + item.edgesH);
+            else item.colAutoMinPending = true;
         }
 
         if (item.flexBasis < 0 && !item.contentBasis) {

@@ -175,15 +175,35 @@ float widthBesideColumns(const TableStructure& ts, const std::vector<TableColumn
            (there > 0 ? ts.borderSpacingH * static_cast<float>(there + 1) : 0.0f);
 }
 
+// Whether the columns' percentages have a say in what the table adds to the
+// blocks around it: not in those of a cell or of a flex or grid item.
+static bool percentsReachOut(const LayoutNode* table) {
+    for (const LayoutNode* n = table->parent(); n; n = n->parent()) {
+        const std::string& d = styleVal(n, Prop::Display);
+        if (d == "table-cell" || d.ends_with("flex") || d.ends_with("grid")) return false;
+        const std::string& width = styleVal(n, Prop::Width);
+        if (d != "block" || (!width.empty() && width != "auto")) return true;
+    }
+    return true;
+}
+
 void computeTableIntrinsicWidths(LayoutNode* node, TextMetrics& metrics, float& minWidth, float& maxWidth) {
     minWidth = 0;
     maxWidth = 0;
     if (!node) return;
     const TableStructure ts = buildTableStructure(node, 0.0f, metrics);
     const std::vector<TableColumn> columns = usesFixedLayout(node) ? fixedTableColumns(ts) : ts.columns;
-    const float beside = widthBesideColumns(ts, columns);
-    minWidth = std::max(columnsMinWidth(columns) + beside, ts.captionMin);
-    maxWidth = std::max(columnsMaxWidth(columns) + beside, ts.captionMin);
+    // (One of no columns has its spacing on both sides as others see it.)
+    const float beside = ts.numCols > 0 ? widthBesideColumns(ts, columns) : 2.0f * ts.borderSpacingH;
+    // (A caption goes along the table's edges too.)
+    const TableEdges edges = tableEdges(node, 0.0f, ts.fontSize);
+    const float caption = ts.captionMin - edges.padding.left - edges.padding.right - edges.border.left - edges.border.right;
+    minWidth = std::max(columnsMinWidth(columns) + beside, caption);
+    const bool percents = percentsReachOut(node);
+    maxWidth = std::max((percents ? columnsPercentWidth(columns) : columnsMaxWidth(columns)) + beside, caption);
+    // A fixed table that is a part of what it is in takes all there is.
+    if (percents && usesFixedLayout(node) && styleVal(node, Prop::Width).find('%') != std::string::npos)
+        maxWidth = kUnboundedTableWidth;
 }
 
 } // namespace htmlayout::layout

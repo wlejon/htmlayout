@@ -5,6 +5,7 @@
 #include "layout/grid_plan.h"
 #include "layout/replaced_size.h"
 #include "layout/style_cache.h"
+#include "layout/table.h"
 #include "layout/style_util.h"
 #include <algorithm>
 #include <cmath>
@@ -229,7 +230,9 @@ private:
         const float edges = edgesH(n->box);
         const float w = clampToMinMax(n, areaW - edges - n->box.margin.left - n->box.margin.right,
                                       Prop::MinWidth, Prop::MaxWidth, areaW, edges, fontSize_);
-        if (w > 0) n->box.contentRect.width = w;
+        // (A table is no narrower than its columns.)
+        if (isTableDisplay(styleVal(n, Prop::Display))) n->box.contentRect.width = std::max(w, n->box.contentRect.width);
+        else if (w > 0) n->box.contentRect.width = w;
     }
 
     // Lays an item out at its columns' width; the rows take their heights from this.
@@ -249,9 +252,20 @@ private:
         // this pass is told the same.
         const std::string& d = styleVal(n, Prop::Display);
         float ownW = 0.0f, ownH = 0.0f;
-        if (autoW && item.justify.at != "stretch" && d != "table" && d != "inline-table" &&
+        if (autoW && item.justify.at != "stretch" && !isTableDisplay(d) &&
             !n->intrinsicSize(ownW, ownH, areaW))
             n->overrideContentWidth = fitItemWidth(n, areaW, fontSize_, metrics_);
+        if (autoW && item.justify.at == "stretch" && isTableDisplay(d)) {
+            const TableEdges edges = tableEdges(n, areaW, fontSize_);
+            const Edges margin = resolveEdges(n, kMarginProps, areaW, fontSize_);
+            const float beside = edges.padding.left + edges.padding.right + edges.border.left + edges.border.right;
+            // (Its limits are of what is within its collapsed borders.)
+            const Edges halves = styleVal(n, Prop::BoxSizing) == "border-box" ? Edges{} : collapsedInset(n);
+            const float inset = halves.left + halves.right;
+            const float room = areaW - beside - margin.left - margin.right - inset;
+            n->overrideContentWidth = inset + std::max(0.0f, clampToMinMax(n, room, Prop::MinWidth, Prop::MaxWidth,
+                                                                           areaW, beside, fontSize_));
+        }
         if (!stretchesH || n->box.dirty || !(n->cachedAvailWidth == areaW)) n->availableHeight = 0.0f;
 
         const bool visited = n->lastLayoutPass == currentLayoutPass();

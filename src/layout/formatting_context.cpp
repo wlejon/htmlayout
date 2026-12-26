@@ -443,6 +443,7 @@ float resolveHeight(const LayoutNode* node, const std::string& value, float font
 }
 
 float usedHeight(const LayoutNode* node, float fontSize) {
+    if (node->overrideContentHeight == LayoutNode::kHeightAsAuto) return -1.0f;
     if (node->overrideContentHeight < 0.0f) return resolveHeight(node, styleVal(node, Prop::Height), fontSize);
     const LayoutBox& b = node->box;
     const bool borderBox = styleVal(node, Prop::BoxSizing) == "border-box";

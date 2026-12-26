@@ -290,52 +290,6 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
                                    std::max(0.0f, available)));
 }
 
-void shareInlineMargins(LayoutNode* node, float availableWidth) {
-    const std::string& display = styleVal(node, Prop::Display);
-    if (styleVal(node, Prop::Float) != "none" || display.starts_with("inline-")) return;
-    // Those of an item are its container's to share.
-    if (node->overrideContentWidth >= 0.0f) return;
-    LayoutBox& box = node->box;
-    const float used = box.contentRect.width + box.padding.left + box.padding.right + box.border.left + box.border.right;
-    const bool left = styleVal(node, Prop::MarginLeft) == "auto", right = styleVal(node, Prop::MarginRight) == "auto";
-    if (left || right) {
-        const float room = availableWidth - used;
-        if (left && right) box.margin.left = box.margin.right = std::max(0.0f, room / 2.0f);
-        else if (left) box.margin.left = std::max(0.0f, room - box.margin.right);
-        else box.margin.right = std::max(0.0f, room - box.margin.left);
-        return;
-    }
-    // Over-constrained: width and both margins are given and do not fill the
-    // containing block. The margin at the end takes the slack, margin-left where
-    // the containing block (not the box itself) is rtl; to the right it moves
-    // nothing. A box wider than its container keeps its place.
-    const std::string& position = styleVal(node, Prop::Position);
-    if (!node->parent() || styleVal(node->parent(), Prop::Direction) != "rtl" ||
-        styleVal(node, Prop::Width) == "auto" || position == "absolute" || position == "fixed" ||
-        !(display == "block" || display == "flow-root" || display == "list-item" || display == "flex" || display == "grid"))
-        return;
-    box.margin.left += std::max(0.0f, availableWidth - used - box.margin.left - box.margin.right);
-}
-
-float holdWidth(LayoutNode* node, float width, float available, float fontSize, TextMetrics& metrics) {
-    const LayoutBox& b = node->box;
-    const float edges = b.padding.left + b.padding.right + b.border.left + b.border.right;
-    const auto limit = [&](Prop p) {
-        const std::string& v = styleVal(node, p);
-        if (v.empty() || v == "auto" || v == "none") return -1.0f;
-        if (isIntrinsicSizingKeyword(v))
-            return intrinsicKeywordWidth(node, v, available - b.margin.left - b.margin.right - edges, metrics);
-        const float w = resolveLength(v, available, fontSize);
-        return std::max(0.0f, styleVal(node, Prop::BoxSizing) == "border-box" ? w - edges : w);
-    };
-    if (const std::string& set = styleVal(node, Prop::Width); set.empty() || set == "auto")
-        width = ratioHeldWidth(node, width, edges, b.padding.top + b.padding.bottom + b.border.top + b.border.bottom,
-                               fontSize);
-    if (const float hi = limit(Prop::MaxWidth); hi >= 0) width = std::min(width, hi);
-    if (const float lo = limit(Prop::MinWidth); lo >= 0) width = std::max(width, lo);
-    return width;
-}
-
 // What an in-flow child adds to its container's intrinsic width (CSS Sizing 3
 // §5.2): its outer size at its min-content or max-content width, or at the
 // width it sets, held by its min-width and max-width.
@@ -348,9 +302,9 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
     float edges = padding + border.left + border.right;
     const std::string& display = styleVal(child, Prop::Display);
     // A collapsed table's border is within its content width (it is part of
-    // computeTableIntrinsicWidths' result), not beside it.
-    if ((display == "table" || display == "inline-table") && styleVal(child, Prop::BorderCollapse) == "collapse")
-        edges = padding;
+    // computeTableIntrinsicWidths' result), not beside it, and it has no padding.
+    const bool table = isTableDisplay(display);
+    if (table && styleVal(child, Prop::BorderCollapse) == "collapse") edges = 0.0f;
     const float margins = resolveLength(styleVal(child, Prop::MarginLeft), 0, fs) +
                           resolveLength(styleVal(child, Prop::MarginRight), 0, fs);
     const auto content = [&](bool max) {
@@ -364,13 +318,16 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
     // The border box a property asks for; negative for auto, none, and a
     // percentage, which is of the very size being measured.
     const bool borderBox = styleVal(child, Prop::BoxSizing) == "border-box";
+    // (Beside a content width a table has the outer halves of its collapsed borders.)
+    const bool collapses = table && !borderBox && styleVal(child, Prop::BorderCollapse) == "collapse";
+    const Edges halves = collapses ? collapsedInset(child) : Edges{};
     const auto asked = [&](Prop p) {
         const std::string& v = styleVal(child, p);
         if (v == "min-content" || v == "max-content") return content(v == "max-content") + edges;
         if (v.empty() || v == "auto" || v == "none" || v.find('%') != std::string::npos || isIntrinsicSizingKeyword(v))
             return -1.0f;
         const float w = std::max(0.0f, resolveLength(v, 0, fs));
-        return borderBox ? std::max(w, edges) : w + edges;
+        return borderBox ? std::max(w, edges) : w + edges + halves.left + halves.right;
     };
     float size = asked(Prop::Width);
     if (size < 0) {
@@ -384,6 +341,7 @@ static float widthContribution(LayoutNode* child, float parentFontSize, bool max
     }
     if (const float hi = asked(Prop::MaxWidth); hi >= 0) size = std::min(size, hi);
     if (const float lo = asked(Prop::MinWidth); lo >= 0) size = std::max(size, lo);
+    if (table) size = std::max(size, content(false) + edges);
     return size + margins;
 }
 
