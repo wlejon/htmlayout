@@ -393,6 +393,7 @@ private:
                 // (indefinite), just like fresh layout.
                 n->box.contentRect.height = resized ? h : 0.0f;
                 layoutNode(n, areaW, metrics_);
+                if (resized) centerButtonAtHeight(n, h);
             }
             if (isAuto(styleVal(n, Prop::Width)) && item.justify.at == "stretch") stretchAcross(n, areaW);
             if (n->box.contentRect.width < 0) n->box.contentRect.width = 0;

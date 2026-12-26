@@ -455,14 +455,31 @@ void moveOnLine(LayoutNode* node, float width, float fontSize) {
     node->box.contentRect.y += d.y;
 }
 
-void centerButtonContent(LayoutNode* node, float flowHeight) {
-    if (!node || node->isTextNode()) return;
+namespace {
+
+bool centresContent(const LayoutNode* node) {
+    if (!node || node->isTextNode()) return false;
     const std::string_view tag = node->tagName();
-    if (tag != "button" && tag != "BUTTON") return;
+    if (tag != "button" && tag != "BUTTON") return false;
     const std::string& d = styleVal(node, Prop::Display);
-    if (d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid") return;
-    const float spare = node->box.contentRect.height - flowHeight;
-    if (spare > 0.5f) shiftContentY(node, spare / 2.0f);
+    return d != "flex" && d != "inline-flex" && d != "grid" && d != "inline-grid";
+}
+
+float buttonContentTop(float height, float flowHeight) {
+    const float spare = height - flowHeight;
+    return spare > 0.5f ? spare / 2.0f : 0.0f;
+}
+
+} // namespace
+
+void centerButtonContent(LayoutNode* node, float flowHeight) {
+    if (centresContent(node)) shiftContentY(node, buttonContentTop(node->box.contentRect.height, flowHeight));
+}
+
+void centerButtonAtHeight(LayoutNode* node, float height) {
+    if (!centresContent(node)) return;
+    const LayoutBox& box = node->box;
+    shiftContentY(node, buttonContentTop(height, box.flowHeight) - buttonContentTop(box.contentRect.height, box.flowHeight));
 }
 
 void shiftContentY(LayoutNode* node, float dy) {

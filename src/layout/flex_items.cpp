@@ -81,6 +81,7 @@ void relayoutStretchedRowItem(FlexItem* item, float stretchCross, float vExtra,
     if (beginLayoutNode(n, availW)) {
         n->box.contentRect.height = stretchCross;
         layoutNode(n, availW, metrics);
+        centerButtonAtHeight(n, stretchCross);
     }
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = contentW;
@@ -97,6 +98,7 @@ void relayoutStretchedColumnItem(FlexItem* item, float width, TextMetrics& metri
     if (beginLayoutNode(n, outer)) {
         n->box.contentRect.height = height;
         layoutNode(n, outer, metrics);
+        centerButtonAtHeight(n, height);
     }
     n->overrideContentWidth = -1.0f;
     n->box.contentRect.width = width;

@@ -330,6 +330,22 @@ static void testFlexBaselineAlignment() {
     check(approx(a2.box.contentRect.y - b2.box.contentRect.y, 5),
           "baseline: a 30px line box puts 5px of half-leading above the baseline");
 
+    // The line is as tall as they reach together above and below their shared
+    // baseline (§9.4 step 8), here more than either is: 26 above it from the
+    // one with 10px over it, 4 + 12 below from the other.
+    FlexMockNode root4; initFlexContainer(root4);
+    root4.style["align-items"] = "baseline";
+    FlexMockNode a4, b4, ta4, tb4;
+    initFlexItem(a4); initFlexItem(b4);
+    a4.style["padding-top"] = "10px";
+    b4.style["padding-bottom"] = "12px";
+    ta4.isText = true; ta4.text = "A";
+    tb4.isText = true; tb4.text = "B";
+    a4.addChild(&ta4); b4.addChild(&tb4);
+    root4.addChild(&a4); root4.addChild(&b4);
+    layoutTree(&root4, 400, m);
+    check(approx(root4.box.contentRect.height, 42), "baseline: the row holds what hangs below the taller item");
+
     // A one-line item beside one whose text wraps to two lines aligns with
     // its first line, not its last: same font, so the same top edge. Aligned
     // to the last line, the key sat a line below, beside the next row.

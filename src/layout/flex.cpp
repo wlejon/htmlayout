@@ -320,6 +320,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                         item->node->visitPresetH = std::numeric_limits<float>::quiet_NaN();
                     }
                     layoutNode(item->node, contentWidth, metrics);
+                    if (preStretchH > 0) centerButtonAtHeight(item->node, preStretchH);
                 }
                 item->node->overrideContentWidth = -1.0f;
                 item->node->box.contentRect.width = contentWidth -
@@ -369,6 +370,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 if (laidNow) {
                     item->node->box.contentRect.height = grownContentH;
                     layoutNode(item->node, containerMain, metrics);
+                    centerButtonAtHeight(item->node, grownContentH);
                 }
                 item->node->overrideContentWidth = -1.0f;
                 // Re-apply (block/flex inner layout may have overwritten) — the
@@ -408,10 +410,20 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             for (auto* item : line.items) layoutItem(item);
         }
 
-        // Determine line cross size
-        float maxCross = 0;
-        for (auto* item : line.items) maxCross = std::max(maxCross, item->crossSize);
-        line.crossSize = maxCross;
+        // Determine line cross size (§9.4 step 8): the largest item's, or what
+        // the baseline-aligned ones reach above and below their shared
+        // baseline together, which can be more than any of them is.
+        float maxCross = 0, above = 0, below = 0;
+        for (auto* item : line.items) {
+            maxCross = std::max(maxCross, item->crossSize);
+            if (!isRow || itemAlignment(item->node).at != "baseline") continue;
+            if (!item->node->isTextNode() && (styleVal(item->node, Prop::MarginTop) == "auto" ||
+                                              styleVal(item->node, Prop::MarginBottom) == "auto")) continue;
+            const float baseline = flexItemBaseline(node, item->node, fontSize, metrics);
+            above = std::max(above, baseline);
+            below = std::max(below, item->crossSize - baseline);
+        }
+        line.crossSize = std::max(maxCross, above + below);
     }
 
     // Distribute cross-axis space among lines (align-content)

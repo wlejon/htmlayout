@@ -185,6 +185,9 @@ void shiftContentY(LayoutNode* node, float dy);
 // flex or grid button lays out its own items and is left alone): called with
 // the content's flowed height once the button's content box height is final.
 void centerButtonContent(LayoutNode* node, float flowHeight);
+// The same for one that a flex or grid container gives another height than the
+// one it has just been laid out at (nothing is done if that is its height).
+void centerButtonAtHeight(LayoutNode* node, float height);
 
 // Post-layout pass: position all absolute/fixed elements against their
 // correct containing blocks. Called automatically by layoutTree().
