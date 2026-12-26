@@ -29,6 +29,7 @@ add_library(htmlayout_css STATIC
     shorthand_paint.cpp
     shorthand_grid.cpp
     shorthand_flex.cpp
+    shorthand_all.cpp
     shorthand_border.cpp
     text_values.cpp
     property_alias.cpp

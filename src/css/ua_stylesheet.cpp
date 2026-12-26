@@ -202,7 +202,7 @@ col {
 }
 
 /* Links */
-a {
+a:any-link, area:any-link {
     color: blue;
     text-decoration: underline;
     cursor: pointer;

@@ -6,6 +6,8 @@
 
 namespace htmlayout::css {
 
+// Every property but direction and unicode-bidi (shorthand_all.cpp).
+std::vector<ExpandedDecl> expandAllShorthand(const std::string& value);
 std::vector<ExpandedDecl> expandAnimationShorthand(const std::string& value);
 std::vector<ExpandedDecl> expandTextEmphasisShorthand(const std::string& value);
 std::vector<ExpandedDecl> expandTransitionShorthand(const std::string& value);

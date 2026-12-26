@@ -576,6 +576,7 @@ const std::unordered_set<std::string_view>& shorthandProperties() {
     // of that. It is exactly the properties with a `property == "..."` branch
     // in expandShorthand(); keep the two in sync.
     static const std::unordered_set<std::string_view> kExpandable = {
+        "all",
         "margin", "padding", "inset", "border-width", "border-style",
         "border-color", "border", "border-top", "border-right",
         "border-bottom", "border-left", "border-radius", "border-image",

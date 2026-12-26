@@ -2,6 +2,7 @@
 #include "test_helpers.h"
 #include "css/parser.h"
 #include "css/cascade.h"
+#include "css/check.h"
 #include "css/properties.h"
 #include "css/ua_stylesheet.h"
 
@@ -793,11 +794,18 @@ static void testUserAgentStylesheet() {
     auto strongStyle = cascade.resolve(strong);
     check(strongStyle["font-weight"] == "bold", "UA: strong font-weight = bold");
 
-    // a should be blue with underline
-    MockElement a; a.tag = "a";
+    // a link should be blue with underline, and an a that is none as its parent
+    struct Anchor : MockElement {
+        bool link = true;
+        bool isLink() const override { return link; }
+    } a;
+    a.tag = "a";
     auto aStyle = cascade.resolve(a);
     check(aStyle["color"] == "blue", "UA: a color = blue");
     check(aStyle["text-decoration"] == "underline", "UA: a text-decoration = underline");
+    a.link = false;
+    aStyle = cascade.resolve(a);
+    check(sv(aStyle, "color") == "black" && sv(aStyle, "text-decoration") != "underline" && sv(aStyle, "cursor") == "auto", "UA: an a without href is no link");
 
     // head should be display:none
     MockElement head; head.tag = "head";
@@ -856,6 +864,65 @@ static void testRevertKeyword() {
     auto style3 = cascade2.resolve(span);
     // UA doesn't set color on span, so revert → initial (black)
     check(style3["color"] == "black", "revert: color reverts to initial when no UA value");
+}
+
+static void testAllProperty() {
+    printf("--- Cascade: all ---\n");
+    const char* page = "b { color: red; cursor: pointer; border: 2px solid; padding: 6px; transition: color 1s; "
+                       "direction: rtl; unicode-bidi: embed; --x: 1; display: block; writing-mode: vertical-rl }";
+    MockElement parent; parent.tag = "div";
+    MockElement b; b.tag = "b"; b.classes = "k"; b.parentElem = &parent;
+    const auto resolved = [&](const std::string& author, const std::string& inlined = {}) {
+        Cascade c;
+        c.addStylesheet(parse(page), nullptr, nullptr, Origin::UserAgent);
+        c.addStylesheet(parse("div { color: green; width: 9px } " + author));
+        const auto up = c.resolve(parent);
+        return c.resolve(b, inlined, &up);
+    };
+    auto s = resolved("", "all: unset");
+    check(s["color"] == "green" && sv(s, "cursor") == "auto" && sv(s, "border-top-style") == "none" && sv(s, "padding-left") == "0" &&
+              sv(s, "transition") == "none" && sv(s, "display") == "inline" && sv(s, "width") == "auto", "all: unset");
+    check(s["direction"] == "rtl" && s["unicode-bidi"] == "embed" && s["--x"] == "1", "all: leaves direction, unicode-bidi and custom properties");
+    s = resolved(".k { all: initial }");
+    check(sv(s, "color") == "black" && sv(s, "padding-left") == "0", "all: initial does not inherit");
+    s = resolved(".k { all: inherit }");
+    check(s["color"] == "green" && s["width"] == "9px" && sv(s, "padding-left") == "0", "all: inherit takes what is not inherited too");
+    s = resolved(".k { color: blue; padding: 1px; width: 3px; all: revert }");
+    check(s["color"] == "red" && s["padding-left"] == "6px" && sv(s, "width") == "auto", "all: revert goes back to the browser's own");
+    s = resolved("b { color: blue } .k { all: revert-rule }");
+    check(s["color"] == "blue" && s["padding-left"] == "6px", "all: revert-rule goes back one rule");
+    s = resolved(".k { width: 3px; all: unset; display: flex; height: 4px } b { margin-top: 5px }");
+    check(sv(s, "width") == "auto" && s["display"] == "flex" && s["height"] == "4px" && sv(s, "margin-top") == "0", "all: in the cascade's order");
+    s = resolved(".k { color: blue !important; all: unset }");
+    check(s["color"] == "blue", "all: not over an important one");
+    s = resolved(".k { color: blue; all: unset !important }", "color: pink");
+    check(s["color"] == "green", "all: important over the style attribute");
+    s = resolved(".k { all: var(--none, initial) }");
+    check(sv(s, "color") == "black", "all: by a var()");
+    s = resolved(".k { all: none }");
+    check(s["color"] == "red" && checkDeclaration("all", "none") == DeclarationProblem::BadValue &&
+              checkDeclaration("all", "unset") == DeclarationProblem::None, "all: takes the wide keywords alone");
+    s = resolved(".k { all: unset; margin-inline-start: 7px }");
+    check(s["margin-right"] == "7px", "all: the writing mode is taken back too");
+
+    Cascade c;
+    c.addStylesheet(parse("b { color: red } b::before { content: 'x'; padding: 3px } .k { all: unset } .k::before { all: unset; content: 'y' }"));
+    const auto style = c.resolve(b);
+    auto before = c.resolvePseudo(b, "before", style);
+    check(before["content"].find('y') != std::string::npos && before["padding-left"] == "0", "all: on a pseudo-element");
+    const auto why = c.explain(b, "color", "", style, nullptr);
+    check(why.size() == 2 && why[0].property == "all" && why[0].gives == "unset" && why[1].lost == "specificity", "all: explained");
+
+    // Nothing the default sheet sets is left standing.
+    std::string left;
+    const auto all = expandShorthand("all", "unset");
+    for (const auto& rule : defaultUserAgentStylesheet().rules)
+        for (const auto& d : rule.declarations)
+            for (const auto& e : expandShorthand(d.property, d.value))
+                if (e.property != "direction" && e.property != "unicode-bidi" &&
+                    std::none_of(all.begin(), all.end(), [&](const ExpandedDecl& a) { return a.property == e.property; }))
+                    left += e.property + " ";
+    check(left.empty(), ("all: covers the default sheet " + left).c_str());
 }
 
 static void testImportResolver() {
@@ -1516,6 +1583,7 @@ void testCascade() {
     testUserAgentStylesheet();
     testClear();
     testRevertKeyword();
+    testAllProperty();
     testImportResolver();
     testImportCaching();
     testImportNestedImports();

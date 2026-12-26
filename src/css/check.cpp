@@ -37,7 +37,7 @@ constexpr std::string_view kAlsoRead[] = {
 // Properties of CSS whose absence nobody sees: hints, printing, and what
 // asks for the look or the behaviour there is anyway.
 constexpr std::string_view kMissedByNobody[] = {
-    "all", "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
+    "clip", "touch-action", "print-color-adjust", "color-adjust", "text-rendering", "text-size-adjust",
     "font-smooth", "page", "page-break-before", "page-break-after",
     "page-break-inside", "speak", "string-set", "bookmark-level", "bookmark-label", "bookmark-state",
     "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "overflow-anchor", "shape-rendering",
@@ -530,6 +530,7 @@ DeclarationProblem checkDeclaration(std::string_view property, std::string_view 
         AspectRatioValue ratio;
         return parseAspectRatioValue(v, ratio) ? DeclarationProblem::None : DeclarationProblem::BadValue;
     }
+    if (p == "all") return DeclarationProblem::BadValue;  // the CSS-wide keywords alone
     if (known->shorthand) {
         if (known->each && (known->each->takes == Property::Takes::Length || v.find('(') == std::string::npos)) {
             size_t count = 0;

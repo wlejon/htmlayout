@@ -420,6 +420,7 @@ namespace {
 
 std::vector<ExpandedDecl> expandValue(const std::string& property, const std::string& value) {
     if (isPaintShorthand(property)) return expandPaintShorthand(property, value);
+    if (property == "all") return expandAllShorthand(value);
     if (property == "position-try") return expandPositionTryShorthand(value);
 
     if (isTextShorthand(property)) return expandTextShorthand(property, value);

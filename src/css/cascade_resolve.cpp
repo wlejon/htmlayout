@@ -219,7 +219,8 @@ std::string flowValue(const std::vector<M>& matched, std::string_view property, 
                       const Substitute& substitute) {
     bool reverted = false;   // `revert` goes back to what no page said
     for (auto m = matched.rbegin(); m != matched.rend(); ++m) {
-        if (*m->property != property || (reverted && m->origin == Origin::Author)) continue;
+        const bool says = *m->property == property || (*m->property == "all" && property != "direction");
+        if (!says || (reverted && m->origin == Origin::Author)) continue;
         std::string value = hasValueFunctions(*m->value) ? substitute(*m->property, *m->value) : *m->value;
         if (value == "revert" && !reverted) { reverted = true; continue; }
         if (value == "initial") return initialValue(property);
@@ -466,6 +467,18 @@ ComputedStyle Cascade::resolveMatched(const ElementRef& elem, const std::vector<
         }
         if (!isShorthandProperty(*m.property)) {
             put(*m.property, *valPtr, wasSubstituted, m);
+            continue;
+        }
+        // What `all` takes back is as if never declared, and is not kept: what
+        // reads a style takes a property that is not there for its initial value.
+        if (*m.property == "all") {
+            for (auto& e : expandShorthand(*m.property, *valPtr)) {
+                put(e.property, e.value, false, m);
+                const auto it = style.find(e.property);
+                if (it->second != "unset" && (it->second != "initial" || isInherited(e.property))) continue;
+                noteSubstituted(it->first, false);
+                style.erase(it);
+            }
             continue;
         }
         // A flow-relative one lands on its side of the page here, so that it and
