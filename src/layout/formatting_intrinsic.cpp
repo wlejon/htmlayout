@@ -232,9 +232,25 @@ static float widthThroughRatio(LayoutNode* node) {
                              /*percentages=*/false, fs);
 }
 
+// The content height a container has by its style, a length or a percentage of
+// one; negative for any other.
+static float lengthHeight(const LayoutNode* container, float fontSize) {
+    if (styleVal(container, Prop::Height).find('%') != std::string::npos) return percentContentHeight(container);
+    return setContentHeight(container, -1.0f, fontSize);
+}
+
+// Drops the cached widths where they followed from another height.
+static void checkPercentHeight(LayoutNode* node) {
+    const float h = percentContentHeight(node);
+    if (h == node->cachedAtPercentH) return;
+    node->cachedAtPercentH = h;
+    node->cachedMinContentW = node->cachedMaxContentW = -1.0f;
+}
+
 float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (crossesFlow(node)) return crossContentWidth(node, metrics);
+    checkPercentHeight(node);
     if (node->cachedMinContentW >= 0.0f) return node->cachedMinContentW;
     float w = containedWidth(node);
     if (w < 0.0f) {
@@ -250,6 +266,7 @@ float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics) {
 float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics) {
     if (!node) return 0.0f;
     if (crossesFlow(node)) return crossContentWidth(node, metrics);
+    checkPercentHeight(node);
     if (node->cachedMaxContentW >= 0.0f) return node->cachedMaxContentW;
     float w = containedWidth(node);
     if (w < 0.0f) {
@@ -289,19 +306,6 @@ float intrinsicKeywordWidth(LayoutNode* node, const std::string& keyword,
     if (keyword == "max-content") return maxC;
     return std::min(maxC, std::max(computeMinContentWidth(node, metrics),
                                    std::max(0.0f, available)));
-}
-
-// The content height a container sets as a length; negative for any other.
-static float lengthHeight(const LayoutNode* container, float fontSize) {
-    const std::string& height = styleVal(container, Prop::Height);
-    if (height.empty() || height == "auto" || height.find('%') != std::string::npos || isIntrinsicSizingKeyword(height))
-        return -1.0f;
-    float h = resolveLength(height, 0.0f, fontSize);
-    if (styleVal(container, Prop::BoxSizing) == "border-box") {
-        const Edges p = resolveEdges(container, kPaddingProps, 0.0f, fontSize), b = resolveBorders(container, 0.0f, fontSize);
-        h -= p.top + p.bottom + b.top + b.bottom;
-    }
-    return std::max(0.0f, h);
 }
 
 // The content width a child has through its ratio from a height that is a share

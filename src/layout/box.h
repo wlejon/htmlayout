@@ -502,6 +502,10 @@ struct LayoutNode {
     // -1 = not computed (intrinsic widths are never negative).
     float cachedMinContentW = -1.0f;
     float cachedMaxContentW = -1.0f;
+    // The content height a percentage gave the node when they were cached
+    // (percentContentHeight): a width that follows from it follows the
+    // ancestors' heights, whose changes dirty nothing down here.
+    float cachedAtPercentH = -1.0f;
     // With it, where a <br> or a kept newline ends a line inside: how wide its
     // first and its last line are. What stands before and after an inline box
     // shares those lines, not its widest one. -1 = all on one line.

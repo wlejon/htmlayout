@@ -59,6 +59,14 @@ void applyCalcSizeLimits(LayoutNode* node, float content, float fontSize);
 // Each word goes on its own line.
 float computeMinContentWidth(LayoutNode* node, TextMetrics& metrics);
 
+// The content height of a node whose height is a percentage of one that is
+// known from the styles alone: a length on its parent, or a percentage of such
+// again. Negative for any other, a height that is no percentage included.
+float percentContentHeight(const LayoutNode* node);
+// The content height a node's own height property gives it, a percentage being
+// of `of`; negative where it gives none.
+float setContentHeight(const LayoutNode* node, float of, float fontSize);
+
 // Compute max-content width: the width if the content never wraps.
 float computeMaxContentWidth(LayoutNode* node, TextMetrics& metrics);
 

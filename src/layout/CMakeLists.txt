@@ -61,6 +61,7 @@ add_library(htmlayout_layout STATIC
     flow_axes.cpp
     formatting_context.cpp
     formatting_intrinsic.cpp
+    percent_height.cpp
     formatting_abs.cpp
     used_width.cpp
     style_cache.cpp

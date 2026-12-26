@@ -389,13 +389,15 @@ float wrappedColumnsWidth(LayoutNode* node, float widest, TextMetrics& metrics) 
     if (fontSize <= 0) fontSize = 16.0f;
     const Edges p = resolveEdges(node, kPaddingProps, 0.0f, fontSize), b = resolveBorders(node, 0.0f, fontSize);
     const float edges = styleVal(node, Prop::BoxSizing) == "border-box" ? p.top + p.bottom + b.top + b.bottom : 0.0f;
-    // A content height that is a length: percentages count as auto here.
+    // A content height that is a length: percentages count as auto here, but
+    // for a height's that is known.
     const auto lengthOf = [&](Prop prop) {
         const std::string& v = styleVal(node, prop);
         if (isAuto(v) || v == "none" || v.find('%') != std::string::npos || isIntrinsicSizingKeyword(v)) return -1.0f;
         return std::max(0.0f, resolveLength(v, 0.0f, fontSize) - edges);
     };
-    const float height = lengthOf(Prop::Height), most = lengthOf(Prop::MaxHeight);
+    const float shared = percentContentHeight(node);
+    const float height = shared >= 0 ? shared : lengthOf(Prop::Height), most = lengthOf(Prop::MaxHeight);
     float room = height < 0 ? most : most < 0 ? height : std::min(height, most);
     if (room < 0) return -1.0f;
     room = std::max(room, lengthOf(Prop::MinHeight));
