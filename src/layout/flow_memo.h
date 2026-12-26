@@ -3,6 +3,7 @@
 // entry per child, so that a change to one of them is answered from these
 // entries and not from the children's boxes. Kept on the container
 // (LayoutNode::flowMemo) and worked by long_flow.cpp.
+#include "layout/margin_strut.h"
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -63,13 +64,12 @@ struct FlowEntry {
     Kind kind = Kind::Blank;
     uint8_t flags = 0;
     int8_t positioned = 0;              // LayoutNode::subtreeHasPositioned's codes, the child itself included
-    bool firstIn = true;
     // The flow as it stood on reaching this child.
-    float cursorIn = 0.0f, marginIn = 0.0f;
-    // What the child does to it.
-    float marginTop = 0.0f, marginBottom = 0.0f;
+    BlockFlow in;
+    // What the child does to it: the margins at its top, and at its bottom.
+    MarginStrut above, below;
     float padTop = 0.0f, borderTop = 0.0f, advance = 0.0f, relY = 0.0f;
-    // Its content's top, before the first child's margin is taken off all of them.
+    // Its content's top.
     float y = 0.0f;
     FlowReach reach;
 };
@@ -79,14 +79,14 @@ struct FlowMemo {
 
     // The inputs the children were measured under.
     float childAvailable = 0.0f, childAvailableHeight = 0.0f, viewportHeight = 0.0f, fontSize = 0.0f;
+    bool topHeld = false;
     bool valid = false;         // the entries describe the children's boxes
     bool selfDirty = true;      // the container itself changed, or its child list did
     bool textsKept = false;     // this claim left the text children's boxes alone
 
     std::vector<FlowEntry> entries;
-    float endCursor = 0.0f, endMargin = 0.0f;
-    bool endFirst = true;
-    float shift = 0.0f;         // the first child's margin, collapsed through the container
+    BlockFlow end;
+    MarginStrut atTop;          // those that settled the container's top, where the flow began open
 
     std::vector<uint32_t> dirty;       // children marked since the last layout
     std::vector<uint32_t> hitDirty;    // children whose bounds alone were marked

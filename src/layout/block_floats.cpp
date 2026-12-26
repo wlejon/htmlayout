@@ -98,6 +98,22 @@ std::pair<float, float> blockAvailableAtY(const std::vector<BlockFloatRect>& flo
     return {leftEdge, rightEdge};
 }
 
+void setFloatsBeside(LayoutNode* child, const std::vector<FloatRect>& floats, float x, float y) {
+    std::vector<FloatRect> beside;
+    for (const FloatRect& f : floats)
+        if (f.y + f.height > y) beside.push_back(f.moved(-x, -y));
+    if (beside == child->floatsBeside) return;
+    child->floatsBeside = std::move(beside);
+    child->cachedAvailWidth = std::numeric_limits<float>::quiet_NaN();
+}
+
+float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h) {
+    float next = std::numeric_limits<float>::max();
+    for (const auto& f : floats)
+        if (y + std::max(h, 1.0f) > f.y && y < f.y + f.height) next = std::min(next, f.y + f.height);
+    return next == std::numeric_limits<float>::max() ? -1.0f : next;
+}
+
 // Place a floated child with its margin-box top at `atY`, register its
 // exclusion (including any shape-outside: circle geometry), and return.
 void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float fontSize,
@@ -118,16 +134,11 @@ void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float f
     // floats changes (a float bottom) until it fits — or until no float
     // intersects its band (a float wider than the containing block
     // itself just overflows).
-    float bandH = floatHeight > 0 ? floatHeight : 1.0f;
     for (;;) {
         auto [le, re] = blockAvailableAtY(floats, childAvailable, atY, floatHeight);
         if (floatWidth <= re - le) break;
-        float nextY = std::numeric_limits<float>::max();
-        for (auto& f : floats) {
-            if (atY + bandH > f.y && atY < f.y + f.height)
-                nextY = std::min(nextY, f.y + f.height);
-        }
-        if (nextY == std::numeric_limits<float>::max()) break;
+        const float nextY = nextFloatEnd(floats, atY, floatHeight);
+        if (nextY < 0) break;
         atY = nextY;
     }
 

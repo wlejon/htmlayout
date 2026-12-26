@@ -35,6 +35,7 @@
 #include "layout/text.h"
 #include "layout/bidi_line.h"
 #include <algorithm>
+#include <tuple>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -185,6 +186,8 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         float avail = 0;
         float hangLeft = 0;    // hanging punctuation standing left of the line
         bool endsWithBreak = false;
+        bool holdsBox = false;       // an inline-block is on it, whatever its width
+        float drop = 0;              // how far down it went for room beside the floats
     };
     std::vector<LineBounds> lines;
 
@@ -302,12 +305,27 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
         auto [curL, curR] = bandAt(lineY);
         size_t lineStart = 0;
         float cursorX = 0;
+        float drop = 0;
+        // A line with no room beside the floats for its first `width` goes
+        // below the first of them to end (CSS2 §9.5).
+        auto dropLine = [&](float width, float room) {
+            if (!env.floatsEnd || curR - curL >= childAvailable || width <= room + kFitSlack) return false;
+            const float end = env.floatsEnd(lineY);
+            if (end <= lineY) return false;
+            drop += end - lineY;
+            lineY = end;
+            std::tie(curL, curR) = bandAt(lineY);
+            return true;
+        };
         auto emitLine = [&](size_t endIdx, bool brk) {
             if (!brk) features.endLine(endIdx);
             features.lineBuilt(endIdx);
             float w = 0;
-            for (size_t k = lineStart; k < endIdx; ++k)
+            bool holdsBox = false;   // an inline-block, whatever its width
+            for (size_t k = lineStart; k < endIdx; ++k) {
                 if (!items[k].isFloat && !items[k].forceBreak) w += items[k].width;
+                holdsBox |= items[k].isElement && !items[k].isFloat;
+            }
             auto [a, b] = lineExtents(lineStart, endIdx);
             LineBounds lb{lineStart, endIdx, w};
             lb.maxHeight = a + b;
@@ -315,9 +333,11 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             lb.left = curL;
             lb.avail = curR - curL;
             lb.endsWithBreak = brk;
+            lb.holdsBox = holdsBox;
+            lb.drop = std::exchange(drop, 0.0f);
             lines.push_back(lb);
             if (lines.size() == 1 && features.styledFirstLine()) features.undressFrom(endIdx);
-            if (!env.anonymous || w > 0 || brk) lineY += lb.maxHeight;
+            if (!env.anonymous || w > 0 || brk || holdsBox) lineY += lb.maxHeight;
             lineStart = endIdx;
             cursorX = 0;
             features.lineStarts(endIdx, brk);
@@ -403,6 +423,16 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
             // same way.
             const bool curIsSpace = isSpaceItem(items[i]) || items[i].dropped;
             const float fitW = items[i].width - items[i].hangW;
+            if (cursorX <= 0 && !curIsSpace && !(canWrap && items[i].breakMode == 2)) {
+                // As far as the line may first break.
+                float first = fitW;
+                for (size_t k = i + 1; k < items.size() && !items[k].forceBreak && !(canWrap && canBreakBetween(k - 1, k)); ++k)
+                    if (!items[k].isFloat) first += items[k].width;
+                if (dropLine(first, lineAvail)) {
+                    --i;
+                    continue;
+                }
+            }
             if (canWrap && !curIsSpace && cursorX + fitW > lineAvail + kFitSlack &&
                 cursorX + fitW - features.endRoom(i) > lineAvail + kFitSlack) {
                 const int mode = items[i].breakMode;
@@ -530,8 +560,9 @@ void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
     for (size_t lineIdx = 0; lineIdx < lines.size(); lineIdx++) {
         auto& line = lines[lineIdx];
         const float indent = lineIndent(lineIdx);
+        cursorY += line.drop;
 
-        if (env.anonymous && line.totalWidth <= 0 && !line.endsWithBreak) {
+        if (env.anonymous && line.totalWidth <= 0 && !line.endsWithBreak && !line.holdsBox) {
             // Nothing on this line (collapsed white space, an empty inline
             // element): no line box. Markers still need a position for the
             // element boxes below.

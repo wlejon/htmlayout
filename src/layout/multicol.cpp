@@ -280,6 +280,7 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
         if (seg.isSpanner) {
             // Layout spanner at full container width
             auto* child = seg.children[0];
+            setFloatsBeside(child, {}, 0.0f, 0.0f);
             layoutNode(child, contentWidth, metrics);
             child->box.contentRect.x = child->box.margin.left +
                 child->box.padding.left + child->box.border.left;
@@ -357,14 +358,15 @@ bool layoutMulticolIfNeeded(LayoutNode* node, float contentWidth, float fontSize
                     divided.push_back(std::move(own));
                     ci = cj;
                 } else {
+                    setFloatsBeside(child, {}, 0.0f, 0.0f);
                     layoutNode(child, actualColWidth, metrics);
                     const std::string& bb = styleVal(child, Prop::BreakBefore);
                     const std::string& ba = styleVal(child, Prop::BreakAfter);
                     FragItem whole;
                     whole.node = child;
                     whole.height = child->box.fullHeight();
-                    whole.marginTop = child->box.margin.top;
-                    whole.marginBottom = child->box.margin.bottom;
+                    whole.marginTop = flowMarginTop(child->box);
+                    whole.marginBottom = flowMarginBottom(child->box);
                     whole.breakBefore = (bb == "column" || bb == "always");
                     whole.breakAfter = (ba == "column" || ba == "always");
                     whole.joined = avoidNext || avoids(bb);

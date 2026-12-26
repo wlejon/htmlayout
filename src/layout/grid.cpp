@@ -169,8 +169,10 @@ private:
             width_ = byRatio;   // from the height
         } else {
             width_ = std::max(0.0f, room);
-            // An auto-width inline-grid is an atomic inline and shrinks to fit.
-            if (styleVal(node_, Prop::Display) == "inline-grid" && node_->overrideContentWidth < 0.0f)
+            // An auto-width inline-grid is an atomic inline and shrinks to fit; so does a float.
+            const std::string& flt = styleVal(node_, Prop::Float);
+            if ((styleVal(node_, Prop::Display) == "inline-grid" || flt == "left" || flt == "right") &&
+                node_->overrideContentWidth < 0.0f)
                 width_ = std::min(computeMaxContentWidth(node_, metrics_),
                                   std::max(computeMinContentWidth(node_, metrics_), width_));
         }
@@ -265,6 +267,10 @@ private:
                 layoutNode(n, areaW, metrics_);
             }
         }
+
+        // (Not as an earlier visit shared the room out.)
+        if (isAuto(styleVal(n, Prop::MarginTop))) n->box.margin.top = 0.0f;
+        if (isAuto(styleVal(n, Prop::MarginBottom))) n->box.margin.bottom = 0.0f;
 
         // Its natural size is what this visit laid out. One laid out by an
         // earlier visit of the same pass holds the size it was stretched to

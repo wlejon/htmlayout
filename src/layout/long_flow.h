@@ -23,14 +23,13 @@ struct LongFlowInputs {
     float childAvailable = 0.0f;         // content width
     float childAvailableHeight = 0.0f;   // what the children's percentage heights are of
     float fontSize = 16.0f;
-    bool autoHeight = true;
-    bool establishesBFC = false;
+    bool topHeld = true;                 // no margin inside the container collapses with its top one
 };
 
-// Lay the children out and put them in place. True: `cursorY` is the flow's
-// height and the container's collapsed margins are written. False: nothing here
+// Lay the children out and put them in place. True: `end` is the flow after the
+// last of them, and the margins at the container's top are written. False: nothing here
 // was decided and the ordinary path has to run (the memo is gone).
-bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& metrics, float& cursorY);
+bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& metrics, BlockFlow& end);
 
 // Containers with fewer children than this use the ordinary path (32).
 void setLongFlowThreshold(size_t children);

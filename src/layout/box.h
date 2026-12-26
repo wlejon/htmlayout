@@ -1,4 +1,6 @@
 #pragma once
+#include "layout/float_rect.h"
+#include "layout/margin_strut.h"
 #include "css/cascade.h"
 #include "layout/flow_memo.h"
 #include "layout/layout_stats.h"
@@ -65,6 +67,13 @@ struct LayoutBox {
     Edges margin;
     Edges padding;
     Edges border;
+
+    // The margins inside this box that adjoin its own top and bottom one, and
+    // collapse with them (block layout's; none elsewhere). `margin` stays the
+    // box's own. Through: nothing holds top and bottom apart, and all of them
+    // are in marginsAtTop.
+    MarginStrut marginsAtTop, marginsAtBottom;
+    bool marginsThrough = false;
 
     // Natural content height before min/max-height clamping (for scroll extent).
     // For overflow:auto/scroll elements, scrollHeight = naturalHeight.
@@ -156,16 +165,8 @@ struct LayoutBox {
     // Floats established by descendants that this block does NOT contain
     // (it is not a block-formatting-context root, so per CSS2 §9.4.1 the
     // floats belong to the nearest BFC ancestor and keep intruding into
-    // following content). Coordinates are margin boxes relative to this
-    // box's content origin; the parent adopts them into its own float list.
-    // shapeR >= 0 carries a shape-outside: circle() exclusion (center cx/cy,
-    // radius r in the same coordinate space).
-    struct EscapedFloat {
-        float x = 0, y = 0, width = 0, height = 0;
-        bool isLeft = true;
-        float shapeCx = 0, shapeCy = 0, shapeR = -1.0f;
-    };
-    std::vector<EscapedFloat> escapedFloats;
+    // following content). The parent adopts them into its own float list.
+    std::vector<FloatRect> escapedFloats;
 
     // Distance from the top of contentRect to the box's text baseline, set
     // by inline layout when the box has inline-level content. Inline boxes
@@ -354,6 +355,11 @@ struct LayoutNode {
     // specified one (and a percentage width is not resolved a second time).
     // -1 means "no override". The flex container resets it after layout.
     float overrideContentWidth = -1.0f;
+
+    // The floats of the blocks around this one that reach into it, about its
+    // border box's top left: its lines keep clear of them. An input of its
+    // layout as the available width is (setFloatsBeside, block_floats.cpp).
+    std::vector<FloatRect> floatsBeside;
 
     // The containing block's width, which percentages of margin and padding
     // are of, where the parent lays this box out at another: a flex item's

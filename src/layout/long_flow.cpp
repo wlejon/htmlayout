@@ -1,4 +1,5 @@
 #include "layout/long_flow.h"
+#include "layout/block_internal.h"
 #include "layout/containment.h"
 #include "layout/flow_axes.h"
 #include "layout/flow_memo.h"
@@ -85,7 +86,7 @@ bool startsWith(const std::string& s, std::string_view prefix) {
 // Whether the container itself is of the kind this path lays out. Its children
 // are judged one at a time, in classify().
 bool containerQualifies(LayoutNode* node, size_t childCount) {
-    if (childCount < g_threshold) return false;
+    if (childCount < g_threshold || !node->floatsBeside.empty()) return false;
     const std::string_view tag = node->tagName();
     if (tag == "fieldset" || tag == "FIELDSET" || tag == "button" || tag == "BUTTON") return false;
     if (node->pseudoBefore() || node->pseudoAfter()) return false;
@@ -148,6 +149,7 @@ struct FlowRun {
             if ((h.empty() || h == "auto" || isIndefiniteHeight(child, h)) && !answered)
                 child->box.contentRect.height = 0.0f;
         }
+        setFloatsBeside(child, {}, 0.0f, 0.0f);
         const uint32_t visits = layoutStatsMut().visits;
         layoutNode(child, in.childAvailable, metrics);
         if (layoutStatsMut().visits != visits) setFresh(m, i);
@@ -155,18 +157,18 @@ struct FlowRun {
 
         FlowEntry& e = m.entries[i];
         const LayoutBox& b = child->box;
-        e.marginTop = b.margin.top;
-        e.marginBottom = b.margin.bottom;
+        e.above = b.marginsAtTop;
+        e.above.add(b.margin.top);
+        e.below = b.marginsAtBottom;
+        e.below.add(b.margin.bottom);
         e.padTop = b.padding.top;
         e.borderTop = b.border.top;
         e.advance = b.border.top + b.padding.top + b.contentRect.height + b.padding.bottom + b.border.bottom;
         e.relY = 0.0f;
-        const bool empty = b.contentRect.height == 0 && b.padding.top == 0 && b.padding.bottom == 0 &&
-                           b.border.top == 0 && b.border.bottom == 0 && getLayoutChildren(child).empty();
-        e.kind = empty ? Kind::Empty : Kind::Block;
+        e.kind = b.marginsThrough ? Kind::Empty : Kind::Block;
 
         float x = b.margin.left + b.padding.left + b.border.left;
-        if (!empty && styleVal(child, Prop::Position) == "relative") {
+        if (styleVal(child, Prop::Position) == "relative") {
             const RelativeShift d = relativeShift(
                 child, in.childAvailable, in.childAvailableHeight > 0 ? in.childAvailableHeight : -1.0f, in.fontSize);
             e.relY = d.y;
@@ -257,43 +259,29 @@ struct FlowRun {
         return true;
     }
 
-    struct State {
-        float cursor = 0.0f, margin = 0.0f;
-        bool first = true;
-    };
-
     // The flow past one child: margins collapse as in layoutBlock().
-    void step(State& s, uint32_t i) {
+    void step(BlockFlow& s, uint32_t i) {
         FlowEntry& e = m.entries[i];
-        e.cursorIn = s.cursor;
-        e.marginIn = s.margin;
-        e.firstIn = s.first;
+        e.in = s;
         switch (e.kind) {
-        case Kind::Block: {
-            float gap = e.marginTop;
-            if (!s.first)
-                gap = std::max({s.margin, e.marginTop, 0.0f}) + std::min({s.margin, e.marginTop, 0.0f});
-            s.cursor += gap;
-            e.y = s.cursor + e.padTop + e.borderTop;
-            e.y += e.relY;
-            s.cursor += e.advance;
-            s.margin = e.marginBottom;
-            s.first = false;
-            break;
-        }
+        case Kind::Block:
         case Kind::Empty: {
-            const float self = std::max(e.marginTop, e.marginBottom);
-            const float gap = s.first ? self : std::max(s.margin, self);
-            s.first = false;
-            s.margin = gap;
-            s.cursor += gap;
-            e.y = s.cursor;
-            s.cursor -= gap;
+            s.margins.add(e.above);
+            const float top = s.next();
+            e.y = top + e.padTop + e.borderTop + e.relY;
+            if (e.kind == Kind::Empty) {   // it takes no room: its margins go on to what follows
+                s.margins.add(e.below);
+                break;
+            }
+            if (s.open) m.atTop = s.margins;
+            s = {};
+            s.cursor = top + e.advance;
+            s.margins = e.below;
             break;
         }
         case Kind::Out:
             kids[i]->staticPosX = 0.0f;
-            kids[i]->staticPosY = s.cursor;
+            kids[i]->staticPosY = s.next();
             kids[i]->staticPosPass = currentLayoutPass();
             break;
         case Kind::Hidden:
@@ -307,7 +295,7 @@ struct FlowRun {
     void place(uint32_t i) {
         const FlowEntry& e = m.entries[i];
         if (isOut(e)) return;
-        const float y = e.y - m.shift;
+        const float y = e.y;
         LayoutBox& b = kids[i]->box;
         if (b.contentRect.y == y) return;
         b.contentRect.y = y;
@@ -318,35 +306,21 @@ struct FlowRun {
     // resting wherever it stands as it did.
     void run(const Indices* changed) {
         const uint32_t n = static_cast<uint32_t>(m.entries.size());
-        // The first child's margin goes out through a container with nothing
-        // between the two.
-        float shift = 0.0f;
-        hadFirst = false;
-        for (const FlowEntry& e : m.entries) {
-            if (e.kind != Kind::Block && e.kind != Kind::Empty) continue;
-            hadFirst = e.kind == Kind::Block;
-            if (hadFirst && !in.establishesBFC && node->box.padding.top == 0 && node->box.border.top == 0 &&
-                e.marginTop > 0)
-                shift = e.marginTop;
-            break;
-        }
-        const bool shifted = shift != m.shift;
-        m.shift = shift;
-
         size_t next = 0;
         uint32_t i = changed ? (changed->empty() ? n : (*changed)[0]) : 0;
-        State s;
-        if (changed && i < n) s = {m.entries[i].cursorIn, m.entries[i].marginIn, m.entries[i].firstIn};
+        BlockFlow s;
+        s.open = !in.topHeld;
+        if (!changed) m.atTop = {};
+        if (changed && i < n) s = m.entries[i].in;
         bool toEnd = i < n || !changed;
         while (i < n) {
             if (changed) {
                 if (next < changed->size() && (*changed)[next] == i) {
                     ++next;
-                } else if (const FlowEntry& e = m.entries[i];
-                           e.cursorIn == s.cursor && e.marginIn == s.margin && e.firstIn == s.first) {
+                } else if (m.entries[i].in == s) {
                     if (next == changed->size()) { toEnd = false; break; }
                     i = (*changed)[next];
-                    s = {m.entries[i].cursorIn, m.entries[i].marginIn, m.entries[i].firstIn};
+                    s = m.entries[i].in;
                     continue;
                 }
             }
@@ -354,16 +328,8 @@ struct FlowRun {
             place(i);
             ++i;
         }
-        if (toEnd) {
-            m.endCursor = s.cursor;
-            m.endMargin = s.margin;
-            m.endFirst = s.first;
-        }
-        if (shifted)
-            for (uint32_t k = 0; k < n; ++k) place(k);
+        if (toEnd) m.end = s;
     }
-
-    bool hadFirst = false;
 };
 
 void takeInputs(FlowMemo& m, const LongFlowInputs& in, float viewportHeight) {
@@ -371,6 +337,7 @@ void takeInputs(FlowMemo& m, const LongFlowInputs& in, float viewportHeight) {
     m.childAvailableHeight = in.childAvailableHeight;
     m.viewportHeight = viewportHeight;
     m.fontSize = in.fontSize;
+    m.topHeld = in.topHeld;
 }
 
 // The memo, if it describes the node's children as they are.
@@ -414,7 +381,7 @@ void takeChunk(FlowMemo& m, size_t chunk) {
 
 void setLongFlowThreshold(size_t children) { g_threshold = children; }
 
-bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& metrics, float& cursorY) {
+bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& metrics, BlockFlow& end) {
     const std::span<LayoutNode* const> kids = node->children();
     if (skipsContents(node) || !containerQualifies(node, kids.size())) {
         dropFlowMemo(node);
@@ -426,7 +393,8 @@ bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& met
 
     const bool sameInputs = m.valid && m.childAvailable == in.childAvailable &&
                             m.childAvailableHeight == in.childAvailableHeight &&
-                            m.viewportHeight == node->viewportHeight && m.fontSize == in.fontSize;
+                            m.viewportHeight == node->viewportHeight && m.fontSize == in.fontSize &&
+                            m.topHeld == in.topHeld;
     takeInputs(m, in, node->viewportHeight);
 
     FlowRun flow{node, in, metrics, m, kids};
@@ -456,20 +424,9 @@ bool layoutLongFlow(LayoutNode* node, const LongFlowInputs& in, TextMetrics& met
     m.selfDirty = false;
     m.textsKept = false;
 
-    cursorY = m.endCursor;
-    if (!m.endFirst) cursorY += m.endMargin;
-    LayoutBox& box = node->box;
-    box.escapedFloats.clear();
-    if (!in.establishesBFC && flow.hadFirst) {
-        if (m.shift > 0) {
-            box.margin.top = std::max(box.margin.top, m.shift);
-            cursorY -= m.shift;
-        }
-        if (box.padding.bottom == 0 && box.border.bottom == 0 && in.autoHeight && m.endMargin > 0) {
-            box.margin.bottom = std::max(box.margin.bottom, m.endMargin);
-            cursorY -= m.endMargin;
-        }
-    }
+    node->box.escapedFloats.clear();
+    node->box.marginsAtTop = m.atTop;
+    end = m.end;
     return true;
 }
 

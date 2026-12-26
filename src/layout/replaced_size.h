@@ -30,6 +30,9 @@ bool isScrollContainer(const LayoutNode* node);
 // Whether the box is no smaller than its contents on the axis its ratio gives
 // (CSS Sizing 4 §5.3): the min property is auto and it does not scroll.
 bool hasAutomaticMinimum(const LayoutNode* node, Prop minSize);
+// An auto content width with its height's limits carried over through its
+// aspect-ratio, where it has one and the height is auto too (CSS Sizing 4 §5.1).
+float ratioHeldWidth(const LayoutNode* node, float width, float edgesH, float edgesV, float fontSize);
 
 // The content width a box that is not replaced takes from its height through
 // its ratio, or -1 where it has no ratio or no definite height. `percentages`

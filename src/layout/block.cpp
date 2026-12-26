@@ -33,6 +33,12 @@ float resolveDimension(const std::string& value, float available, float fontSize
     return resolveLength(value, available, fontSize);
 }
 
+// Whether a block's height is its contents' to give.
+bool isAutoOrIndefinite(LayoutNode* node) {
+    const std::string& h = styleVal(node, Prop::Height);
+    return h.empty() || h == "auto" || isIndefiniteHeight(node, h);
+}
+
 } // anonymous namespace
 
 void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
@@ -187,12 +193,13 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         aspectRatioCBH = ratio.height(contentWidth, paddingH + borderH, paddingV + borderV);
     float earlyChildAvailableHeight = 0.0f;
     if (earlyHeight >= 0.0f) {
-        const std::string& boxSizing = styleVal(node, Prop::BoxSizing);
-        if (boxSizing == "border-box")
-            earlyChildAvailableHeight = earlyHeight - paddingV - borderV;
-        else
-            earlyChildAvailableHeight = earlyHeight;
-        if (earlyChildAvailableHeight < 0.0f) earlyChildAvailableHeight = 0.0f;
+        const float edges = styleVal(node, Prop::BoxSizing) == "border-box" ? paddingV + borderV : 0.0f;
+        // (Held by min-height and max-height: percentages are of the height used.)
+        if (const float most = resolveHeight(node, styleVal(node, Prop::MaxHeight), fontSize); most >= 0.0f)
+            earlyHeight = std::min(earlyHeight, most);
+        if (const float least = resolveHeight(node, styleVal(node, Prop::MinHeight), fontSize); least >= 0.0f)
+            earlyHeight = std::max(earlyHeight, least);
+        earlyChildAvailableHeight = std::max(0.0f, earlyHeight - edges);
     } else if (aspectRatioCBH >= 0.0f) {
         earlyChildAvailableHeight = aspectRatioCBH;
     } else if (node->box.contentRect.height > 0) {
@@ -212,6 +219,42 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // Shared state for both BFC and IFC paths
     float cursorY = 0.0f;
 
+    // Does this block establish a new block formatting context? BFC roots
+    // contain their floats (CSS2 §10.6.3) and don't collapse margins with
+    // children; non-BFC blocks let floats escape to the nearest BFC
+    // ancestor.
+    const bool establishesBFC = nodeEstablishesBFC(node);
+    const bool topHeld = establishesBFC || node->box.padding.top > 0 || node->box.border.top > 0;
+    const bool bottomHeld = establishesBFC || node->box.padding.bottom > 0 || node->box.border.bottom > 0;
+    // The flow so far, its cursor being cursorY.
+    BlockFlow flow;
+    flow.open = !topHeld;
+    // Something has a place in the flow: the block's top is where the margins
+    // before it say.
+    auto settle = [&]() {
+        if (flow.open) node->box.marginsAtTop = flow.margins;
+        else cursorY += flow.margins.sum();
+        flow = {};
+    };
+    // The last margins reach the block's own bottom one, where nothing holds
+    // them in; or they are part of its height.
+    auto closeFlow = [&]() {
+        if (flow.open) node->box.marginsAtTop = flow.margins;
+        else if (!bottomHeld && !flow.cleared && setHeight < 0.0f && aspectRatioCBH < 0.0f)
+            node->box.marginsAtBottom = flow.margins;
+        else cursorY += flow.margins.sum();
+    };
+    // The floats of the blocks around, about this one's content box.
+    auto floatsAround = [&]() {
+        std::vector<BlockFloatRect> out;
+        if (!establishesBFC)
+            for (const FloatRect& f : node->floatsBeside)
+                out.push_back(f.moved(-node->box.border.left - node->box.padding.left,
+                                      -node->box.border.top - node->box.padding.top));
+        return out;
+    };
+    auto nextY = [&]() { return flow.open ? 0.0f : cursorY + flow.margins.sum(); };
+
     // Many block children, followed by what changed of them (long_flow.h).
     // What cuts lines below here edits the boxes of descendants it does not own.
     const bool cutsLines = clampPass || textOverflowPass;
@@ -220,8 +263,11 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         node->clearedPass = currentLayoutPass();
     }
     const bool longFlow = !cutsLines &&
-        layoutLongFlow(node, {childAvailable, earlyChildAvailableHeight, fontSize, earlyHeight < 0.0f,
-                              nodeEstablishesBFC(node)}, metrics, cursorY);
+        layoutLongFlow(node, {childAvailable, earlyChildAvailableHeight, fontSize, topHeld}, metrics, flow);
+    if (longFlow) {
+        cursorY = flow.cursor;
+        closeFlow();
+    }
 
     if (!longFlow) {
     // Propagate viewport height and available height to all children before layout
@@ -261,22 +307,20 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (hasVisibleContent && allInlineChildren) {
         // Inline formatting context: text and inline-level boxes in line
         // boxes (block_inline.cpp).
-        layoutBlockInlineContent(node, childAvailable, fontSize, metrics, cursorY);
+        InlineRunEnv env;
+        const std::vector<BlockFloatRect> floats = floatsAround();
+        if (!floats.empty()) {
+            env.band = [&](float y, float h) { return blockAvailableAtY(floats, childAvailable, y, h); };
+            env.floatsEnd = [&](float y) { return nextFloatEnd(floats, y, 0.0f); };
+        }
+        layoutInlineRun(node, childAvailable, fontSize, metrics, cursorY, env);
+        if (cursorY != 0.0f || !node->box.lineBoxes.empty()) flow.open = false;
     } else {
     // Block formatting context: layout children vertically
-    float prevMarginBottom = 0.0f;
     bool firstChild = true;
-    float firstBlockChildMarginTop = 0.0f;
-    bool hadFirstBlockChild = false;
-
-    std::vector<BlockFloatRect> floats;
-
-    // Does this block establish a new block formatting context? BFC roots
-    // contain their floats (CSS2 §10.6.3) and don't collapse margins with
-    // children; non-BFC blocks let floats escape to the nearest BFC
-    // ancestor. Computed up front so the child loop and the height pass
-    // agree.
-    bool establishesBFC = nodeEstablishesBFC(node);
+    // Those of the blocks around come first; they are not this one's to hand up.
+    std::vector<BlockFloatRect> floats = floatsAround();
+    const size_t around = floats.size();
 
     auto getAvailableAtY = [&](float y, float h) -> std::pair<float, float> {
         return blockAvailableAtY(floats, childAvailable, y, h);
@@ -309,13 +353,12 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 floats.push_back(f);
             };
             env.band = [&](float y, float h) { return getAvailableAtY(y, h); };
+            env.floatsEnd = [&](float y) { return nextFloatEnd(floats, y, 0.0f); };
             env.placeFloat = [&](LayoutNode* flt, float y) { placeFloat(flt, y); };
-            // A line box doesn't collapse margins: the previous block
-            // sibling's pending margin-bottom resolves in full before the
-            // first line, and a following block's margin-top won't see it.
+            // A line box doesn't collapse margins: those above it settle
+            // before the first line, and a following block's won't see them.
             env.beforeLines = [&]() {
-                if (!firstChild) cursorY += prevMarginBottom;
-                prevMarginBottom = 0;
+                settle();
                 firstChild = false;
             };
             layoutInlineRun(node, childAvailable, fontSize, metrics, cursorY, env);
@@ -324,6 +367,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     };
 
     LayoutNode* fieldsetLegend = layoutFieldsetLegend(node, childAvailable, metrics, cursorY);
+    if (cursorY > 0.0f) flow.open = false;
 
     // -x-flow-collapse: collapse (UA-internal) — the child is laid out at
     // its normal flow position but the run of consecutive collapsed children
@@ -335,10 +379,20 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // but they take no space, don't paint and don't hit-test.
     bool inCollapsedRun = false;
     struct CollapsedSave {
-        float cursorY = 0, prevMarginBottom = 0, firstBlockChildMarginTop = 0;
-        bool firstChild = true, hadFirstBlockChild = false;
+        float cursorY = 0;
+        BlockFlow flow;
+        MarginStrut atTop;
+        bool firstChild = true;
         size_t nFloats = 0;
     } collapsedSave;
+    auto endCollapsedRun = [&]() {
+        cursorY = collapsedSave.cursorY;
+        flow = collapsedSave.flow;
+        node->box.marginsAtTop = collapsedSave.atTop;
+        firstChild = collapsedSave.firstChild;
+        if (floats.size() > collapsedSave.nFloats)
+            floats.resize(collapsedSave.nFloats);
+    };
 
     for (auto* child : getLayoutChildren(node)) {
         auto& childStyle = child->computedStyle();
@@ -365,7 +419,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (childPos == "absolute" || childPos == "fixed") {
             if (pendingInline.empty()) {
                 child->staticPosX = 0.0f;
-                child->staticPosY = cursorY;
+                child->staticPosY = nextY();
                 child->staticPosPass = currentLayoutPass();
             } else {
                 // Mid-run: the lines it is among, once they are placed, give it
@@ -380,18 +434,9 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (childCollapsed != inCollapsedRun) {
             flushInlineRun();
             if (childCollapsed) {
-                collapsedSave = {cursorY, prevMarginBottom,
-                                 firstBlockChildMarginTop,
-                                 firstChild, hadFirstBlockChild,
-                                 floats.size()};
+                collapsedSave = {cursorY, flow, node->box.marginsAtTop, firstChild, floats.size()};
             } else {
-                cursorY = collapsedSave.cursorY;
-                prevMarginBottom = collapsedSave.prevMarginBottom;
-                firstBlockChildMarginTop = collapsedSave.firstBlockChildMarginTop;
-                firstChild = collapsedSave.firstChild;
-                hadFirstBlockChild = collapsedSave.hadFirstBlockChild;
-                if (floats.size() > collapsedSave.nFloats)
-                    floats.resize(collapsedSave.nFloats);
+                endCollapsedRun();
             }
             inCollapsedRun = childCollapsed;
         }
@@ -426,7 +471,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // introduced, not stacked below the floats.
         bool childHasClear = (childClear == "left" || childClear == "right" ||
                               childClear == "both");
-        float clearY = 0.0f;
+        float clearY = std::numeric_limits<float>::lowest();
         if (childClear == "left" || childClear == "both") {
             for (auto& f : floats) {
                 if (f.isLeft) clearY = std::max(clearY, f.y + f.height);
@@ -440,7 +485,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
 
         // Handle float: left/right
         if (childFloat == "left" || childFloat == "right") {
-            placeFloat(child, childHasClear ? std::max(cursorY, clearY) : cursorY);
+            placeFloat(child, childHasClear ? std::max(nextY(), clearY) : nextY());
             continue; // floats don't advance cursorY
         }
 
@@ -448,11 +493,12 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // their line boxes shorten beside floats (CSS2 §9.5). A child that
         // establishes a new BFC must not overlap floats, so it narrows to
         // the space between the float edges and shifts beside them.
-        bool childBFC = nodeEstablishesBFC(child);
+        // (Tables and replaced boxes neither.)
+        const bool childBFC = nodeEstablishesBFC(child) || childDisplay == "table" || child->hasIntrinsicRatio();
         float childLeftOffset = 0.0f;
         float inFlowAvail = childAvailable;
         if (childBFC) {
-            float probeY = childHasClear ? std::max(cursorY, clearY) : cursorY;
+            float probeY = childHasClear ? std::max(nextY(), clearY) : nextY();
             auto [leftEdge, rightEdge] = getAvailableAtY(probeY, 0);
             inFlowAvail = rightEdge - leftEdge;
             if (inFlowAvail < 0) inFlowAvail = 0;
@@ -470,112 +516,106 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // layoutNode hands that back without laying out again, so zeroing it
         // would leave the child 0 tall (a canvas lost its intrinsic height).
         if (child->lastLayoutPass == currentLayoutPass()) {
-            const std::string& childH = styleVal(child, Prop::Height);
             const bool answered = !child->box.dirty &&
                 child->visitPresetH == 0.0f &&
                 child->visitPresetW == child->box.contentRect.width &&
                 child->cachedAvailWidth == inFlowAvail &&
                 child->cachedAvailHeight == child->availableHeight &&
                 child->cachedOverrideWidth == child->overrideContentWidth;
-            if ((childH.empty() || childH == "auto" || isIndefiniteHeight(child, childH)) && !answered)
+            if (isAutoOrIndefinite(child) && !answered)
                 child->box.contentRect.height = 0.0f;
         }
+        // Where the margins above it and those that go out through its top
+        // collapse to.
+        MarginStrut above;
+        const auto settledY = [&]() {
+            above = flow.margins;
+            above.add(child->box.margin.top);
+            above.add(child->box.marginsAtTop);
+            const float y = flow.open ? 0.0f : cursorY + above.sum();
+            return childHasClear ? std::max(y, clearY) : y;
+        };
+        // The floats that reach into it say how its lines are broken, and
+        // where it stands which they are; its margins are known once it is
+        // laid out.
+        const bool besideFloats = !childBFC && !floats.empty();
+        float assumedX = 0.0f, assumedY = 0.0f;
+        const auto takeFloats = [&]() {
+            assumedX = child->box.margin.left;
+            assumedY = settledY();
+            setFloatsBeside(child, floats, assumedX, assumedY);
+        };
+        if (besideFloats) takeFloats();
+        else setFloatsBeside(child, {}, 0.0f, 0.0f);
         layoutNode(child, inFlowAvail, metrics);
-
-        float childMarginTop = child->box.margin.top;
-        float childMarginBottom = child->box.margin.bottom;
-
-        // Check if this child is an "empty box" — zero height, no padding, no border.
-        // Empty boxes have their top and bottom margins collapse together.
-        bool isEmptyBox = (child->box.contentRect.height == 0 &&
-                           child->box.padding.top == 0 && child->box.padding.bottom == 0 &&
-                           child->box.border.top == 0 && child->box.border.bottom == 0 &&
-                           getLayoutChildren(child).empty());
-
-        float effectiveMargin;
-        if (isEmptyBox) {
-            // Margins collapse through empty box: top and bottom collapse together,
-            // then collapse with adjacent margins
-            float selfCollapsed = std::max(childMarginTop, childMarginBottom);
-            if (firstChild) {
-                effectiveMargin = selfCollapsed;
-                firstChild = false;
-            } else {
-                effectiveMargin = std::max(prevMarginBottom, selfCollapsed);
-            }
-            // The empty box doesn't advance the cursor beyond the collapsed margin
-            prevMarginBottom = effectiveMargin;
-
-            // Position the empty box at current cursor
-            cursorY += effectiveMargin;
-            if (childHasClear && cursorY < clearY) {
-                // Clearance on a self-collapsing box: its top edge moves to
-                // the floats' bottom and following content flows from there
-                // (the clearfix pattern — the parent's height now reaches
-                // the floats). Clearance stops the margin pass-through.
-                cursorY = clearY;
-                child->box.contentRect.x = (childBFC ? childLeftOffset : 0.0f) +
-                    child->box.margin.left + child->box.padding.left + child->box.border.left;
-                child->box.contentRect.y = cursorY;
-                prevMarginBottom = 0;
-                continue;
-            }
-            child->box.contentRect.x = (childBFC ? childLeftOffset : 0.0f) +
-                child->box.margin.left + child->box.padding.left + child->box.border.left;
-            child->box.contentRect.y = cursorY;
-            // Reset cursor: the margin is "passed through" to the next sibling
-            cursorY -= effectiveMargin;
-            continue;
+        for (int tries = 0; besideFloats && tries < 3 && (assumedX != child->box.margin.left || assumedY != settledY());
+             ++tries) {
+            takeFloats();
+            if (isAutoOrIndefinite(child)) child->box.contentRect.height = 0.0f;
+            layoutNode(child, inFlowAvail, metrics);
         }
-
-        // Margin collapsing: adjacent vertical margins collapse. Per CSS 2.1
-        // §8.3.1, the resulting margin is the largest of the positive
-        // operands plus the smallest (most negative) of the negatives.
-        // For two values a, b that simplifies to:
-        //   max(a, b, 0) + min(a, b, 0)
-        float collapsedMargin;
-        if (firstChild) {
-            collapsedMargin = childMarginTop;
-            firstBlockChildMarginTop = childMarginTop;
-            hadFirstBlockChild = true;
-            firstChild = false;
-        } else {
-            float pos = std::max({prevMarginBottom, childMarginTop, 0.0f});
-            float neg = std::min({prevMarginBottom, childMarginTop, 0.0f});
-            collapsedMargin = pos + neg;
+        settledY();
+        float childY = flow.open ? 0.0f : cursorY + above.sum();
+        // Clearance (CSS2 §9.5.2): if that is still above the floats being
+        // cleared, the box moves down to their bottom. The difference is
+        // clearance; the margin is NOT re-applied below the floats, and is no
+        // more the block's own top one's.
+        const bool cleared = childHasClear && childY < clearY;
+        if (cleared) {
+            settle();
+            childY = clearY;
         }
-
-        cursorY += collapsedMargin;
-
-        // Clearance (CSS2 §9.5.2): if the hypothetical top — the position
-        // after normal margin collapsing — is still above the floats being
-        // cleared, move the box down to the floats' bottom. The difference
-        // is clearance; the margin is NOT re-applied below the floats.
-        if (childHasClear && cursorY < clearY) cursorY = clearY;
-
         // Position the child's content rect (a BFC child shifts beside the
-        // floats it narrowed for; a plain block keeps the full width)
+        // floats it narrowed for, or goes below those it has no room beside;
+        // a plain block keeps the full width)
         if (childBFC) {
-            auto [le2, re2] = getAvailableAtY(cursorY, child->box.fullHeight());
-            childLeftOffset = le2;
+            const float from = childY;
+            for (;;) {
+                auto [left, right] = getAvailableAtY(childY, child->box.fullHeight());
+                childLeftOffset = left;
+                if (right - left != inFlowAvail) {   // its width was for another place
+                    inFlowAvail = std::max(0.0f, right - left);
+                    if (isAutoOrIndefinite(child)) child->box.contentRect.height = 0.0f;
+                    layoutNode(child, inFlowAvail, metrics);
+                }
+                const float next = nextFloatEnd(floats, childY, child->box.fullHeight());
+                if (next < 0 || child->box.margin.left + child->box.fullWidth() <= inFlowAvail + 0.01f) break;
+                childY = next;
+            }
+            // (The room it was moved by is no margin.)
+            if (childY > from && flow.open) settle();
         }
         child->box.contentRect.x = childLeftOffset + child->box.margin.left + child->box.padding.left + child->box.border.left;
-        child->box.contentRect.y = cursorY + child->box.padding.top + child->box.border.top;
+        child->box.contentRect.y = childY + child->box.padding.top + child->box.border.top;
+
+        if (child->box.marginsThrough) {
+            // It takes no room: its margins, the bottom one too, go on to what
+            // follows. Moved by a clear, it is where they are counted from.
+            if (cleared) {
+                MarginStrut own;
+                own.add(child->box.margin.top);
+                own.add(child->box.marginsAtTop);
+                cursorY = childY - own.sum();
+                flow.margins = own;
+                flow.cleared = true;
+            } else {
+                flow.margins = above;
+            }
+            flow.margins.add(child->box.margin.bottom);
+        } else {
+            if (!cleared && flow.open) node->box.marginsAtTop = above;
+            cursorY = childY + child->box.fullHeight();
+            flow = {};
+            flow.margins = child->box.marginsAtBottom;
+            flow.margins.add(child->box.margin.bottom);
+        }
+        firstChild = false;
 
         // Adopt floats that escaped the child (it isn't a BFC root, so its
         // floats belong to this formatting context and keep excluding
         // content beside the following siblings).
-        for (const auto& ef : child->box.escapedFloats) {
-            BlockFloatRect fr{ef.x + child->box.contentRect.x,
-                              ef.y + child->box.contentRect.y,
-                              ef.width, ef.height, ef.isLeft};
-            if (ef.shapeR >= 0) {
-                fr.shapeCx = ef.shapeCx + child->box.contentRect.x;
-                fr.shapeCy = ef.shapeCy + child->box.contentRect.y;
-                fr.shapeR = ef.shapeR;
-            }
-            floats.push_back(fr);
-        }
+        for (const FloatRect& f : child->box.escapedFloats)
+            floats.push_back(f.moved(child->box.contentRect.x, child->box.contentRect.y));
 
         // Apply position: relative offset after normal positioning. (A sticky
         // box's offsets are thresholds for its scroll-time clamp, which the
@@ -587,12 +627,6 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             child->box.contentRect.y += d.y;
         }
 
-        // Advance cursor past the child's full box height
-        cursorY += child->box.border.top + child->box.padding.top +
-                   child->box.contentRect.height +
-                   child->box.padding.bottom + child->box.border.bottom;
-
-        prevMarginBottom = childMarginBottom;
     }
 
     // Flush any remaining inline items at end of BFC
@@ -601,21 +635,8 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     // A collapsed run that reaches the end of the child list: roll the flow
     // state back after flushing so the run's boxes keep their positions but
     // contribute nothing to the parent's height.
-    if (inCollapsedRun) {
-        cursorY = collapsedSave.cursorY;
-        prevMarginBottom = collapsedSave.prevMarginBottom;
-        firstChild = collapsedSave.firstChild;
-        hadFirstBlockChild = collapsedSave.hadFirstBlockChild;
-        firstBlockChildMarginTop = collapsedSave.firstBlockChildMarginTop;
-        if (floats.size() > collapsedSave.nFloats)
-            floats.resize(collapsedSave.nFloats);
-        inCollapsedRun = false;
-    }
-
-    // Add the last child's bottom margin
-    if (!firstChild) {
-        cursorY += prevMarginBottom;
-    }
+    if (inCollapsedRun) endCollapsedRun();
+    closeFlow();
 
     // A BFC root contains its floats (CSS2 §10.6.3); a non-BFC block does
     // NOT — they escape to the nearest BFC ancestor and keep excluding
@@ -626,55 +647,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
             cursorY = std::max(cursorY, f.y + f.height);
         }
     } else {
-        node->box.escapedFloats.reserve(floats.size());
-        for (auto& f : floats) {
-            LayoutBox::EscapedFloat ef;
-            ef.x = f.x; ef.y = f.y; ef.width = f.width; ef.height = f.height;
-            ef.isLeft = f.isLeft;
-            ef.shapeCx = f.shapeCx; ef.shapeCy = f.shapeCy; ef.shapeR = f.shapeR;
-            node->box.escapedFloats.push_back(ef);
-        }
-    }
-
-    // Parent-child margin collapsing (CSS 2.1 §8.3.1):
-    // A parent's top/bottom margin collapses with its first/last in-flow block child's
-    // margin if:
-    //   - No top/bottom padding or border separating them
-    //   - The parent doesn't establish a new BFC
-    //   - For bottom: parent has auto height
-    if (!establishesBFC && hadFirstBlockChild) {
-        // Top margin collapsing: first child's top margin escapes through the parent
-        if (node->box.padding.top == 0 && node->box.border.top == 0 &&
-            firstBlockChildMarginTop > 0) {
-            float collapsed = std::max(node->box.margin.top, firstBlockChildMarginTop);
-            node->box.margin.top = collapsed;
-            // Shift all children up by the first child's margin that was applied to cursorY.
-            // A text child's placed runs sit in this box's content space, not
-            // relative to the text node's own rect, so they move explicitly —
-            // otherwise text laid out beside the collapsing child (anonymous
-            // lines after it) keeps its pre-collapse position while its rect
-            // and line box move up.
-            for (auto* child : getLayoutChildren(node)) {
-                child->box.contentRect.y -= firstBlockChildMarginTop;
-                if (child->isTextNode())
-                    for (auto& run : child->box.textRuns) run.y -= firstBlockChildMarginTop;
-            }
-            for (auto& lb : node->box.lineBoxes) lb.top -= firstBlockChildMarginTop;
-            for (auto& ef : node->box.escapedFloats) {
-                ef.y -= firstBlockChildMarginTop;
-                if (ef.shapeR >= 0) ef.shapeCy -= firstBlockChildMarginTop;
-            }
-            cursorY -= firstBlockChildMarginTop;
-        }
-
-        // Bottom margin collapsing: last child's bottom margin escapes through the parent
-        // (only for auto height)
-        if (node->box.padding.bottom == 0 && node->box.border.bottom == 0 &&
-            setHeight < 0 && prevMarginBottom > 0) {
-            float collapsed = std::max(node->box.margin.bottom, prevMarginBottom);
-            node->box.margin.bottom = collapsed;
-            cursorY -= prevMarginBottom;
-        }
+        node->box.escapedFloats.assign(floats.begin() + around, floats.end());
     }
 
     } // end BFC else block
@@ -737,9 +710,10 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (minH >= 0.0f) minH = std::max(0.0f, minH - edgesV);
         if (maxH >= 0.0f) maxH = std::max(0.0f, maxH - edgesV);
     }
-    if (minH >= 0.0f && node->box.contentRect.height < minH) node->box.contentRect.height = minH;
     if (maxH >= 0.0f && node->box.contentRect.height > maxH) node->box.contentRect.height = maxH;
+    if (minH >= 0.0f && node->box.contentRect.height < minH) node->box.contentRect.height = minH;
     applyCalcSizeLimits(node, cursorY, fontSize);
+    node->box.marginsThrough = flow.open && !bottomHeld && node->box.contentRect.height == 0.0f;
 
     // Propagate available height to in-flow children for percentage height resolution.
     // Children can use percentage heights only when the parent has a definite height.

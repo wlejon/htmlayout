@@ -817,7 +817,7 @@ static void testFlexColumnAutoHeightGrow() {
     FlexMockNode head, body, text;
     initFlexItem(head); head.style["height"] = "20px"; head.style["flex-shrink"] = "0";
     initFlexItem(body);
-    body.style["flex-grow"] = "1"; body.style["flex-basis"] = "0";
+    body.style["flex-grow"] = "1"; body.style["flex-basis"] = "0%";
     body.style["min-height"] = "0";
     text.tag = "#text"; text.isText = true; text.text = "log"; initFlexItem(text);
     body.addChild(&text);

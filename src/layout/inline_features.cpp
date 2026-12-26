@@ -700,7 +700,7 @@ void InlineFeatures::finish(
     if (nodeEstablishesBFC(block_)) {
         cursorY = std::max(cursorY, letterFloat_.y + letterFloat_.height);
     } else {
-        LayoutBox::EscapedFloat f;
+        FloatRect f;
         f.x = letterFloat_.x;
         f.y = letterFloat_.y;
         f.width = letterFloat_.width;

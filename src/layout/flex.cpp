@@ -52,8 +52,9 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         if (containerMain < 0) containerMain = 0;
         // An inline-level flex container is an atomic inline: with an auto
         // width it shrinks to fit its content (CSS2 §10.3.9, Flexbox §9.2)
-        // rather than filling the line.
-        if (styleVal(node, Prop::Display) == "inline-flex" &&
+        // rather than filling the line. So does a floated one (§10.3.5).
+        const std::string& flt = styleVal(node, Prop::Float);
+        if ((styleVal(node, Prop::Display) == "inline-flex" || flt == "left" || flt == "right") &&
             node->overrideContentWidth < 0.0f) {
             float minC = computeMinContentWidth(node, metrics);
             float maxC = computeMaxContentWidth(node, metrics);
@@ -206,7 +207,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         for (const auto& line : lines) {
             float needed = gapMain * static_cast<float>(line.items.size() - 1);
             for (const auto* item : line.items)
-                needed += std::max(item->hypotheticalMain, item->contentMain) + itemMarginMain(*item);
+                needed += item->hypotheticalMain + itemMarginMain(*item);
             longest = std::max(longest, needed);
         }
         // The content-sized main size is still clamped by min/max-height, and
@@ -215,6 +216,13 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
         // body to fit and scrolls it, instead of laying it out at full content
         // height past the box.
         mainAvailable = clampHeight(longest);
+    }
+
+    // A height the ratio gave is no less than the items' least.
+    if (!isRow && ratioGrows && lines.size() == 1) {
+        float needed = gapMain * static_cast<float>(items.empty() ? 0 : items.size() - 1);
+        for (const FlexItem& item : items) needed += item.minMain + itemMarginMain(item);
+        mainAvailable = clampHeight(std::max(mainAvailable, needed));
     }
 
     // Resolve flexible lengths per line

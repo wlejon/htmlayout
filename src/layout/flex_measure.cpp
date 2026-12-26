@@ -280,12 +280,9 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
             item.hypotheticalMain = item.flexBasis;
             // A column as high as its contents is as high as their minimums
             // make it; elsewhere the minimum waits until the item is laid out.
-            const bool grows = item.flexGrow > 0;
             const bool raises = item.colAutoMinPending && (item.minCap < 0 || item.minCap > item.flexBasis);
-            if (columnAutoHeight && (grows || raises) && !item.node->isTextNode()) {
-                const float measured = measureOuterHeight(item, containerMain, metrics);
-                settleMinimum(measured);
-                if (grows) item.contentMain = item.maxMain >= 0 ? std::min(measured, item.maxMain) : measured;
+            if (columnAutoHeight && raises && !item.node->isTextNode()) {
+                settleMinimum(measureOuterHeight(item, containerMain, metrics));
             }
         } else if (isRow) {
             item.hypotheticalMain = computeMaxContentWidth(item.node, metrics) + item.edgesH;

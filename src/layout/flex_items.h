@@ -24,10 +24,6 @@ struct FlexItem {
     // settled by measureFlexItems where that measures it, else by
     // raiseColumnMinimums.
     bool colAutoMinPending = false;
-    // Column flex with an indefinite main size only: the item's laid-out outer
-    // height, which is its max-content contribution to the container's own
-    // intrinsic height (§9.9.1). -1 = not measured (the two are the same).
-    float contentMain = -1.0f;
     // Row flex only: the item was laid out with its stretched height preset
     // (a single line in a container of definite height), so its contents
     // already fill the line and the stretch needs no second layout.

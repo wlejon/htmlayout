@@ -82,7 +82,7 @@ bool runsMatchRect(const McNode* t) {
 void testTextBesideCollapsingChild() {
     McMetrics m;
     // <div parent><div child style="margin-top:20px">A</div>tail</div>: the
-    // child's margin escapes through the parent (parent margin-top 20, child
+    // child's margin escapes through the parent (which stands at 20, child
     // at the parent's content top), and "tail" sits on the anonymous line
     // right below the child, at y 20 in the parent — rect, run and line box.
     Tree t;
@@ -94,8 +94,8 @@ void testTextBesideCollapsingChild() {
     McNode* tail = t.txt(parent, "tail");
     layoutTree(root, 400, m);
 
-    check(approx(parent->box.margin.top, 20.0f) && approx(parent->box.contentRect.y, 20.0f),
-          "collapse: the child's margin becomes the parent's");
+    check(approx(parent->box.margin.top, 0.0f) && approx(parent->box.contentRect.y, 20.0f),
+          "collapse: the child's margin moves the parent, whose own stays 0");
     check(approx(child->box.contentRect.y, 0.0f), "collapse: the child sits at the parent's top");
     check(runsMatchRect(childText) && approx(childText->box.textRuns[0].y, 0.0f),
           "collapse: the child's own text moves with it");
@@ -154,6 +154,90 @@ void testInlineBesideCollapsingChild() {
           "inline beside collapse: its text stays at the span's top");
 }
 
+void set(McNode* n, std::initializer_list<std::pair<const char*, const char*>> props) {
+    for (const auto& [name, value] : props) n->style_[name] = value;
+}
+
+// The positions are Chromium's.
+void testMarginStruts() {
+    McMetrics m;
+    {
+        // The largest and the most negative of all that adjoin, through empty
+        // boxes and at any depth.
+        Tree t;
+        McNode* root = t.el(nullptr);
+        McNode* first = t.el(root);
+        set(first, {{"height", "10px"}, {"margin-bottom", "20px"}});
+        McNode* empty = t.el(root);
+        set(empty, {{"margin-top", "-15px"}, {"margin-bottom", "30px"}});
+        McNode* outer = t.el(root);
+        McNode* inner = t.el(outer);
+        set(inner, {{"margin-top", "5px"}, {"height", "10px"}, {"margin-bottom", "-5px"}});
+        McNode* last = t.el(root);
+        set(last, {{"height", "10px"}, {"margin-top", "8px"}});
+        layoutTree(root, 400, m);
+        check(approx(empty->box.contentRect.y, 15.0f), "struts: an empty box stands where its top margin leaves it");
+        check(approx(outer->box.contentRect.y, 25.0f) && approx(inner->box.contentRect.y, 0.0f),
+              "struts: +30 and -15 collapse to 15");
+        check(approx(last->box.contentRect.y, 38.0f), "struts: +8 and -5, the second out of the box before");
+    }
+    {
+        Tree t;
+        McNode* root = t.el(nullptr);
+        McNode* parent = t.el(root);
+        McNode* child = t.el(parent);
+        set(child, {{"margin-top", "-10px"}, {"height", "30px"}});
+        layoutTree(root, 400, m);
+        check(approx(parent->box.contentRect.y, -10.0f) && approx(parent->box.contentRect.height, 30.0f),
+              "struts: a negative margin goes out through the parent too");
+    }
+}
+
+void testFloatsBesideBlocks() {
+    McMetrics m;
+    Tree t;
+    McNode* root = t.el(nullptr);
+    McNode* flt = t.el(root);
+    set(flt, {{"float", "left"}, {"width", "100px"}, {"height", "30px"}});
+    McNode* outer = t.el(root);
+    set(outer, {{"padding-left", "20px"}});
+    McNode* para = t.el(outer);
+    McNode* text = t.txt(para, "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee");
+    McNode* wide = t.el(root);
+    set(wide, {{"overflow", "hidden"}, {"width", "250px"}, {"height", "10px"}});
+    layoutTree(root, 320, m);
+    // Where a word went.
+    const auto at = [&](const char* word, float x, float y) {
+        for (const auto& run : text->box.textRuns)
+            if (run.text == word) return approx(run.x, x) && approx(run.y, y);
+        return false;
+    };
+    check(at("aaaaaaaaaa", 80, 0) && at("cccccccccc", 80, 20) && at("eeeeeeeeee", 0, 40),
+          "floats: the lines of a block in a block beside one start at its edge, and below it at their own");
+    check(approx(outer->box.contentRect.x, 20.0f) && approx(para->box.contentRect.width, 300.0f),
+          "floats: the blocks keep their place and width");
+
+    // The float goes: nothing of the paragraph is dirty, yet its lines move.
+    set(flt, {{"height", "0px"}, {"width", "0px"}});
+    markDirty(flt);
+    layoutTree(root, 320, m);
+    check(at("aaaaaaaaaa", 0, 0) && at("cccccccccc", 0, 20),
+          "floats: lines are broken again when the float beside them changes");
+
+    Tree u;
+    root = u.el(nullptr);
+    flt = u.el(root);
+    set(flt, {{"float", "left"}, {"width", "100px"}, {"height", "30px"}});
+    para = u.el(root);
+    text = u.txt(para, "aaaaaaaaaaaaaaaaaaaaaaaaa");
+    wide = u.el(root);
+    set(wide, {{"overflow", "hidden"}, {"width", "250px"}, {"height", "10px"}});
+    layoutTree(root, 320, m);
+    check(text->box.textRuns.size() == 1 && approx(text->box.textRuns[0].y, 30.0f) &&
+              approx(para->box.contentRect.height, 50.0f),
+          "floats: a line with no room beside one goes below it");
+}
+
 } // namespace
 
 void testMarginCollapse() {
@@ -161,4 +245,6 @@ void testMarginCollapse() {
     testTextBesideCollapsingChild();
     testTextBesideNestedCollapse();
     testInlineBesideCollapsingChild();
+    testMarginStruts();
+    testFloatsBesideBlocks();
 }

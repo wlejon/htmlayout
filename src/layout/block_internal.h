@@ -51,6 +51,8 @@ struct InlineRunEnv {
     // The float-free band [left, right) at a line top `y` for a line about
     // `h` tall, in the block's content coordinates. Null: [0, childAvailable).
     std::function<std::pair<float, float>(float y, float h)> band;
+    // Where the next of the floats beside y ends; -1 where none is.
+    std::function<float(float y)> floatsEnd;
     // Places a float met inside the run with its margin-box top at `y`.
     std::function<void(LayoutNode* flt, float y)> placeFloat;
     // Called once, before the first line, when the run produces a line box
@@ -73,19 +75,34 @@ struct InlineRunEnv {
 void layoutInlineRun(LayoutNode* node, float childAvailable, float fontSize,
                      TextMetrics& metrics, float& cursorY, const InlineRunEnv& env);
 
-// Float tracking: left and right float edges. shapeR >= 0 carries a
-// shape-outside: circle() exclusion (center cx/cy, radius r).
-struct BlockFloatRect {
-    float x = 0, y = 0, width = 0, height = 0;
-    bool isLeft = true;
-    float shapeCx = 0, shapeCy = 0, shapeR = -1.0f;
-};
+using BlockFloatRect = FloatRect;
+
+// Tells a child that is about to be laid out which of the floats reach below
+// its top, its border box standing at (x, y). Others than it was last laid out
+// with make it a child to lay out again.
+void setFloatsBeside(LayoutNode* child, const std::vector<FloatRect>& floats, float x, float y);
 
 std::pair<float, float> blockAvailableAtY(const std::vector<BlockFloatRect>& floats,
                                           float childAvailable, float y, float h);
 
+// Where the first to end of the floats at y does; -1 where none is.
+float nextFloatEnd(const std::vector<BlockFloatRect>& floats, float y, float h);
+
 void placeBlockFloat(LayoutNode* child, float atY, float childAvailable, float fontSize,
                      TextMetrics& metrics, std::vector<BlockFloatRect>& floats);
+
+// The margins a box has in a flow, those inside it that go out through its top
+// and bottom collapsed into them.
+inline float flowMarginTop(const LayoutBox& b) {
+    MarginStrut m = b.marginsAtTop;
+    m.add(b.margin.top);
+    return m.sum();
+}
+inline float flowMarginBottom(const LayoutBox& b) {
+    MarginStrut m = b.marginsAtBottom;
+    m.add(b.margin.bottom);
+    return m.sum();
+}
 
 // A fieldset's legend, which is no item of its flex or grid.
 LayoutNode* fieldsetLegendOf(LayoutNode* node);

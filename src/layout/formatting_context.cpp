@@ -356,6 +356,10 @@ static void layoutNodeInner(LayoutNode* node, float availableWidth, TextMetrics&
 
     noteChildContext(node, display);
 
+    // (Block layout says which there are.)
+    node->box.marginsAtTop = node->box.marginsAtBottom = {};
+    node->box.marginsThrough = false;
+
     // The other contexts write the children themselves.
     if (display == "flex" || display == "inline" || display.ends_with("grid") || display.ends_with("table") ||
         display == "inline-flex")

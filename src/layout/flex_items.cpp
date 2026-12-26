@@ -35,7 +35,7 @@ bool hasPercentHeightChild(LayoutNode* n) {
 
 bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bool isRow) {
     const std::string& size = styleVal(item, isRow ? Prop::Height : Prop::Width);
-    if (!size.empty() && size != "auto" && !(isRow && isIndefiniteHeight(item, size))) return false;
+    if (!size.empty() && size != "auto") return false;   // (a percentage of an indefinite height too)
     if (styleVal(item, isRow ? Prop::MarginTop : Prop::MarginLeft) == "auto" ||
         styleVal(item, isRow ? Prop::MarginBottom : Prop::MarginRight) == "auto")
         return false;
@@ -236,11 +236,29 @@ void offsetFlexTextRuns(LayoutNode* text) {
     }
 }
 
+// The first baseline in a block, below its content top; -1 where it has no line.
+static float firstBaselineIn(LayoutNode* n) {
+    if (n->box.firstBaselineOffset >= 0) return n->box.firstBaselineOffset;
+    if (n->box.baselineOffset >= 0) return n->box.baselineOffset;
+    for (LayoutNode* child : getLayoutChildren(n)) {
+        if (child->isTextNode()) continue;
+        const std::string& display = styleVal(child, Prop::Display);
+        const std::string& position = styleVal(child, Prop::Position);
+        const std::string& flt = styleVal(child, Prop::Float);
+        if (display == "none" || display.starts_with("inline") || position == "absolute" || position == "fixed" ||
+            flt == "left" || flt == "right")
+            continue;
+        if (const float b = firstBaselineIn(child); b >= 0) return child->box.contentRect.y + b;
+    }
+    return -1.0f;
+}
+
 float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, TextMetrics& metrics) {
     float top = n->box.margin.top + n->box.border.top + n->box.padding.top;
-    if (n->box.firstBaselineOffset >= 0) return top + n->box.firstBaselineOffset;
-    if (n->box.baselineOffset >= 0) return top + n->box.baselineOffset;
-    LayoutNode* sn = n->isTextNode() ? container : n;
+    if (const float b = firstBaselineIn(n); b >= 0) return top + b;
+    // One with no line stands on its bottom edge.
+    if (!n->isTextNode()) return top + n->box.contentRect.height + n->box.padding.bottom + n->box.border.bottom;
+    LayoutNode* sn = container;
     float fs = resolveLength(styleVal(sn, Prop::FontSize), fontSize, fontSize);
     if (fs <= 0) fs = fontSize;
     const std::string& fam = styleVal(sn, Prop::FontFamily);
