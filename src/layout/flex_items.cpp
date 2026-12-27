@@ -1,6 +1,7 @@
 #include "layout/flex_items.h"
 #include "layout/formatting_context.h"
 #include "layout/block_internal.h"
+#include "layout/line_edges.h"
 #include "layout/replaced_size.h"
 #include "layout/text.h"
 #include "layout/text_breaks.h"
@@ -244,10 +245,13 @@ float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, flo
     return y;
 }
 
-void offsetFlexTextRuns(LayoutNode* text) {
+void offsetFlexTextRuns(const LayoutNode* container, LayoutNode* text) {
     auto& box = text->box;
-    for (auto& r : box.textRuns) {
-        r.x += box.contentRect.x;
+    for (size_t i = 0; i < box.textRuns.size(); i++) {
+        auto& r = box.textRuns[i];
+        const float spare = std::max(0.0f, box.contentRect.width - r.width);
+        const std::string align = spare > 0 ? lineAlignment(container, i + 1 == box.textRuns.size()) : "left";
+        r.x += box.contentRect.x + (align == "center" ? spare * 0.5f : align == "right" ? spare : 0.0f);
         r.y += box.contentRect.y;
     }
 }

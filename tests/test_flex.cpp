@@ -840,6 +840,30 @@ static void testFlexColumnAutoHeightGrow() {
           "auto-height column: max-height caps, it does not become the height");
 }
 
+static void testFlexTextLinesAligned() {
+    printf("--- Flex: the lines of bare text go where text-align says ---\n");
+    FlexTextMetrics m;
+    const char* directions[] = {"row", "column"};
+    for (const char* direction : directions) {
+        for (const float share : {0.0f, 0.5f, 1.0f}) {
+            FlexMockNode root, text;
+            initFlexContainer(root);
+            root.style["flex-direction"] = direction;
+            root.style["align-items"] = "center";
+            root.style["width"] = "100px";
+            root.style["text-align"] = share == 0.0f ? "left" : share == 1.0f ? "right" : "center";
+            text.tag = "#text"; text.isText = true; text.text = "aaaaaaa bbbbb cc"; initFlexItem(text);
+            root.addChild(&text);
+            layoutTree(&root, 600, m);
+            const auto& runs = text.box.textRuns;
+            check(runs.size() >= 2, "bare text wider than its box wraps");
+            bool there = true;
+            for (const auto& r : runs) there = there && r.width < 100 && approx(r.x, (100 - r.width) * share);
+            check(there, "each line of bare text is aligned in its box");
+        }
+    }
+}
+
 static void testFlexBorderBoxMinWidth() {
     printf("--- Flex: min-width under box-sizing:border-box ---\n");
     // The padded-button case. `min-width:30px` with border-box sizing and 8px
@@ -1131,4 +1155,5 @@ void testFlexLayout() {
     testFlexAlignContentStretch();
     testFlexShrunkItemChildWidth();
     testFlexAnonymousTextWhitespace();
+    testFlexTextLinesAligned();
 }

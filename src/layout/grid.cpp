@@ -503,7 +503,7 @@ private:
         b.contentRect.x = x + b.margin.left + b.padding.left + b.border.left;
         b.contentRect.y = y + b.margin.top + b.padding.top + b.border.top;
         if (item.text) {
-            offsetFlexTextRuns(n);
+            offsetFlexTextRuns(node_, n);
             return;
         }
         n->overrideContentWidth = -1.0f;

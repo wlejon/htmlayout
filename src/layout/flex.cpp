@@ -805,7 +805,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 item->node->box.contentRect.x = crossPos +
                     item->node->box.margin.left + item->node->box.padding.left + item->node->box.border.left;
             }
-            if (item->node->isTextNode()) offsetFlexTextRuns(item->node);
+            if (item->node->isTextNode()) offsetFlexTextRuns(node, item->node);
 
             // Apply position: relative offset (not sticky's: block.cpp)
             const std::string& childPos = styleVal(item->node, Prop::Position);

@@ -92,8 +92,9 @@ bool measureTextItem(LayoutNode* container, LayoutNode* text, float fontSize,
 float wrapFlexTextItem(LayoutNode* container, LayoutNode* text, float width, float natural,
                        float fontSize, TextMetrics& metrics);
 
-// Moves a text-node item's runs by its placed content origin.
-void offsetFlexTextRuns(LayoutNode* text);
+// Moves a text-node item's runs by its placed content origin, and each line
+// within its box to where the container's text-align puts it.
+void offsetFlexTextRuns(const LayoutNode* container, LayoutNode* text);
 
 // The distance from a laid-out item's outer (margin) top edge to its first
 // text baseline: the first line's baseline its inline content recorded
