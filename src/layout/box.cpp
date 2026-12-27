@@ -199,31 +199,36 @@ bool pointInBox(const LayoutBox& box, float x, float y) {
 }
 
 
-// Get z-index as integer (auto treated as 0 for ordering purposes). It is for
-// positioned boxes and the items of a flex or grid container.
-int getZIndex(const LayoutNode* node) {
+// The z-index, when it is a number and the box takes one: positioned boxes do,
+// and the items of a flex or grid container.
+bool takesZIndex(const LayoutNode* node, int& out) {
     const std::string& z = styleVal(node, Prop::ZIndex);
-    if (z.empty() || z == "auto") return 0;
+    if (z.empty() || z == "auto") return false;
     if (!isPositionedNode(node)) {
         const LayoutNode* parent = node->parent();
-        if (!parent) return 0;
+        if (!parent) return false;
         const std::string& d = styleVal(parent, Prop::Display);
-        if (!d.ends_with("flex") && !d.ends_with("grid")) return 0;
+        if (!d.ends_with("flex") && !d.ends_with("grid")) return false;
     }
-    try { return std::stoi(z); } catch (...) { return 0; }
+    try { out = std::stoi(z); } catch (...) { return false; }
+    return true;
+}
+
+// The same with auto as 0, for ordering.
+int getZIndex(const LayoutNode* node) {
+    int z = 0;
+    return takesZIndex(node, z) ? z : 0;
 }
 
 // Check if an element creates a stacking context
 bool createsStackingContext(const LayoutNode* node) {
     const std::string& pos = styleVal(node, Prop::Position);
-    const std::string& z = styleVal(node, Prop::ZIndex);
     // position:fixed and position:sticky always create a stacking context
     if (pos == "fixed" || pos == "sticky") return true;
-    // Other positioned elements with z-index other than auto
-    if ((pos == "absolute" || pos == "relative") &&
-        !z.empty() && z != "auto") {
-        return true;
-    }
+    // Others with a z-index of their own
+    if (int z = 0; takesZIndex(node, z)) return true;
+    // What fixed boxes are placed against, and what keeps depth
+    if (establishesFixedContainingBlock(node) || holds3D(node)) return true;
     // opacity < 1 creates a stacking context
     const std::string& op = styleVal(node, Prop::Opacity);
     if (!op.empty() && op != "1") {
@@ -242,7 +247,11 @@ bool createsStackingContext(const LayoutNode* node) {
     if (!ft.empty() && ft != "none") return true;
     // isolation: isolate
     if (styleVal(node, Prop::Isolation) == "isolate") return true;
-    return false;
+    const auto& style = node->computedStyle();
+    for (const char* name : {"backdrop-filter", "clip-path", "mask-image"})
+        if (auto it = style.find(name); it != style.end() && !it->second.empty() && it->second != "none") return true;
+    auto blend = style.find("mix-blend-mode");
+    return blend != style.end() && !blend->second.empty() && blend->second != "normal";
 }
 
 // Hit test with offset accumulation: positions are relative to parent content area,
@@ -276,6 +285,33 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
                               float offsetX, float offsetY,
                               const HitViewport& viewport, bool underFixedCB,
                               ClipEscape escape = {}, bool placed = false);
+
+// The topmost of what is hit in a stacking context so far, and how high up in
+// the context's painting order it lies (CSS 2.1 Appendix E): below what is in
+// the flow for a negative z-index, above it for whatever is positioned or a
+// stacking context of its own, wherever in the context's flow it stands. The
+// walk goes from the last painted to the first, so of two at one level the
+// first found stays.
+struct TopHit {
+    static constexpr int64_t kFlow = 0;
+    static int64_t raised(int z) { return z < 0 ? int64_t{z} : int64_t{z} + 1; }
+
+    LayoutNode* node = nullptr;
+    int64_t level = kFlow;
+
+    void take(LayoutNode* hit, int64_t at) {
+        if (!hit || (node && level >= at)) return;
+        node = hit;
+        level = at;
+    }
+};
+
+// How a box is painted: with the flow it stands in, lifted out of it as a
+// positioned box without a stacking context, or as the root of one.
+enum class Painted { InFlow, Lifted, AsContext };
+
+void hitWalk(LayoutNode* node, float x, float y, float offsetX, float offsetY, const HitViewport& viewport,
+             bool underFixedCB, ClipEscape escape, bool placed, Painted how, TopHit& top);
 
 // Neither the node nor anything in it is painted.
 bool outOfReach(const LayoutNode* node) {
@@ -384,13 +420,25 @@ LayoutNode* hitDepth(LayoutNode* root, float x, float y, float offsetX, float of
     return nullptr;
 }
 
+// What is hit in `node` as a stacking context of its own.
 LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
                               float offsetX, float offsetY,
                               const HitViewport& viewport, bool underFixedCB,
                               ClipEscape escape, bool placed) {
-    if (!node) return nullptr;
+    TopHit top;
+    hitWalk(node, x, y, offsetX, offsetY, viewport, underFixedCB, escape, placed, Painted::AsContext, top);
+    return top.node;
+}
+
+// Adds what is hit in `node` to what is hit in the stacking context it stands
+// in, or makes itself (Painted::AsContext).
+void hitWalk(LayoutNode* node, float x, float y, float offsetX, float offsetY, const HitViewport& viewport,
+             bool underFixedCB, ClipEscape escape, bool placed, Painted how, TopHit& top) {
+    if (!node) return;
+    const float parentX = offsetX, parentY = offsetY;
+    const ClipEscape handed = escape;
     if (!placed) {
-        if (outOfReach(node)) return nullptr;
+        if (outOfReach(node)) return;
         settleOffset(node, viewport, underFixedCB, offsetX, offsetY);
     }
 
@@ -420,10 +468,30 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     if (hb.width >= 0.0f && node->escapeFixedBounds.width < 0.0f && !node->hitBounds3D && !placed &&
         (x < hb.x + offsetX || x >= hb.x + offsetX + hb.width ||
          y < hb.y + offsetY || y >= hb.y + offsetY + hb.height))
-        return nullptr;
+        return;
+
+    // One that is lifted out of the flow: what is in a stacking context counts
+    // as one at its level; a positioned box that makes none is painted as one,
+    // but for what is lifted out of it in turn.
+    if (how == Painted::InFlow && !node->isTextNode()) {
+        if (createsStackingContext(node)) {
+            top.take(hitTestRecursive(node, x, y, parentX, parentY, viewport, underFixedCB, handed),
+                     TopHit::raised(getZIndex(node)));
+            return;
+        }
+        if (isPositionedNode(node)) {
+            TopHit own;
+            hitWalk(node, x, y, parentX, parentY, viewport, underFixedCB, handed, false, Painted::Lifted, own);
+            top.take(own.node, own.level == TopHit::kFlow ? TopHit::raised(0) : own.level);
+            return;
+        }
+    }
 
     // The root of a 3D rendering context holds every escaping box in it.
-    if (!placed && holds3D(node)) return escape.active ? nullptr : hitDepth(node, x, y, offsetX, offsetY, viewport);
+    if (!placed && holds3D(node)) {
+        if (!escape.active) top.take(hitDepth(node, x, y, offsetX, offsetY, viewport), TopHit::kFlow);
+        return;
+    }
 
     // Compute this node's absolute content position
     float absX = node->box.contentRect.x + offsetX;
@@ -441,7 +509,7 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     if (css::Matrix3D seen; !placed && seenThrough(node, bx, by, bw, bh, offsetX, offsetY, seen) &&
                             (!seen.unprojectToPlane(x, y, testX, testY) ||
                              (css::facesAway(seen) && css::hidesBackface(node->computedStyle()))))
-        return nullptr;
+        return;
 
     bool insideBounds =
         (testX >= bx && testX < bx + bw && testY >= by && testY < by + bh);
@@ -456,17 +524,13 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     if (!insideBounds && clipsHitTesting(node)) {
         const bool couldEscape = node->escapeAbsBounds.width >= 0.0f ||
                                  node->escapeFixedBounds.width >= 0.0f;
-        if (!couldEscape) return nullptr;
+        if (!couldEscape) return;
         escape.active = true;
         escape.sawPositioned = isPositionedNode(node);
         escape.sawFixedCB = establishesFixedContainingBlock(node);
     }
 
-    // Sort children by CSS stacking order for hit testing (topmost first).
-    // Per CSS: positioned elements paint above non-positioned; within the same
-    // category, higher z-index paints above lower; equal z-index uses source order
-    // (later paints on top). Hit testing reverses paint order so the topmost
-    // (last-painted) element is tested first.
+    // From the last painted to the first.
     auto children = node->children();
 
     // Children's positions are relative to this node's content area, offset
@@ -479,71 +543,22 @@ LayoutNode* hitTestRecursive(LayoutNode* node, float x, float y,
     // Of a long run of block children, those the point can be on.
     std::vector<LayoutNode*> under;
     const bool listed = flowChildrenAt(node, testX - childOffsetX, testY - childOffsetY, under);
-    for (LayoutNode* child : under)
-        if (LayoutNode* hit = hitTestRecursive(child, testX, testY, childOffsetX, childOffsetY, viewport,
-                                               childUnderFixedCB, escape))
-            return hit;
-    if (listed) children = {};
+    const auto look = [&](LayoutNode* child) {
+        hitWalk(child, testX, testY, childOffsetX, childOffsetY, viewport, childUnderFixedCB, escape, false, Painted::InFlow, top);
+    };
+    for (LayoutNode* child : under) look(child);
+    if (!listed)
+        for (size_t i = children.size(); i-- > 0;) look(children[i]);
 
-    // Fast path: when no child is positioned and every child's z-index is
-    // auto/0 (the overwhelmingly common case), paint order == source order, so
-    // hit order is simply reverse source order — no per-hit vector alloc + sort
-    // needed. Only fall back to the full stacking sort when some child is
-    // positioned or z-ordered.
-    bool needsSort = false;
-    for (auto* child : children) {
-        if (!child) continue;
-        if (isPositionedNode(child) || getZIndex(child) != 0) { needsSort = true; break; }
-    }
-
-    if (!needsSort) {
-        for (size_t i = children.size(); i-- > 0; ) {
-            LayoutNode* hit = hitTestRecursive(children[i], testX, testY,
-                                                childOffsetX, childOffsetY,
-                                                viewport, childUnderFixedCB, escape);
-            if (hit) return hit;
-        }
-        // No child hit — fall through to the self-test below.
-    } else {
-
-    struct ZChild { int z; bool positioned; size_t srcIdx; LayoutNode* node; };
-    std::vector<ZChild> zChildren;
-    zChildren.reserve(children.size());
-    for (size_t i = 0; i < children.size(); ++i) {
-        auto* child = children[i];
-        int z = 0;
-        bool pos = false;
-        if (child) {
-            z = getZIndex(child);
-            pos = isPositionedNode(child);
-        }
-        zChildren.push_back({z, pos, i, child});
-    }
-
-    std::stable_sort(zChildren.begin(), zChildren.end(),
-        [](const ZChild& a, const ZChild& b) {
-            if (a.z != b.z) return a.z > b.z;           // higher z-index first
-            if (a.positioned != b.positioned) return a.positioned; // positioned above non-positioned
-            return a.srcIdx > b.srcIdx;                  // later source order first
-        });
-
-    for (auto& zc : zChildren) {
-        LayoutNode* hit = hitTestRecursive(zc.node, testX, testY,
-                                            childOffsetX, childOffsetY,
-                                            viewport, childUnderFixedCB, escape);
-        if (hit) return hit;
-    }
-
-    } // end stacking-sort path
-
-    // No child hit — this node is the deepest match only if the point is
-    // actually inside its bounds (overflow:visible descendants may have
-    // extended us past the border box, but the node itself is not hittable
-    // there). pointer-events:none keeps this node out of the result even
-    // when the point is inside, though not its descendants.
-    if (insideBounds && !escape.active &&
-        onOwnLines(node, testX, testY, offsetX, offsetY, absX, absY) && viewport.takes(node)) return node;
-    return nullptr;
+    // The node itself lies under all that is in it, but for what a negative
+    // z-index has put below the flow of a context further out. It is the match
+    // only if the point is actually inside its bounds (overflow:visible
+    // descendants may have extended us past the border box, but the node itself
+    // is not hittable there). pointer-events:none keeps this node out of the
+    // result even when the point is inside, though not its descendants.
+    if ((how != Painted::AsContext || !top.node) && insideBounds && !escape.active &&
+        onOwnLines(node, testX, testY, offsetX, offsetY, absX, absY) && viewport.takes(node))
+        top.take(node, TopHit::kFlow);
 }
 
 } // anonymous namespace

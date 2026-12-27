@@ -746,7 +746,82 @@ static void testSelectionRectsLocal() {
     check(getSelectionRects(&root, &elsewhere, 0, &elsewhere, 1, tm).empty(), "none outside the tree");
 }
 
+// Who is hit is who is painted on top, whatever box they stand in.
+static void testHitPaintingOrder() {
+    printf("--- HitTest: painting order across boxes ---\n");
+    const auto at = [](HitMockNode& n, const char* position, const char* z, const char* top) {
+        n.style["position"] = position;
+        n.style["z-index"] = z;
+        n.style["top"] = top;
+        n.style["left"] = "0px";
+        n.style["width"] = "100px";
+        n.style["height"] = "100px";
+    };
+    HitTextMetrics m;
+    {
+        // A fixed box in one that is not positioned, after a fixed canvas.
+        HitMockNode root, canvas, plain, sign;
+        initBlock(root); initBlock(canvas, "canvas"); initBlock(plain); initBlock(sign, "span");
+        root.style["height"] = "400px";
+        at(canvas, "fixed", "auto", "0px");
+        at(sign, "fixed", "auto", "20px");
+        sign.style["height"] = "20px";
+        plain.addChild(&sign);
+        root.addChild(&canvas);
+        root.addChild(&plain);
+        layoutTree(&root, 400, m);
+        check(hitTest(&root, 50, 30) == &sign, "a fixed box in a plain one lies over an earlier canvas");
+        check(hitTest(&root, 50, 60) == &canvas, "beside it the canvas");
+        sign.style["pointer-events"] = "none";
+        check(hitTest(&root, 50, 30) == &canvas, "and through it, when it lets the pointer through");
+    }
+    {
+        // z-index counts in the stacking context, not among siblings.
+        HitMockNode root, first, high, second, low;
+        initBlock(root); initBlock(first); initBlock(high); initBlock(second); initBlock(low);
+        root.style["height"] = "400px";
+        at(first, "absolute", "auto", "0px");
+        at(high, "absolute", "5", "0px");
+        at(second, "absolute", "auto", "0px");
+        at(low, "absolute", "-1", "0px");
+        first.addChild(&high);
+        second.addChild(&low);
+        root.addChild(&first);
+        root.addChild(&second);
+        layoutTree(&root, 400, m);
+        check(hitTest(&root, 50, 50) == &high, "a higher one in an earlier box lies on top");
+        high.style["pointer-events"] = "none";
+        check(hitTest(&root, 50, 50) == &second, "one below zero lies under the box it is in");
+        first.style["z-index"] = "1";
+        high.style["pointer-events"] = "auto";
+        second.style["z-index"] = "2";
+        check(hitTest(&root, 50, 50) == &low, "in a stacking context it lies over its root, and 5 in 1 is under 2");
+    }
+    {
+        // Something see-through is over the flow after it, and a clip holds what is lifted out of it.
+        HitMockNode root, faint, next, frame, inner;
+        initBlock(root); initBlock(faint); initBlock(next); initBlock(frame); initBlock(inner);
+        root.style["height"] = "400px";
+        faint.style["height"] = "50px";
+        faint.style["opacity"] = "0.5";
+        next.style["height"] = "50px";
+        next.style["margin-top"] = "-50px";
+        frame.style["height"] = "20px";
+        frame.style["overflow"] = frame.style["overflow-x"] = frame.style["overflow-y"] = "hidden";
+        at(inner, "relative", "auto", "0px");
+        frame.addChild(&inner);
+        root.addChild(&faint);
+        root.addChild(&next);
+        root.addChild(&frame);
+        layoutTree(&root, 400, m);
+        check(hitTest(&root, 50, 25) == &faint, "see-through lies over later flow");
+        check(hitTest(&root, 50, 60) == &inner, "in the frame");
+        check(hitTest(&root, 50, 90) == &root, "cut off by it");
+    }
+}
+
 void testHitTest() {
+    testHitPaintingOrder();
     testSelectionRectsLocal();
     testHitBasic();
     testHitChild();
