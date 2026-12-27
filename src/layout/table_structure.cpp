@@ -403,8 +403,7 @@ Edges collapsedInset(LayoutNode* table) {
 TableStructure collectTableStructure(LayoutNode* node, float availableWidth) {
     TableStructure ts;
     ts.rtl = styleVal(node, Prop::Direction) == "rtl";
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     ts.fontSize = fontSize;
 
     ts.borderWidth = resolveBorders(node, availableWidth, fontSize);

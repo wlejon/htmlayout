@@ -73,8 +73,7 @@ float emptyHalf(const std::string& mark, const RunFont& font, TextMetrics& metri
 
 RunFont fontOf(const LayoutNode* box) {
     RunFont f;
-    f.fontSize = resolveLength(styleVal(box, Prop::FontSize), 16.0f, 16.0f);
-    if (f.fontSize <= 0) f.fontSize = 16.0f;
+    f.fontSize = usedFontSize(box);
     f.family = &styleVal(box, Prop::FontFamily);
     f.weight = &styleVal(box, Prop::FontWeight);
     f.features = fontFeaturesOf(box);

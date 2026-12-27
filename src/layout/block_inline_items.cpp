@@ -508,8 +508,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
                 // Single-line form controls align by the control's internal
                 // text baseline — top border + padding + the control font's
                 // ascent.
-                float cfs = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
-                if (cfs <= 0.0f) cfs = 16.0f;
+                float cfs = usedFontSize(child);
                 const std::string& cfam = styleVal(child, Prop::FontFamily);
                 const std::string& cwt  = styleVal(child, Prop::FontWeight);
                 float casc = metrics.ascent(cfam, cfs, cwt);
@@ -547,8 +546,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
         // content): its contribution comes from its own font and
         // line-height, NOT from its box height, and it is positioned by
         // aligning its first-line baseline with the line's.
-        float cfs = resolveLength(styleVal(child, Prop::FontSize), c.fontSize, c.fontSize);
-        if (cfs <= 0) cfs = c.fontSize;
+        float cfs = usedFontSize(child, c.fontSize);
         StrutMetrics cs = computeStrut(child, cfs, metrics);
         float b = hasBaseline(child->box.baselineOffset)
             ? child->box.baselineOffset : cs.ascent;
@@ -585,8 +583,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
                va != "sub" && va != "super") {
         // <length> / <percentage>: raise the baseline by the value (negative
         // lowers). Percentages resolve against the element's own line-height.
-        float vfs = resolveLength(styleVal(child, Prop::FontSize), c.fontSize, c.fontSize);
-        if (vfs <= 0) vfs = c.fontSize;
+        float vfs = usedFontSize(child, c.fontSize);
         float vlh = resolveLineHeight(styleVal(child, Prop::LineHeight), vfs,
                                       styleVal(child, Prop::FontFamily),
                                       styleVal(child, Prop::FontWeight), metrics);
@@ -606,8 +603,7 @@ void ItemCollector::atomic(LayoutNode* child, const std::string& d, const Inline
 // A flattenable inline element: open marker, its content, close marker.
 void ItemCollector::inlineBox(LayoutNode* el, const InlineCtx& parent) {
     claimForParentFlow(el);
-    float fs = resolveLength(styleVal(el, Prop::FontSize), parent.fontSize, parent.fontSize);
-    if (fs <= 0.0f) fs = parent.fontSize;
+    float fs = usedFontSize(el, parent.fontSize);
     el->box.margin = resolveEdges(el, kMarginProps, childAvailable, fs);
     el->box.padding = resolveEdges(el, kPaddingProps, childAvailable, fs);
     el->box.border = resolveBorders(el, childAvailable, fs);

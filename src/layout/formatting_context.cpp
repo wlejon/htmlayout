@@ -66,6 +66,13 @@ float resolveLength(const std::string& value, float referenceSize, float fontSiz
     return resolveSingleLength(value, referenceSize, fontSize);
 }
 
+float usedFontSize(const LayoutNode* node, float fallback) {
+    const std::string& v = styleVal(node, Prop::FontSize);
+    const float size = resolveLength(v, fallback, fallback);
+    if (size > 0.0f) return size;
+    return size == 0.0f && !v.empty() && (v[0] == '0' || v[0] == '.') ? 0.0f : fallback;
+}
+
 float resolveLineHeight(const std::string& value, float fontSize) {
     if (value.empty() || value == "normal") {
         return fontSize * 1.2f;
@@ -452,8 +459,7 @@ float usedHeight(const LayoutNode* node, float fontSize) {
 }
 
 RelativeShift relativeShift(const LayoutNode* node, float width, float height, float fontSize) {
-    float fs = resolveLength(styleVal(node, Prop::FontSize), fontSize, fontSize);
-    if (fs <= 0) fs = fontSize;
+    float fs = usedFontSize(node, fontSize);
     const auto given = [&](Prop p, float of, float& out) {
         const std::string& v = styleVal(node, p);
         if (v.empty() || v == "auto" || (of < 0.0f && v.find('%') != std::string::npos)) return false;

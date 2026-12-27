@@ -18,8 +18,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (!node) return;
 
     auto& style = node->computedStyle();
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
 
     // Resolve container edges
     const float edgesOf = edgeBasis(node, availableWidth);
@@ -257,8 +256,7 @@ void layoutFlex(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
                 return;
             }
 
-            float childFontSize = resolveLength(styleVal(item->node, Prop::FontSize), fontSize, fontSize);
-            if (childFontSize <= 0) childFontSize = fontSize;
+            float childFontSize = usedFontSize(item->node, fontSize);
 
             // Layout the item to determine cross size
             if (isRow) {

@@ -225,8 +225,7 @@ static std::optional<bool> subtreeEdgeSpace(LayoutNode* node, bool leading) {
 static float widthThroughRatio(LayoutNode* node) {
     const std::string& set = styleVal(node, Prop::AspectRatio);
     if (set.empty() || set == "auto") return -1.0f;
-    float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fs <= 0.0f) fs = 16.0f;
+    float fs = usedFontSize(node);
     const Edges p = resolveEdges(node, kPaddingProps, 0.0f, fs), b = resolveBorders(node, 0.0f, fs);
     return ratioContentWidth(node, p.left + p.right + b.left + b.right, p.top + p.bottom + b.top + b.bottom,
                              /*percentages=*/false, fs);
@@ -324,8 +323,7 @@ static float sharedHeightRatioWidth(const LayoutNode* child, float parentFontSiz
 // §5.2): its outer size at its min-content or max-content width, or at the
 // width it sets, held by its min-width and max-width.
 float widthContribution(LayoutNode* child, float parentFontSize, bool maxContent, TextMetrics& metrics) {
-    float fs = resolveLength(styleVal(child, Prop::FontSize), parentFontSize, parentFontSize);
-    if (fs <= 0) fs = parentFontSize;
+    float fs = usedFontSize(child, parentFontSize);
     const float padding = resolveLength(styleVal(child, Prop::PaddingLeft), 0, fs) +
                           resolveLength(styleVal(child, Prop::PaddingRight), 0, fs);
     const Edges border = resolveBorders(child, 0, fs);
@@ -390,8 +388,7 @@ static float stretchedRatioWidth(const LayoutNode* container, const LayoutNode* 
         return -1.0f;
     const PreferredRatio ratio = preferredRatio(item);
     if (!ratio) return -1.0f;
-    float fs = resolveLength(styleVal(item, Prop::FontSize), fontSize, fontSize);
-    if (fs <= 0) fs = fontSize;
+    float fs = usedFontSize(item, fontSize);
     const Edges p = resolveEdges(item, kPaddingProps, 0.0f, fs), b = resolveBorders(item, 0.0f, fs);
     const Edges m = resolveEdges(item, kMarginProps, 0.0f, fs);
     const float edgesH = p.left + p.right + b.left + b.right, edgesV = p.top + p.bottom + b.top + b.bottom;
@@ -415,8 +412,7 @@ static float flexContribution(LayoutNode* item, float parentFontSize, bool maxCo
     if (basis.empty() || basis == "auto" || basis == "content" || basis.find('%') != std::string::npos ||
         isIntrinsicSizingKeyword(basis))
         return size;
-    float fs = resolveLength(styleVal(item, Prop::FontSize), parentFontSize, parentFontSize);
-    if (fs <= 0) fs = parentFontSize;
+    float fs = usedFontSize(item, parentFontSize);
     const Edges p = resolveEdges(item, kPaddingProps, 0.0f, fs), b = resolveBorders(item, 0.0f, fs);
     const float edges = p.left + p.right + b.left + b.right;
     const float margins = resolveLength(styleVal(item, Prop::MarginLeft), 0, fs) +
@@ -453,8 +449,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         if (naturalSize(node, iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
             if (wVal.find('%') != std::string::npos) return 0.0f;
-            float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-            if (fs <= 0.0f) fs = 16.0f;
+            float fs = usedFontSize(node);
             if (wVal.empty() || wVal == "auto" || isIntrinsicSizingKeyword(wVal))
                 return replacedAutoWidth(node, iw, fs);
             return resolveLength(wVal, 0.0f, fs);
@@ -477,8 +472,7 @@ static float computeMinContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
 
     if (hasUnbreakableLines(node)) return computeMaxContentWidthImpl(node, metrics);
 
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     const std::string& fontFamily = styleVal(node, Prop::FontFamily);
     const std::string& fontWeight = styleVal(node, Prop::FontWeight);
     FontFeatureScope features(metrics, fontFeaturesOf(node));
@@ -629,8 +623,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         if (naturalSize(node, iw, ih, 0.0f)) {
             const std::string& wVal = styleVal(node, Prop::Width);
             if (wVal.find('%') != std::string::npos) return 0.0f;
-            float fs = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-            if (fs <= 0.0f) fs = 16.0f;
+            float fs = usedFontSize(node);
             if (wVal.empty() || wVal == "auto" || isIntrinsicSizingKeyword(wVal))
                 return replacedAutoWidth(node, iw, fs);
             return resolveLength(wVal, 0.0f, fs);
@@ -653,8 +646,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
         }
     }
 
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     const std::string& fontFamily = styleVal(node, Prop::FontFamily);
     const std::string& fontWeight = styleVal(node, Prop::FontWeight);
     FontFeatureScope features(metrics, fontFeaturesOf(node));
@@ -905,8 +897,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
                 // One that keeps clear of floats stands between them, its
                 // margins in the room they take.
                 if (nodeEstablishesBFC(child) || cdisp == "table" || child->hasIntrinsicRatio()) {
-                    float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-                    if (fs <= 0.0f) fs = fontSize;
+                    float fs = usedFontSize(child, fontSize);
                     const float left = resolveLength(styleVal(child, Prop::MarginLeft), 0, fs);
                     const float right = resolveLength(styleVal(child, Prop::MarginRight), 0, fs);
                     childMax += std::max(floatLeft, left) - left + std::max(floatRight, right) - right;
@@ -916,8 +907,7 @@ static float computeMaxContentWidthImpl(LayoutNode* node, TextMetrics& metrics) 
             sumChildMax += pendingSpace;
             if (cdisp == "inline" && child->maxContentFirstLineW >= 0.0f && !isFlexContainer) {
                 // Its left edge is on its first line and its right one on its last.
-                float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-                if (fs <= 0.0f) fs = fontSize;
+                float fs = usedFontSize(child, fontSize);
                 const Edges border = resolveBorders(child, 0.0f, fs);
                 const float left = border.left + resolveLength(styleVal(child, Prop::PaddingLeft), 0, fs) +
                                    resolveLength(styleVal(child, Prop::MarginLeft), 0, fs);

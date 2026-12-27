@@ -210,8 +210,7 @@ void layoutInline(LayoutNode* node, float availableWidth, TextMetrics& metrics) 
     if (!node) return;
 
     auto& style = node->computedStyle();
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     const std::string& fontFamily = styleVal(node, Prop::FontFamily);
     const std::string& fontWeight = styleVal(node, Prop::FontWeight);
     FontFeatureScope features(metrics, fontFeaturesOf(node));

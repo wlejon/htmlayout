@@ -124,8 +124,7 @@ float fittedWidth(LayoutNode* node, float available, TextMetrics& metrics) {
     float nw = 0.0f, nh = 0.0f;
     if (node->intrinsicSize(nw, nh, 0.0f) || preferredRatio(node)) return -1.0f;
 
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     LayoutBox& b = node->box;
     const float basis = edgeBasis(node, available);
     b.margin = resolveEdges(node, kMarginProps, basis, fontSize);

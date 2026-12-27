@@ -25,8 +25,7 @@ bool isAuto(const std::string& v) { return v.empty() || v == "auto"; }
 // An item's content size `v` kept within its min and max property, which name
 // the border box under border-box sizing; percentages are of its grid area.
 float clampToMinMax(const LayoutNode* n, float v, Prop minP, Prop maxP, float area, float edges, float parentFontSize) {
-    float fs = resolveLength(styleVal(n, Prop::FontSize), parentFontSize, parentFontSize);
-    if (fs <= 0) fs = parentFontSize;
+    float fs = usedFontSize(n, parentFontSize);
     const bool borderBox = styleVal(n, Prop::BoxSizing) == "border-box";
     auto limit = [&](Prop p) {
         const std::string& s = styleVal(n, p);
@@ -57,8 +56,7 @@ float edgesV(const LayoutBox& b) { return b.padding.top + b.padding.bottom + b.b
 // The content width of an auto-width item that is not stretched across its
 // area: its contents', no more than the area leaves (Grid §6.2, fit-content).
 float fitItemWidth(LayoutNode* n, float areaW, float parentFontSize, TextMetrics& metrics) {
-    float fs = resolveLength(styleVal(n, Prop::FontSize), parentFontSize, parentFontSize);
-    if (fs <= 0) fs = parentFontSize;
+    float fs = usedFontSize(n, parentFontSize);
     const Edges m = resolveEdges(n, kMarginProps, areaW, fs), p = resolveEdges(n, kPaddingProps, areaW, fs);
     const Edges b = resolveBorders(n, areaW, fs);
     const float edges = p.left + p.right + b.left + b.right;
@@ -119,8 +117,7 @@ Span spanOf(const AxisPlace& p, const GridUsedAxis& axis) {
 class GridLayout {
 public:
     GridLayout(LayoutNode* node, TextMetrics& metrics) : node_(node), metrics_(metrics) {
-        fontSize_ = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-        if (fontSize_ <= 0) fontSize_ = 16.0f;
+        fontSize_ = usedFontSize(node);
         borderBox_ = styleVal(node, Prop::BoxSizing) == "border-box";
     }
 

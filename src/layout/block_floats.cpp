@@ -130,8 +130,7 @@ float fitAcross(LayoutNode* child, float room, float fontSize, TextMetrics& metr
     float ownW = 0.0f, ownH = 0.0f;
     if (!(w.empty() || w == "auto") || styleVal(child, Prop::Display) == "table" || child->intrinsicSize(ownW, ownH, room))
         return -1.0f;
-    float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-    if (fs <= 0.0f) fs = fontSize;
+    float fs = usedFontSize(child, fontSize);
     const Edges m = resolveEdges(child, kMarginProps, room, fs), p = resolveEdges(child, kPaddingProps, room, fs);
     const Edges b = resolveBorders(child, room, fs);
     const float avail = std::max(0.0f, room - m.left - m.right - p.left - p.right - b.left - b.right);

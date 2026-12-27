@@ -40,16 +40,7 @@ void layoutBlock(LayoutNode* node, float availableWidth, TextMetrics& metrics) {
     if (!node) return;
 
     auto& style = node->computedStyle();
-    const std::string& fontSizeStr = styleVal(node, Prop::FontSize);
-    float fontSize = resolveLength(fontSizeStr, 16.0f, 16.0f);
-    if (fontSize <= 0.0f) {
-        // An explicit zero (font-size: 0) is honored — em units and the
-        // line-box strut collapse to nothing, matching Chromium. Anything
-        // missing, negative or unparseable falls back to the default.
-        bool explicitZero = !fontSizeStr.empty() &&
-            (fontSizeStr[0] == '0' || fontSizeStr[0] == '.');
-        fontSize = explicitZero ? 0.0f : 16.0f;
-    }
+    const float fontSize = usedFontSize(node);
 
     // Establish the ch/ex font-metric context for this element before any of
     // its lengths are resolved. ch = advance of "0", ex = x-height, both in the

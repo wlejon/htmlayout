@@ -244,8 +244,7 @@ void measureFlexItems(LayoutNode* node, bool isRow, float fontSize,
         const std::string& position = styleVal(child, Prop::Position);
         if (position == "absolute" || position == "fixed") continue;
 
-        float fs = resolveLength(styleVal(child, Prop::FontSize), fontSize, fontSize);
-        if (fs <= 0) fs = fontSize;
+        float fs = usedFontSize(child, fontSize);
         item.flexGrow = resolveLength(styleVal(child, Prop::FlexGrow), 0, fs);
         item.flexShrink = resolveLength(styleVal(child, Prop::FlexShrink), 0, fs);
         if (item.flexShrink < 0) item.flexShrink = 1.0f;
@@ -385,8 +384,7 @@ float wrappedColumnsWidth(LayoutNode* node, float widest, TextMetrics& metrics) 
     const std::string& wrap = styleVal(node, Prop::FlexWrap);
     if (wrap.empty() || wrap == "nowrap") return -1.0f;
 
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     const Edges p = resolveEdges(node, kPaddingProps, 0.0f, fontSize), b = resolveBorders(node, 0.0f, fontSize);
     const float edges = styleVal(node, Prop::BoxSizing) == "border-box" ? p.top + p.bottom + b.top + b.bottom : 0.0f;
     // A content height that is a length: percentages count as auto here, but

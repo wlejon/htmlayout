@@ -1260,6 +1260,21 @@ static void testFontSizeZeroStrut() {
     printf("  container height=%.1f (expect exactly 32)\n", root.box.contentRect.height);
     check(approx(root.box.contentRect.height, 32, 0.1f),
           "font-size:0 line adds no strut descent below a 32px inline-block");
+
+    // An em of zero is nothing in every kind of box, not 16px.
+    for (const char* display : {"block", "flex", "grid", "table", "inline-block"}) {
+        LxNode page; page.initBase(); page.style_["width"] = "500px";
+        LxNode box; box.initBase();
+        box.style_["display"] = display;
+        box.style_["font-size"] = "0px";
+        box.style_["padding-left"] = "2em";
+        box.style_["height"] = "3em";
+        page.addChild(&box);
+        LxMetrics metrics;
+        layoutTree(&page, 800, metrics);
+        printf("  %s: padding=%.1f height=%.1f\n", display, box.box.padding.left, box.box.contentRect.height);
+        check(box.box.padding.left == 0.0f && box.box.contentRect.height == 0.0f, "font-size:0: an em is nothing");
+    }
 }
 
 // ===== Blink half-leading split: floor(leading/2) above, remainder below =====

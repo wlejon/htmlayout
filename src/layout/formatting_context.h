@@ -110,6 +110,11 @@ void setLengthFontContext(float chPx, float exPx);
 // Supports calc() expressions.
 float resolveLength(const std::string& value, float referenceSize, float fontSize);
 
+// The font size a node's lengths and text are measured at. A size of zero is a
+// size: its text takes no room and its em is nothing. Only what is missing (a
+// text node has no style of its own), negative or unreadable is `fallback`.
+float usedFontSize(const LayoutNode* node, float fallback = 16.0f);
+
 // The columns of a multi-column container `contentWidth` wide. With both a
 // count and a width the count is a maximum; a normal gap is 1em.
 struct ColumnGeometry { int count = 1; float width = 0, gap = 0; };

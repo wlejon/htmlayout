@@ -80,8 +80,7 @@ AtomicInlineGeom atomicInlineGeometry(LayoutNode* child, float height,
                 // Single-line form controls (input, select, button-type
                 // inputs): align by the control's internal text baseline —
                 // top border + padding + the control font's ascent.
-                float fs = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
-                if (fs <= 0.0f) fs = 16.0f;
+                float fs = usedFontSize(child);
                 const std::string& fam = styleVal(child, Prop::FontFamily);
                 const std::string& wt  = styleVal(child, Prop::FontWeight);
                 float asc = fs > 0.0f ? metrics.ascent(fam, fs, wt) : 0.0f;

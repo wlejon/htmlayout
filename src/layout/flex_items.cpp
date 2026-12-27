@@ -52,7 +52,7 @@ bool flexItemStretches(const LayoutNode* item, const std::string& alignItems, bo
 
 float clampFlexCross(const LayoutNode* item, float size, bool isRow, float available, float edges, float fontSize) {
     const bool borderBox = styleVal(item, Prop::BoxSizing) == "border-box";
-    if (const float own = resolveLength(styleVal(item, Prop::FontSize), fontSize, fontSize); own > 0) fontSize = own;
+    fontSize = usedFontSize(item, fontSize);
     const auto limit = [&](Prop p) {
         const std::string& v = styleVal(item, p);
         if (available <= 0 && v.find('%') != std::string::npos) return -1.0f;
@@ -262,8 +262,7 @@ float flexItemBaseline(LayoutNode* container, LayoutNode* n, float fontSize, Tex
     // One with no line stands on its bottom edge.
     if (!n->isTextNode()) return top + n->box.contentRect.height + n->box.padding.bottom + n->box.border.bottom;
     LayoutNode* sn = container;
-    float fs = resolveLength(styleVal(sn, Prop::FontSize), fontSize, fontSize);
-    if (fs <= 0) fs = fontSize;
+    float fs = usedFontSize(sn, fontSize);
     const std::string& fam = styleVal(sn, Prop::FontFamily);
     const std::string& wt  = styleVal(sn, Prop::FontWeight);
     float lh  = resolveLineHeight(styleVal(sn, Prop::LineHeight), fs, fam, wt, metrics);

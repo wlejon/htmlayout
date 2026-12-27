@@ -56,8 +56,7 @@ void startOfMarginBox(const LayoutNode* node, ScrollsBack back, const LayoutNode
     x = box.x;
     y = box.y;
     if (!(back.left && x + b.margin.left < 0.0f) && !(back.up && y + b.margin.top < 0.0f)) return;
-    float fontSize = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(child);
     const Edges set = resolveEdges(child, kMarginProps, node->box.contentRect.width, fontSize);
     if (back.left) x = std::min(x, x + b.margin.left - set.left);
     if (back.up) y = std::min(y, y + b.margin.top - set.top);

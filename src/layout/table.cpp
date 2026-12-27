@@ -26,8 +26,7 @@ public:
         // absolute pass has settled one; otherwise it is what this table came
         // to when it was last laid out in this pass.
         if (box_.contentRect.height > 0.0f && box_.contentRect.height != box_.flowHeight) preset_ = box_.contentRect.height;
-        fontSize_ = resolveLength(styleVal(node_, Prop::FontSize), 16.0f, 16.0f);
-        if (fontSize_ <= 0.0f) fontSize_ = 16.0f;
+        fontSize_ = usedFontSize(node_);
         const float edgesOf = edgeBasis(node_, available_);
         box_.margin = resolveEdges(node_, kMarginProps, edgesOf, fontSize_);
         ts_ = buildTableStructure(node_, available_, metrics_);

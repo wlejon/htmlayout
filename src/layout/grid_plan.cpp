@@ -203,8 +203,7 @@ std::vector<TrackItem> columnItems(const GridPlan& plan, float parentFontSize, T
             continue;
         }
         LayoutNode* n = item.node;
-        float fs = resolveLength(styleVal(n, Prop::FontSize), parentFontSize, parentFontSize);
-        if (fs <= 0) fs = parentFontSize;
+        float fs = usedFontSize(n, parentFontSize);
         const Edges m = resolveEdges(n, kMarginProps, 0, fs), p = resolveEdges(n, kPaddingProps, 0, fs);
         const Edges b = resolveBorders(n, 0, fs);
         const float margins = m.left + m.right, inner = p.left + p.right + b.left + b.right;
@@ -252,8 +251,7 @@ std::vector<TrackItem> columnItems(const GridPlan& plan, float parentFontSize, T
 
 float gridIntrinsicWidth(LayoutNode* node, TextMetrics& metrics, bool max) {
     if (!node) return 0.0f;
-    float fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0) fontSize = 16.0f;
+    float fontSize = usedFontSize(node);
     const auto fixed = [&](Prop p) {
         const std::string& v = styleVal(node, p);
         return hasPercent(v) ? -1.0f : resolveDim(v, 0, fontSize);

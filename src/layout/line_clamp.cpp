@@ -316,8 +316,7 @@ struct Font {
 };
 
 Font fontOf(LayoutNode* n) {
-    float fs = resolveLength(styleVal(n, Prop::FontSize), 16.0f, 16.0f);
-    if (fs <= 0.0f) fs = 16.0f;
+    float fs = usedFontSize(n);
     return {&styleVal(n, Prop::FontFamily), &styleVal(n, Prop::FontWeight), fs,
             fontFeaturesOf(n)};
 }

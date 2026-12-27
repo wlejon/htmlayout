@@ -441,8 +441,7 @@ private:
         LayoutNode* node = t.node;
         t.block = absoluteBlockOf(node, styleVal(node, Prop::Position) == "fixed", viewport_);
         t.shift = paintShift(node, false);
-        t.fontSize = resolveLength(styleVal(node, Prop::FontSize), 16.0f, 16.0f);
-        if (t.fontSize <= 0.0f) t.fontSize = 16.0f;
+        t.fontSize = usedFontSize(node);
         t.blockSides = css::flowSides((t.block.node ? t.block.node : root_)->computedStyle());
         t.selfSides = css::flowSides(node->computedStyle());
 

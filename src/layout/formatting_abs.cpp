@@ -91,8 +91,7 @@ void layoutAbsoluteChild(LayoutNode* child, const AbsoluteBlock& cb, TextMetrics
     const float cbOriginOffsetX = cb.x, cbOriginOffsetY = cb.y;
     const Offset domParent = computeAbsolutePosition(child->parent());
     const float domParentOffsetX = domParent.x, domParentOffsetY = domParent.y;
-    float fontSize = resolveLength(styleVal(child, Prop::FontSize), 16.0f, 16.0f);
-    if (fontSize <= 0.0f) fontSize = 16.0f;
+    float fontSize = usedFontSize(child);
 
     // Set available height for the child's own percentage resolution
     child->availableHeight = cbHeight;
