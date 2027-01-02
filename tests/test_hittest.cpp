@@ -2,8 +2,10 @@
 #include "test_helpers.h"
 #include "layout/box.h"
 #include "layout/formatting_context.h"
+#include "layout/hit_3d.h"
 #include "layout/text_geometry.h"
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 
 using namespace htmlayout::layout;
@@ -820,6 +822,25 @@ static void testHitPaintingOrder() {
     }
 }
 
+static void testHit3DNonFiniteZ() {
+    std::vector<HitPlane> planes;
+    HitMockNode n1, n2, n3;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    for (int i = 0; i < 20; ++i) {
+        HitPlane p;
+        p.node = (i % 3 == 0) ? &n1 : (i % 3 == 1) ? &n2 : &n3;
+        p.z = (i == 3 || i == 11) ? nan : (i == 7) ? inf : static_cast<float>(i);
+        planes.push_back(p);
+    }
+    sortNearestFirst(planes);
+    check(planes.size() == 17, "sortNearestFirst drops NaN/Inf planes");
+    for (size_t i = 1; i < planes.size(); ++i) {
+        check(std::isfinite(planes[i].z) && planes[i - 1].z >= planes[i].z,
+              "sortNearestFirst keeps finite planes descending");
+    }
+}
+
 void testHitTest() {
     testHitPaintingOrder();
     testSelectionRectsLocal();
@@ -843,5 +864,6 @@ void testHitTest() {
     testHitCube();
     testHitCardFlip();
     testHitFlattened();
+    testHit3DNonFiniteZ();
     testHitNull();
 }

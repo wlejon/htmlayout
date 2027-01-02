@@ -378,8 +378,13 @@ void collectPlanes(LayoutNode* node, float x, float y, float offsetX, float offs
         m.unprojectToPlane(x, y, plane.x, plane.y)) {
         float px, py, pz, pw;
         m.mapPoint4(plane.x, plane.y, 0.0f, 1.0f, px, py, pz, pw);
-        plane.z = pz / pw;
-        out.push_back(plane);
+        if (pw > 0.0f) {
+            const float z = pz / pw;
+            if (std::isfinite(z)) {
+                plane.z = z;
+                out.push_back(plane);
+            }
+        }
     }
     if (!plane.own) return;
 

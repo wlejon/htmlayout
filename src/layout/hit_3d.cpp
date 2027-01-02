@@ -5,6 +5,7 @@
 #include "layout/style_util.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace htmlayout::layout {
@@ -107,6 +108,7 @@ bool reach3D(const LayoutNode* node, const css::Matrix3D& through, FlowExtents& 
 
 void sortNearestFirst(std::vector<HitPlane>& planes) {
     for (size_t i = 0; i < planes.size(); ++i) planes[i].order = i;
+    std::erase_if(planes, [](const HitPlane& p) { return !std::isfinite(p.z); });
     std::sort(planes.begin(), planes.end(), [](const HitPlane& a, const HitPlane& b) {
         return a.z != b.z ? a.z > b.z : a.order > b.order;
     });
