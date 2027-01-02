@@ -535,6 +535,57 @@ static void testVarBudget() {
     check(got70 == want70, "var(): a 70 KB value substitutes whole");
     auto [got200, want200] = run(200 * 1024);
     check(got200 != want200, "var(): a 200 KB value exceeds the substitution budget");
+
+    // attr() repeated past 128 KB must fail invalid; under 128 KB still succeeds.
+    {
+        Cascade cascade;
+        cascade.addStylesheet(parse("div { --big: attr(data-big) attr(data-big) attr(data-big) attr(data-big); "
+                                    "--ok: attr(data-big) attr(data-big); }\n"));
+        MockElement div; div.tag = "div";
+        div.attrs["data-big"] = std::string(40 * 1024, 'x');
+        auto st = cascade.resolve(div);
+        check(sv(st, "--big").empty(),
+              "attr(): repeated large attribute fails invalid past 128 KB budget");
+        check(!sv(st, "--ok").empty() && sv(st, "--ok").size() > 80 * 1024,
+              "attr(): repeated attribute under 128 KB still resolves");
+    }
+
+    // Un-foldable nested random() must hit the budget and fail invalid.
+    {
+        std::string expr = "random(1px, 2%, 1em)";
+        for (int i = 0; i < 8; ++i) expr = "random(" + expr + ", " + expr + ", 1em)";
+        Cascade cascade;
+        cascade.addStylesheet(parse("div { --r: " + expr + "; }\n"));
+        MockElement div; div.tag = "div";
+        auto st = cascade.resolve(div);
+        check(sv(st, "--r").empty(),
+              "random(): un-foldable nested expansion fails invalid past 128 KB budget");
+    }
+
+    // env() repeated past 128 KB must also respect the budget.
+    {
+        std::string expr;
+        for (int i = 0; i < 33000; ++i) expr += "env(safe-area-inset-top)";
+        Cascade cascade;
+        cascade.addStylesheet(parse("div { --e: " + expr + "; }\n"));
+        MockElement div; div.tag = "div";
+        auto st = cascade.resolve(div);
+        check(sv(st, "--e").empty(),
+              "env(): repeated env() fails invalid past 128 KB budget");
+    }
+
+    // Deep revert-layer chain must resolve iteratively without stack overflow.
+    {
+        std::string css = "@layer base { div { --k: ok; } }\n";
+        for (int i = 0; i < 5000; ++i) {
+            css += "@layer l" + std::to_string(i) + " { div { --k: revert-layer; } }\n";
+        }
+        Cascade cascade;
+        cascade.addStylesheet(parse(css));
+        MockElement div; div.tag = "div";
+        auto st = cascade.resolve(div);
+        check(sv(st, "--k") == "ok", "revert-layer: 5000-layer chain resolves without stack overflow");
+    }
 }
 
 static void testCustomProperties() {

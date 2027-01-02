@@ -59,13 +59,17 @@ size_t closing(std::string_view s, size_t open) {
     return s.size();
 }
 
-std::string quoted(std::string_view s) {
+std::string quoted(std::string_view s, size_t maxBytes, bool& overflow) {
+    overflow = false;
     std::string out = "\"";
     for (char c : s) {
+        const size_t add = (c == '\n') ? 3u : ((c == '"' || c == '\\') ? 2u : 1u);
+        if (add > maxBytes || out.size() > maxBytes - add) { overflow = true; return {}; }
         if (c == '"' || c == '\\') out += '\\';
         if (c == '\n') { out += "\\a "; continue; }
         out += c;
     }
+    if (out.size() >= maxBytes) { overflow = true; return {}; }
     return out + "\"";
 }
 
@@ -96,7 +100,7 @@ public:
         const auto part = [&](std::string_view next) {
             if (!out.empty() && !next.empty() && (identChar(out.back()) || out.back() == '#' || out.back() == '@') &&
                 (identChar(next[0]) || next[0] == '.' || next[0] == '%' || next[0] == '('))
-                out += ' ';
+                take(out, " ");
         };
         while (i < v.size() && !invalid) {
             const char ch = v[i];
@@ -111,7 +115,10 @@ public:
                     if (const Fn fn = functionNamed(name); fn != Fn::None) {
                         const size_t close = closing(v, j);
                         const std::string given = call(fn, name, trimmed(v.substr(j + 1, close - j - 1)), depth + 1);
+                        if (invalid) return {};
                         part(given);
+                        if (invalid) return {};
+                        if (given.size() > kMaxResultBytes || out.size() > kMaxResultBytes - given.size()) return budgetFail();
                         out += given;
                         placed = true;
                         i = std::min(close + 1, v.size());
@@ -120,6 +127,7 @@ public:
                 }
             }
             if (std::exchange(placed, false)) part(v.substr(i, j - i));
+            if (invalid) return {};
             take(out, v.substr(i, j - i));
             i = j;
         }
@@ -135,12 +143,19 @@ private:
     std::vector<StyleMap> frames_;  // the parameters and locals of the functions being called
 
     std::string fail() { invalid = true; return {}; }
+    std::string budgetFail() { budget_ = 0; invalid = true; return {}; }
 
-    // Each byte is charged once, where it is copied from a value.
+    // Each byte is charged once, where it is copied or synthesized.
     void take(std::string& out, std::string_view s) {
-        if (s.size() > budget_) { budget_ = 0; invalid = true; return; }
+        if (s.size() > budget_ || s.size() > kMaxResultBytes - out.size()) { budget_ = 0; invalid = true; return; }
         budget_ -= s.size();
         out += s;
+    }
+
+    std::string charge(std::string s) {
+        if (s.size() > budget_) return budgetFail();
+        budget_ -= s.size();
+        return s;
     }
 
     const std::string* lookup(std::string_view name) const {
@@ -180,11 +195,11 @@ private:
             case Fn::If: return conditional(args, depth);
             case Fn::Env: {
                 const Split s = split(args);
-                if (s.head.starts_with("safe-area-inset-")) return "0px";
+                if (s.head.starts_with("safe-area-inset-")) return charge("0px");
                 return fallback(s, depth);
             }
-            case Fn::SiblingIndex: return c_.elem ? std::to_string(c_.elem->childIndex() + 1) : fail();
-            case Fn::SiblingCount: return c_.elem ? std::to_string(c_.elem->siblingCount()) : fail();
+            case Fn::SiblingIndex: return c_.elem ? charge(std::to_string(c_.elem->childIndex() + 1)) : fail();
+            case Fn::SiblingCount: return c_.elem ? charge(std::to_string(c_.elem->siblingCount())) : fail();
             case Fn::Random: return random(args, depth);
             case Fn::Custom: return custom(name, args, depth);
             case Fn::None: break;
@@ -220,12 +235,21 @@ private:
         const Split s = split(args);
         const size_t nameEnd = std::min(s.head.find_first_of(" \t\n("), s.head.size());
         const std::string_view name = s.head.substr(0, nameEnd), type = trimmed(s.head.substr(nameEnd));
-        if (type.empty() && property_ == "content") return "attr(" + std::string(args) + ")";
+        if (type.empty() && property_ == "content") {
+            if (args.size() + 6 > budget_) return budgetFail();
+            return charge("attr(" + std::string(args) + ")");
+        }
         const bool has = c_.elem && c_.elem->hasAttribute(name);
         const std::string_view value = has ? c_.elem->getAttribute(name) : std::string_view{};
         if (type.empty() || same(type, "raw-string") || same(type, "string")) {
-            if (has) return quoted(value);
-            return s.has ? run(s.fallback, depth) : "\"\"";
+            if (has) {
+                if (value.size() > budget_) return budgetFail();
+                bool overflow = false;
+                std::string q = quoted(value, budget_, overflow);
+                if (overflow) return budgetFail();
+                return charge(std::move(q));
+            }
+            return s.has ? run(s.fallback, depth) : charge("\"\"");
         }
         if (!has) return fallback(s, depth);
         const std::string_view plain = trimmed(value);
@@ -233,12 +257,12 @@ private:
             const std::string_view syntax = trimmed(type.substr(5, type.size() - 6));
             const std::string given = run(plain, depth);
             // (An attribute may not name a URL to fetch.)
-            if (!invalid && given.find("url(") == std::string::npos && matchesSyntax(given, syntax)) return given;
+            if (!invalid && given.find("url(") == std::string_view::npos && matchesSyntax(given, syntax)) return given;
             if (s.has) invalid = false;
             return fallback(s, depth);
         }
-        if (same(type, "number")) return matchesSyntax(plain, "<number>") ? std::string(plain) : fallback(s, depth);
-        if (matchesSyntax(plain, "<number>")) return std::string(plain) + std::string(type);
+        if (same(type, "number")) return matchesSyntax(plain, "<number>") ? charge(std::string(plain)) : fallback(s, depth);
+        if (matchesSyntax(plain, "<number>")) return charge(std::string(plain) + std::string(type));
         return fallback(s, depth);
     }
 
@@ -340,7 +364,9 @@ private:
             const std::string_view first = parts[0];
             const std::string_view head = first.substr(0, std::min(first.find(' '), first.size()));
             if (same(head, "fixed")) {
-                at = std::clamp(std::strtod(run(first.substr(5), depth).c_str(), nullptr), 0.0, 0.999999999);
+                const std::string f = run(first.substr(5), depth);
+                if (invalid) return {};
+                at = std::clamp(std::strtod(f.c_str(), nullptr), 0.0, 0.999999999);
                 parts.erase(parts.begin());
             } else if (same(head, "auto") || same(head, "element-shared") ||
                        (head.starts_with("--") && head.find('(') == std::string_view::npos)) {
@@ -366,12 +392,23 @@ private:
         const std::string low = run(parts[0], depth), high = run(parts[1], depth);
         const std::string step = parts.size() == 3 ? run(parts[2], depth) : std::string{};
         if (invalid) return {};
+        const size_t est = step.empty()
+            ? low.size() * 2 + high.size() + 64
+            : low.size() * 3 + high.size() * 2 + step.size() * 3 + 96;
+        if (est > kMaxResultBytes) return budgetFail();
         const std::string r = cssNumber(at), span = "((" + high + ") - (" + low + "))";
         std::string out = step.empty()
             ? "calc((" + low + ") + " + span + " * " + r + ")"
             : "calc((" + low + ") + min(round(down, (" + span + " + (" + step + ")) * " + r + ", " + step +
                   "), round(down, " + span + ", " + step + ")))";
         foldMath(out);
+        const size_t already = low.size() + high.size() + step.size();
+        if (out.size() > already) {
+            const size_t extra = out.size() - already;
+            if (extra > budget_) return budgetFail();
+            budget_ -= extra;
+        }
+        if (out.size() > kMaxResultBytes) return budgetFail();
         return out;
     }
 

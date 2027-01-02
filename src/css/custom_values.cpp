@@ -104,31 +104,40 @@ private:
 
     // The value of the declaration `i`, or of there being none left.
     std::string valueAt(std::string_view name, int i) {
-        if (i < 0) return unset(name);
-        const CustomDeclaration& d = declared_[static_cast<size_t>(i)];
-        std::string value = *d.value;
-        if (hasValueFunctions(value)) {
-            bool invalid = false;
-            value = resolveValueFunctions(value, {style_, parent_, elem_, rules_, name, &own_}, invalid);
-            if (invalid) return {};
+        while (i >= 0) {
+            const CustomDeclaration& d = declared_[static_cast<size_t>(i)];
+            std::string value = *d.value;
+            if (hasValueFunctions(value)) {
+                bool invalid = false;
+                value = resolveValueFunctions(value, {style_, parent_, elem_, rules_, name, &own_}, invalid);
+                if (invalid) return {};
+            }
+            if (trimmed(value).empty()) return " ";
+            const auto rollBack = [&](auto&& past) {
+                int j = before_[static_cast<size_t>(i)];
+                while (j >= 0 && !past(declared_[static_cast<size_t>(j)])) j = before_[static_cast<size_t>(j)];
+                return j;
+            };
+            if (isWord(value, "initial")) return initial(name);
+            if (isWord(value, "inherit")) return inherited(name);
+            if (isWord(value, "unset")) return unset(name);
+            if (isWord(value, "revert")) {
+                i = rollBack([&](const CustomDeclaration& o) { return d.author && !o.author; });
+                continue;
+            }
+            if (isWord(value, "revert-layer")) {
+                i = rollBack([&](const CustomDeclaration& o) {
+                    return o.author != d.author || o.layer != d.layer || o.isInline != d.isInline;
+                });
+                continue;
+            }
+            if (isWord(value, "revert-rule")) {
+                i = rollBack([&](const CustomDeclaration& o) { return o.rule != d.rule || o.isInline != d.isInline; });
+                continue;
+            }
+            return value;
         }
-        if (trimmed(value).empty()) return " ";
-        const auto rollBack = [&](auto&& past) {
-            int j = before_[static_cast<size_t>(i)];
-            while (j >= 0 && !past(declared_[static_cast<size_t>(j)])) j = before_[static_cast<size_t>(j)];
-            return valueAt(name, j);
-        };
-        if (isWord(value, "initial")) return initial(name);
-        if (isWord(value, "inherit")) return inherited(name);
-        if (isWord(value, "unset")) return unset(name);
-        if (isWord(value, "revert")) return rollBack([&](const CustomDeclaration& o) { return d.author && !o.author; });
-        if (isWord(value, "revert-layer"))
-            return rollBack([&](const CustomDeclaration& o) {
-                return o.author != d.author || o.layer != d.layer || o.isInline != d.isInline;
-            });
-        if (isWord(value, "revert-rule"))
-            return rollBack([&](const CustomDeclaration& o) { return o.rule != d.rule || o.isInline != d.isInline; });
-        return value;
+        return unset(name);
     }
 
     std::string initial(std::string_view name) const {
